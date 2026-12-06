@@ -209,7 +209,7 @@ anything you pull, and for following each site's terms.
 Krevon is free to download and use: the server, the players and anything
 added later. There is no paid version and nothing in Krevon asks for money.
 If you would like to support the project, donations toward its running costs
-(such as hosting the downloads) are welcome; the project website says how.
+(such as hosting the downloads) are welcome.
 
 ### Optional online services
 
