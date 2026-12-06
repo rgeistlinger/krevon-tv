@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Guide - Krevon</title>
+<link rel="stylesheet" href="/static/vendor/pure-min.css">
+<link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+<link rel="stylesheet" href="/static/guide.css?v=portal8">
+</head>
+<body>
+<div class="gf-page">
+    <div class="gf-ruler" id="gf-ruler"></div>
+    <div class="gf-body">
+        <div class="gf-channels" id="gf-channels"></div>
+        <div class="gf-scroller" id="gf-scroller">
+            <div class="gf-lanes" id="gf-lanes"></div>
+        </div>
+    </div>
+</div>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+/*
+ * Guide grid: one row per channel, one column per half hour, starting at
+ * the current half hour. The portal's Guide page (guide.html) shows this
+ * page in a frame and steers it by message:
+ *
+ *   in  { type: 'guide-nav', direction: 'forward' | 'back' | 'now' }
+ *       { type: 'guide-nav', direction: 'jump', offsetMinutes }
+ *       { type: 'guide-nav', direction: 'jump-day', dayOffset }    0..6
+ *   out { type: 'guide-state', offsetMinutes, guideStartTime,
+ *         guideEndTime, dayOffset }                                ISO times
+ *
+ * offsetMinutes is how far the grid starts after the current half hour;
+ * dayOffset is the calendar day the grid starts on (0 = today).
+ */
+(function () {
+    'use strict';
+
+    const HALF_HOUR_MS = 30 * 60 * 1000;
+    const COLUMN_PX = 180;        // width of one half hour
+    const CHANNEL_COL_PX = 120;   // channel column, and the clock above it
+    const ROW_PX = 60;
+    const RULER_PX = 40;
+    const FEWEST_COLUMNS = 4;
+    const NAV_STEP_MIN = 120;     // « and » move two hours
+    const LOOKBACK_MS = 3 * 60 * 60 * 1000;  // catch programmes that began before the grid
+    const NAV_SETTLE_MS = 250;    // quick clicks share one round of fetches
+
+    // Genre colours are mixed into the cell background (--p-surface-2 in
+    // guide.css) so white text stays readable on them.
+    const CELL_BG = [0x21, 0x2c, 0x44];
+    const GENRE_MIX = 0.55;
+
+    const view = {
+        channels: [],
+        offsetMin: 0,
+        start: new Date(),
+        end: new Date(),
+        now: new Date(),
+        renderToken: 0,
+        tintByShow: {},
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+        })[c]);
+    }
+
+    // "8:00 pm", or "8:00:05 pm" with seconds.
+    function clockText(date, withSeconds) {
+        const text = date.toLocaleTimeString('en-US', {
+            hour: 'numeric', minute: '2-digit',
+            second: withSeconds ? '2-digit' : undefined, hour12: true,
+        });
+        return text.replace(/\s?(AM|PM)$/, (m, half) => ' ' + half.toLowerCase());
+    }
+
+    // Local time as the schedule API takes it: YYYY-MM-DDTHH:MM:SS.
+    function apiTime(date) {
+        const two = (n) => String(n).padStart(2, '0');
+        return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+            + `T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+    }
+
+    function startOfDay(date) {
+        const d = new Date(date);
+        d.setHours(0, 0, 0, 0);
+        return d;
+    }
+
+    function currentHalfHour() {
+        const t = new Date();
+        t.setMinutes(t.getMinutes() < 30 ? 0 : 30, 0, 0);
+        return t;
+    }
+
+    // ---- genre colours -------------------------------------------------
+
+    function mixOverCell(hex) {
+        if (typeof hex !== 'string' || !hex.startsWith('#')) return null;
+        let digits = hex.slice(1);
+        if (digits.length === 3) digits = digits.replace(/./g, '$&$&');
+        if (digits.length !== 6 && digits.length !== 8) return null;
+        const rgb = parseInt(digits.slice(0, 6), 16);
+        if (Number.isNaN(rgb)) return null;
+        const channels = [rgb >> 16, rgb >> 8, rgb].map((v, i) =>
+            Math.round((v & 0xff) * GENRE_MIX + CELL_BG[i] * (1 - GENRE_MIX)));
+        return '#' + channels.map((v) => v.toString(16).padStart(2, '0')).join('');
+    }
+
+    // A show takes the colour of the first coloured genre it is in, genres
+    // taken in name order — the same rule the players' guides use. Genres
+    // without a colour only group shows and never colour them.
+    async function loadGenreTints() {
+        const tints = {};
+        try {
+            const genres = (await window.krevonApi.get('system/genres')) || {};
+            const owner = {};
+            for (const genre of Object.keys(genres).sort()) {
+                const spec = genres[genre] || {};
+                const shows = Array.isArray(spec.shows) ? spec.shows : [];
+                const tint = spec.color && shows.length ? mixOverCell(spec.color) : null;
+                if (!tint) continue;
+                for (const show of shows) {
+                    if (!show) continue;
+                    if (owner[show]) {
+                        console.warn(`[guide] '${show}' is in coloured genres '${owner[show]}' and '${genre}'; using '${owner[show]}'`);
+                        continue;
+                    }
+                    owner[show] = genre;
+                    tints[show] = tint;
+                }
+            }
+        } catch (err) {
+            console.warn('[guide] genre colours unavailable; cells stay uncoloured', err);
+        }
+        view.tintByShow = tints;
+    }
+
+    // ---- channels ------------------------------------------------------
+
+    // Channel numbers this TV hides. Only a player answers this; on the
+    // server the list is empty.
+    async function hiddenOnThisPlayer() {
+        try {
+            const res = await fetch('/player/disabled-channels', { cache: 'no-store' });
+            if (res.ok) return new Set((await res.json()).disabled_channels || []);
+        } catch (_) { /* not a player */ }
+        return new Set();
+    }
+
+    async function loadChannels() {
+        const [all, hidden] = await Promise.all([
+            window.krevonCommon.fetchStationSummary(),
+            hiddenOnThisPlayer(),
+        ]);
+        return all
+            .filter((st) => !st.hidden && !hidden.has(st.channel_number))
+            .map((st) => {
+                const span = st.schedule_summary;
+                const type = String(st.network_type || '').toLowerCase();
+                // Loop channels carry one all-day block and playlist channels
+                // a block per short video; neither reads well as a timetable,
+                // so like web channels they show their description instead.
+                const timetable = Boolean(span && span.start !== 0 && span.end !== 0)
+                    && type !== 'loop' && type !== 'playlist';
+                return { ...st, timetable };
+            });
+    }
+
+    // ---- window --------------------------------------------------------
+
+    function columnCount() {
+        const scroller = $('gf-scroller');
+        const room = scroller && scroller.clientWidth > 0
+            ? scroller.clientWidth
+            : Math.max(0, window.innerWidth - CHANNEL_COL_PX);
+        return Math.max(FEWEST_COLUMNS, Math.floor(room / COLUMN_PX));
+    }
+
+    function placeWindow() {
+        view.start = new Date(currentHalfHour().getTime() + view.offsetMin * 60000);
+        view.end = new Date(view.start.getTime() + columnCount() * HALF_HOUR_MS);
+    }
+
+    function windowMinutes() {
+        return (view.end - view.start) / 60000;
+    }
+
+    function tellParent() {
+        if (!window.parent || window.parent === window) return;
+        try {
+            window.parent.postMessage({
+                type: 'guide-state',
+                offsetMinutes: view.offsetMin,
+                guideStartTime: view.start.toISOString(),
+                guideEndTime: view.end.toISOString(),
+                // Calendar days, rounded so a 23- or 25-hour day counts as one.
+                dayOffset: Math.round((startOfDay(view.start) - startOfDay(new Date())) / 86400000),
+            }, '*');
+        } catch (_) { /* no reachable parent */ }
+    }
+
+    // ---- drawing -------------------------------------------------------
+
+    function drawRuler() {
+        const columns = Math.ceil(windowMinutes() / 30);
+        let html = '<div class="gf-clock" id="gf-clock"></div>';
+        for (let i = 0; i <= columns; i++) {
+            const at = new Date(view.start.getTime() + i * HALF_HOUR_MS);
+            html += `<div class="gf-tick" style="left:${CHANNEL_COL_PX + i * COLUMN_PX}px;width:${COLUMN_PX}px">${clockText(at)}</div>`;
+        }
+        $('gf-ruler').innerHTML = html;
+        showClock();
+
+        // Rows scroll vertically in the grid; the channel column follows.
+        const scroller = $('gf-scroller');
+        const tall = view.channels.length * ROW_PX;
+        const room = window.innerHeight - RULER_PX;
+        scroller.style.height = room + 'px';
+        $('gf-channels').style.height = room + 'px';
+        $('gf-channels').style.overflow = 'hidden';
+        $('gf-lanes').style.height = tall + 'px';
+        scroller.style.overflowX = 'hidden';
+        scroller.style.overflowY = tall > room ? 'auto' : 'hidden';
+    }
+
+    function drawChannelColumn() {
+        const rows = view.channels.map((st) => `
+            <div class="gf-channel">
+                <div class="gf-channel-label">
+                    <div class="gf-channel-num">${esc(st.channel_number || '?')}</div>
+                    <div class="gf-channel-name">${esc(st.network_name || '')}</div>
+                </div>
+            </div>`).join('');
+        $('gf-channels').innerHTML = `<div class="gf-channels-track" id="gf-channels-track">${rows}</div>`;
+    }
+
+    function fullWidthCell(kind, text) {
+        const cell = document.createElement('div');
+        cell.className = `gf-cell ${kind}`;
+        cell.style.left = '0px';
+        cell.style.width = '100%';
+        cell.innerHTML = `<span class="gf-cell-title">${esc(text)}</span>`;
+        return cell;
+    }
+
+    function programmeCell(block) {
+        const from = new Date(block.start_time);
+        const to = new Date(block.end_time);
+        if (to < view.start || from > view.end) return null;
+
+        const total = windowMinutes();
+        const first = (Math.max(view.start, from) - view.start) / 60000;
+        const last = (Math.min(view.end, to) - view.start) / 60000;
+        const cell = document.createElement('div');
+        cell.className = 'gf-cell';
+        cell.style.left = `calc(${(first / total) * 100}% + 1.5px)`;
+        cell.style.width = `calc(${((last - first) / total) * 100}% - 3px)`;
+
+        // A slot holding several short items lists them all in content;
+        // the first one names the slot and the rest are counted.
+        const items = Array.isArray(block.content) ? block.content : null;
+        const entry = (items ? items[0] : block.content) || {};
+        const more = items && items.length > 1 ? ` (+ ${items.length - 1} more)` : '';
+        const slotName = block.title || 'Untitled';
+
+        if (entry.tag && view.tintByShow[entry.tag]) {
+            cell.style.background = view.tintByShow[entry.tag];
+        }
+
+        let lead = null;
+        let sub = '';
+        if (entry.show_title) {
+            // Series on top; below it the episode, or the file's own title
+            // when no episode name was found.
+            lead = entry.show_title;
+            sub = entry.episode_title
+                || (entry.title && entry.title !== entry.show_title ? entry.title : '');
+            if (sub) sub += more;
+        } else if (!entry.episode_title && entry.title && entry.title !== slotName) {
+            // A film in a named slot: the film on top, the slot below.
+            lead = entry.title;
+            sub = slotName;
+        }
+
+        const heading = lead === null
+            ? `<span class="gf-cell-title">${esc(slotName)}</span>`
+            : `<span class="gf-cell-title gf-cell-title--lead">${esc(lead)}</span>`
+              + (sub ? `<span class="gf-cell-sub">${esc(sub)}</span>` : '');
+        cell.innerHTML = `${heading}<span class="gf-cell-time">${clockText(from)}</span>`;
+        return cell;
+    }
+
+    async function drawLanes(token) {
+        const outdated = () => token !== view.renderToken;
+        const lanes = $('gf-lanes');
+        lanes.style.width = Math.ceil(windowMinutes() / 30) * COLUMN_PX + 'px';
+        lanes.innerHTML = '';
+
+        const from = apiTime(new Date(view.start.getTime() - LOOKBACK_MS));
+        const to = apiTime(view.end);
+        const laneOf = new Map();
+        for (const st of view.channels) {
+            const lane = document.createElement('div');
+            lane.className = 'gf-lane';
+            lane.appendChild(st.timetable
+                ? fullWidthCell('gf-cell--note', 'Loading…')
+                : fullWidthCell('gf-cell--blurb',
+                    String(st.guide_description || '').trim() || st.network_name || ''));
+            laneOf.set(st.network_name, lane);
+            lanes.appendChild(lane);
+        }
+
+        // All channels are fetched at once; each lane fills in as its
+        // answer arrives, so the order on screen never changes.
+        await Promise.all(view.channels.filter((st) => st.timetable).map(async (st) => {
+            let cells;
+            try {
+                const blocks = await window.krevonCommon.fetchSchedule(st.network_name, from, to);
+                if (outdated()) return;
+                cells = (blocks || []).map(programmeCell).filter(Boolean);
+                if (!blocks || !blocks.length) cells = [fullWidthCell('gf-cell--note', 'No Programming Data')];
+            } catch (err) {
+                console.error('[guide] schedule for', st.network_name, 'failed', err);
+                cells = [fullWidthCell('gf-cell--error', 'Error loading schedule')];
+            }
+            if (outdated()) return;
+            const lane = laneOf.get(st.network_name);
+            if (lane) lane.replaceChildren(...cells);
+        }));
+    }
+
+    async function redraw() {
+        drawRuler();
+        const token = ++view.renderToken;
+        await drawLanes(token);
+        if (token === view.renderToken) $('gf-scroller').scrollLeft = 0;
+    }
+
+    // ---- clock and now marker -----------------------------------------
+
+    function showClock() {
+        const clock = $('gf-clock');
+        if (!clock) return;
+        const ahead = view.offsetMin !== 0;
+        clock.classList.toggle('gf-clock--ahead', ahead);
+        if (!ahead) {
+            clock.textContent = clockText(view.now, true);
+        } else if (startOfDay(view.start).getTime() === startOfDay(new Date()).getTime()) {
+            clock.textContent = clockText(view.start);
+        } else {
+            const day = view.start.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+            clock.textContent = `${day} ${clockText(view.start)}`;
+        }
+    }
+
+    function placeNowMarker() {
+        const ruler = $('gf-ruler');
+        const old = ruler.querySelector('.gf-now-marker');
+        if (old) old.remove();
+        const total = windowMinutes();
+        const into = (view.now - view.start) / 60000;
+        if (into < 0 || into > total) return;
+        const marker = document.createElement('div');
+        marker.className = 'gf-now-marker';
+        marker.style.left = `calc(${CHANNEL_COL_PX}px + (100% - ${CHANNEL_COL_PX}px) * ${(into / total) * 100} / 100)`;
+        ruler.appendChild(marker);
+    }
+
+    function everySecond() {
+        view.now = new Date();
+        showClock();
+        placeNowMarker();
+    }
+
+    // The grid stays "current half hour + offset": when the wall clock
+    // passes a half hour, the whole grid moves on with it.
+    function everyMinute() {
+        const due = currentHalfHour().getTime() + view.offsetMin * 60000;
+        if (due === view.start.getTime()) return;
+        placeWindow();
+        redraw();
+        tellParent();
+    }
+
+    // ---- navigation from guide.html -----------------------------------
+
+    async function moveTo(offsetMin) {
+        const target = Math.max(0, offsetMin);
+        if (target === view.offsetMin) return;
+        view.offsetMin = target;
+        const token = ++view.renderToken;
+        placeWindow();
+        drawRuler();
+        tellParent();       // buttons follow every click at once ...
+        await new Promise((r) => setTimeout(r, NAV_SETTLE_MS));
+        if (token !== view.renderToken) return;   // ... the data only the last
+        await drawLanes(token);
+        if (token === view.renderToken) tellParent();
+    }
+
+    // Same time of day as the grid shows now, on a calendar day 0..6 ahead.
+    function offsetForDay(dayOffset) {
+        const days = Math.max(0, Math.min(6, Number(dayOffset) || 0));
+        const base = currentHalfHour();
+        const shown = new Date(base.getTime() + view.offsetMin * 60000);
+        const target = startOfDay(new Date());
+        target.setDate(target.getDate() + days);
+        target.setHours(shown.getHours(), shown.getMinutes(), 0, 0);
+        return Math.round((target - base) / 60000);
+    }
+
+    window.addEventListener('message', (event) => {
+        const msg = event.data;
+        if (!msg || msg.type !== 'guide-nav') return;
+        if (msg.direction === 'forward') moveTo(view.offsetMin + NAV_STEP_MIN);
+        else if (msg.direction === 'back') moveTo(view.offsetMin - NAV_STEP_MIN);
+        else if (msg.direction === 'now') moveTo(0);
+        else if (msg.direction === 'jump') moveTo(Number(msg.offsetMinutes) || 0);
+        else if (msg.direction === 'jump-day') moveTo(offsetForDay(msg.dayOffset));
+    });
+
+    // ---- start ---------------------------------------------------------
+
+    async function start() {
+        view.now = new Date();
+        placeWindow();
+        await loadGenreTints();     // before the first cells, so they appear coloured
+        view.channels = await loadChannels();
+        if (!view.channels.length) {
+            $('gf-lanes').innerHTML = '<p>No stations found.</p>';
+        } else {
+            drawRuler();
+            drawChannelColumn();
+            await drawLanes(view.renderToken);
+            tellParent();
+        }
+        setInterval(everySecond, 1000);
+        setInterval(everyMinute, 60000);
+    }
+
+    $('gf-scroller').addEventListener('scroll', function () {
+        const track = $('gf-channels-track');
+        if (track) track.style.transform = `translateY(${-this.scrollTop}px)`;
+    });
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', start);
+    } else {
+        start();
+    }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<!--
+  TV Shows — ON-TV show detail (10-foot, d-pad). Phase 1 (live data),
+  2026-06-26. Sibling of tv_shows_tv.html (the hub). URL:
+  show_tv.html?show=<derived_tag>[&play=<entry_uuid>]
+
+  hero (poster + Resume) -> season tabs -> vertical episode list ->
+  KrevonWebPlayer (HLS) on OK. Back (Esc/Backspace) -> hub.
+
+  Data (player-origin, same-origin):
+    GET /library/tv-shows/{tag}              -> seasons + episodes (unauth read)
+    GET /library/tv-shows/{tag}/playback-meta-> per-user watched/position
+                                               (cookie; {} on 401 -> no states)
+  Sizing in vh (proportional; fills 4K). d-pad uses getBoundingClientRect.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Show — Krevon</title>
+<link rel="stylesheet" href="/static/vendor/tabler-icons/tabler-icons-subset.css">
+<link rel="stylesheet" href="/static/krevon-web-player.css?v=portal67">
+<style>
+:root{--font-sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;--border:#1f2a40}
+html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
+.ksd-wrap{--acc:#46b6e8;--scr:#0e1422;--bar:#121a2c;--txt:#eef2f8;--mut:#9aa6bb;--ln:#1b2433;font-family:var(--font-sans);color:var(--txt)}
+.ksd-screen{position:relative;height:100vh;background:var(--scr);overflow:hidden}
+.ksd-scroll{position:absolute;inset:0;overflow:hidden;scroll-behavior:smooth}
+.ksd-scroll::-webkit-scrollbar{width:0;height:0}
+.ksd-bar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:1.6vh;height:7.4vh;padding:0 3.7vh;background:var(--bar);border-bottom:0.093vh solid var(--border)}
+.ksd-ctx{font-size:2.3vh;letter-spacing:.22em}
+.ksd-right{margin-left:auto;display:flex;align-items:center;gap:2vh;color:var(--mut);font-size:2vh}
+.ksd-clock{display:flex;align-items:center;gap:0.741vh}
+.ksd-stack{padding:0 0 3.704vh}
+.det-hero{position:relative;min-height:33vh;display:flex;align-items:flex-end;overflow:hidden}
+.det-bd{position:absolute;inset:0}
+.det-word{position:absolute;right:-0.556vh;top:2.222vh;font-size:11vh;font-weight:500;letter-spacing:-.02em;color:rgba(255,255,255,.05);white-space:nowrap}
+.det-scrim{position:absolute;inset:0;background:linear-gradient(0deg,rgba(12,17,28,.97) 6%,rgba(12,17,28,.35) 60%,rgba(12,17,28,.5) 100%),linear-gradient(90deg,rgba(12,17,28,.7) 0%,rgba(12,17,28,.1) 55%)}
+.det-back{position:absolute;top:2.2vh;left:3.4vh;z-index:2;font-size:2vh;color:#c4cbd8;display:flex;align-items:center;gap:0.7vh;cursor:pointer}
+.det-inner{position:relative;display:flex;gap:3.2vh;padding:7vh 3.7vh 3.2vh;align-items:flex-end;width:100%}
+.det-poster{position:relative;width:21vh;height:31.5vh;flex-shrink:0;border-radius:1.111vh;overflow:hidden;display:flex;align-items:center;justify-content:center;text-align:center;padding:1.111vh;font-size:2.6vh;font-weight:500;color:rgba(255,255,255,.92);text-shadow:0 0.093vh 0.556vh rgba(0,0,0,.5)}
+.det-poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.det-col{min-width:0;padding-bottom:0.37vh}
+.det-name{font-size:5.4vh;font-weight:500;letter-spacing:-.02em;line-height:1.05;margin-bottom:0.9vh}
+.det-sub{font-size:2.5vh;color:#c4cbd8;margin-bottom:1.4vh}
+.det-sub b{color:var(--txt);font-weight:500}
+.det-ov{font-size:2.5vh;color:#b9c2d2;line-height:1.5;max-width:92vh;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:2.6vh}
+.det-actions{display:flex;align-items:center;gap:1.9vh}
+.det-resume{display:inline-flex;align-items:center;gap:1.1vh;padding:2vh 3.6vh;background:#eef2f8;color:#0e1422;border:0.093vh solid #eef2f8;border-radius:0.9vh;font-size:3vh;font-weight:500;cursor:pointer}
+.det-resume.foc{box-shadow:0 0 0 0.37vh var(--acc),0 0 0 1.111vh rgba(70,182,232,.28)}
+.det-note{font-size:2.4vh;color:var(--mut)}
+.seasonbar{display:flex;gap:2vh;align-items:center;padding:1.1vh 3.4vh 0;border-bottom:0.093vh solid var(--ln);margin-bottom:0.9vh}
+/* One row that slides sideways as you move along it, like the streaming
+   apps (2026-11-21: SVU's 27 seasons wrapped into four rows). */
+.stabs{position:relative;display:flex;gap:0.7vh;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 2.5vh,#000 calc(100% - 5vh),transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 2.5vh,#000 calc(100% - 5vh),transparent 100%);padding:0 2.5vh}
+.stabs::-webkit-scrollbar{display:none}
+.stab{flex-shrink:0;white-space:nowrap;background:transparent;color:var(--mut);border:none;padding:1.6vh 2.4vh;cursor:pointer;border-bottom:0.278vh solid transparent;font-size:3vh;font-weight:500;font-family:inherit}
+.stab.active{color:var(--txt);border-bottom-color:var(--acc)}
+.stab.foc{color:var(--txt);box-shadow:inset 0 0 0 0.278vh var(--acc);border-radius:0.741vh}
+.readout{flex-shrink:0;white-space:nowrap;font-size:2.4vh;color:var(--mut);padding-right:0.7vh}
+.ep-list{padding:0.7vh 2.8vh 0}
+.ep{display:flex;gap:2.4vh;align-items:center;padding:2.2vh 1.6vh;border-bottom:0.093vh solid var(--ln);cursor:pointer;border-radius:0.926vh}
+.ep.watched{opacity:.6}
+.ep.foc{background:rgba(70,182,232,.12);box-shadow:inset 0 0 0 0.278vh var(--acc);border-bottom-color:transparent}
+.ep-num{width:3.8vh;text-align:right;flex-shrink:0;font-size:2.8vh;color:var(--mut);font-variant-numeric:tabular-nums}
+.ep-still{width:27vh;height:15.2vh;flex-shrink:0;position:relative;border-radius:0.741vh;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#1a2238;color:rgba(255,255,255,.5);font-size:1.7vh}
+.ep-still img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ep-still .play{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:5vh;color:#fff;opacity:0;transition:opacity .12s;background:rgba(6,10,18,.3);z-index:2}
+.ep.foc .ep-still .play{opacity:1}
+.ep-prog{position:absolute;left:0;bottom:0;height:0.55vh;background:var(--acc);z-index:2}
+.ep-body{min-width:0;flex:1}
+.ep-trow{display:flex;align-items:baseline;gap:1.4vh;flex-wrap:wrap}
+.ep-title{font-size:3vh;font-weight:500}
+.ep-dur{font-size:2.4vh;color:var(--mut);font-variant-numeric:tabular-nums}
+.ep-left{font-size:2.4vh;color:#7fcdec;font-weight:500}
+.ep-seen{font-size:2.4vh;color:#5dcaa5;font-weight:500}
+.ep-desc{font-size:2.4vh;color:var(--mut);margin-top:0.5vh;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.ksd-empty{padding:6vh 3.7vh;color:var(--mut);font-size:2.9vh}
+.ksd-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:3.5vh;z-index:9;background:rgba(8,12,20,.96);border:0.093vh solid #2c3850;color:var(--txt);font-size:2vh;padding:1.4vh 2.3vh;border-radius:0.926vh;display:flex;align-items:center;gap:1.1vh;opacity:0;transition:opacity .18s ease;pointer-events:none}
+.ksd-toast.on{opacity:1}
+/* Resume / Start-over prompt — modeled on the PPV rent popup
+   (.detail-overlay/.detail-card/.detail-btn): glass card, big bold
+   uppercase buttons, accent focus. Explicit colors (the PPV theme
+   values) since this sits outside .ksd-wrap where --txt/--acc live. */
+/* No backdrop-filter blur — it's cheap on WKWebView (Mac) but very
+   expensive on QtWebEngine (Linux): any repaint (e.g. switching the
+   focused button) re-blurs the whole backdrop → laggy. A solid dim
+   reads the same and stays snappy on the TVs. */
+.ksd-prompt{position:fixed;inset:0;z-index:12;display:none;align-items:center;justify-content:center;padding:4vh 4vw;background:rgba(8,13,24,.86);font-family:var(--font-sans)}
+.ksd-prompt.on{display:flex}
+/* max-width sized for the 4-across hub-arrival case (Resume / Start
+   over / Go to show / Remove); 3-across just breathes more. */
+.ksd-prompt-card{width:100%;max-width:136vh;background:rgba(15,24,40,.94);border:0.1vh solid rgba(255,255,255,.18);border-radius:1.6vh;box-shadow:0 6vh 12vh rgba(0,0,0,.7);padding:4.4vh 4.8vh 3.6vh;text-align:center}
+.ksd-prompt-eyebrow{font-size:1.8vh;letter-spacing:.16em;text-transform:uppercase;color:#8b949e;margin-bottom:1.2vh}
+.ksd-prompt-title{font-size:3.6vh;font-weight:700;letter-spacing:-.02em;line-height:1.1;color:#e6edf3;margin-bottom:3.4vh}
+.ksd-prompt-actions{display:flex;gap:1.6vh;justify-content:center}
+.ksd-prompt-opt{flex:1;max-width:44vh;box-sizing:border-box;padding:2.2vh 1.6vh;border-radius:1vh;border:0.1vh solid rgba(255,255,255,.10);background:rgba(255,255,255,.06);color:#e6edf3;font-size:2.4vh;font-weight:700;letter-spacing:.05em;text-transform:uppercase;font-family:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:1vh;white-space:nowrap}
+.ksd-prompt-opt.primary{background:rgba(121,184,255,.14);border-color:rgba(121,184,255,.45);color:#79b8ff}
+.ksd-prompt-opt.foc{border-color:#79b8ff;box-shadow:0 0 0 0.3vh rgba(121,184,255,.30)}
+.ksd-prompt-opt.primary.foc{background:#79b8ff;border-color:#79b8ff;color:#0b1220}
+.ksd-prompt-opt.danger{color:#f0997b;border-color:rgba(216,90,48,.40)}
+.ksd-prompt-opt.danger.foc{background:#d85a30;border-color:#d85a30;color:#fff;box-shadow:0 0 0 0.3vh rgba(216,90,48,.35)}
+.ksd-prompt-hints{display:flex;justify-content:center;gap:2.4vh;margin-top:2vh;font-size:1.6vh;color:#5e6372;letter-spacing:.04em}
+.ksd-prompt-hints b{color:#79b8ff;font-weight:600}
+</style>
+</head>
+<body>
+<div class="ksd-wrap">
+  <div class="ksd-screen">
+    <div class="ksd-scroll" id="ksd-scroll">
+      <div class="ksd-bar">
+        <div class="ksd-ctx">TV SHOWS</div>
+        <div class="ksd-right"><span class="ksd-clock"><i class="ti ti-clock" aria-hidden="true"></i> <span id="ksd-clock-t">--:--</span></span></div>
+      </div>
+      <div class="ksd-stack" id="ksd-stack"><div class="ksd-empty">Loading…</div></div>
+    </div>
+    <div class="ksd-toast" id="ksd-toast"><i class="ti ti-player-play" aria-hidden="true"></i><span id="ksd-toast-t"></span></div>
+  </div>
+</div>
+<div class="ksd-prompt" id="ksd-prompt">
+  <div class="ksd-prompt-card">
+    <div class="ksd-prompt-eyebrow" id="ksd-prompt-eyebrow">Continue watching?</div>
+    <div class="ksd-prompt-title" id="ksd-prompt-title"></div>
+    <div class="ksd-prompt-actions">
+      <button class="ksd-prompt-opt primary" id="ksd-opt-0"><i class="ti ti-player-play" aria-hidden="true"></i> <span id="ksd-opt-0-t">Resume</span></button>
+      <button class="ksd-prompt-opt" id="ksd-opt-1"><i class="ti ti-rotate" aria-hidden="true"></i> Start over</button>
+      <!-- Only shown when the prompt was raised by a hub Continue
+           Watching click (?play=…): a viewer who fell asleep mid-episode
+           may want the show page, not playback (2026-09-20).
+           From the show's own episode list you're already here. -->
+      <button class="ksd-prompt-opt" id="ksd-opt-goto" style="display:none"><i class="ti ti-list-details" aria-hidden="true"></i> Go to show</button>
+      <button class="ksd-prompt-opt danger" id="ksd-opt-2"><i class="ti ti-trash" aria-hidden="true"></i> Remove</button>
+    </div>
+    <div class="ksd-prompt-hints"><span><b>◀ ▶</b> switch</span><span><b>OK</b> confirm</span><span><b>Back</b> close</span></div>
+  </div>
+</div>
+<script src="/static/krevon-web-player.js?v=portal77"></script>
+<script>
+(function(){
+  var PAL=['#23415f','#5a3550','#3a5a3f','#6b5a2e','#2e4a6b','#4a2e6b','#5a3a2e','#2e5a55'];
+  function colr(t){var s=0;t=t||'';for(var i=0;i<t.length;i++)s+=t.charCodeAt(i);return PAL[s%PAL.length];}
+  function dk(t){return 'linear-gradient(135deg,'+colr(t)+',#0e1422)';}
+  function esc(s){return s==null?'':String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+  function pad(n){return String(n).padStart(2,'0');}
+  function resolveImg(p){ if(!p) return ''; if(p.indexOf('http://')===0||p.indexOf('https://')===0) return p; if(p.indexOf('/library/')===0) return p; return 'https://image.tmdb.org/t/p/w500'+p; }
+  function imgEl(url){ return url?'<img src="'+esc(url)+'" loading="lazy" onerror="this.remove()">':''; }
+  function mins(sec){ return (sec>0)?Math.max(0,Math.round(sec/60)):0; }
+  function back(){ location.href='tv_shows_tv.html'; }
+
+  function tick(){var d=new Date(),h=d.getHours(),m=d.getMinutes(),ap=h>=12?'PM':'AM';h=h%12;if(h===0)h=12;var el=document.getElementById('ksd-clock-t');if(el)el.textContent=h+':'+pad(m)+' '+ap;}
+  tick(); setInterval(tick,15000);
+
+  var params=new URLSearchParams(location.search);
+  var showTag=params.get('show')||'';
+  var autoUuid=params.get('play')||'';
+
+  var stack=document.getElementById('ksd-stack');
+  var scroller=document.getElementById('ksd-scroll');
+  var show=null, meta={}, seasons=[], activeIdx=0;
+  var rows=[], r=0, c=0, want=0, first=true;
+
+  async function getJSON(url){ try{var x=await fetch(url,{credentials:'same-origin'});if(!x.ok)return null;return await x.json();}catch(e){return null;} }
+
+  function epName(ep,idx){
+    var sn=(ep.season_number!=null&&ep.episode_number!=null)?('S'+pad(ep.season_number)+'E'+pad(ep.episode_number)):'';
+    var title=ep.episode_title||sn||ep.title||('Episode '+(idx+1));
+    var num=(ep.episode_number!=null)?ep.episode_number:(idx+1);
+    return {sn:sn,title:title,num:num};
+  }
+  // Where to pick the show up: the episode you watched MOST RECENTLY, on
+  // any TV. Unfinished → Resume it; finished → the episode after it (as
+  // Continue Watching does). It used to be the furthest-in unfinished
+  // episode, so one left paused on one TV beat an evening of
+  // episodes on another (2026-11-21).
+  function lastWatched(){
+    var best=null;
+    (show.seasons||[]).forEach(function(s){(s.episodes||[]).forEach(function(ep){
+      var m=meta[ep.uuid]; if(!m||!m.updated_at||!(m.completed||m.position_seconds>0)) return;
+      if(!best||m.updated_at>best.m.updated_at) best={ep:ep,m:m};
+    });});
+    return best;
+  }
+  function findResume(){
+    var last=lastWatched();
+    if(last) return (!last.m.completed&&last.m.position_seconds>30)?last:null;
+    var best=null;   // a master without updated_at: the old rule
+    (show.seasons||[]).forEach(function(s){(s.episodes||[]).forEach(function(ep){
+      var m=meta[ep.uuid]; if(m&&m.position_seconds>30&&!m.completed){ if(!best||m.position_seconds>best.m.position_seconds) best={ep:ep,m:m}; }
+    });});
+    return best;
+  }
+  // After the last-watched episode: the next one not yet finished.
+  function findNext(){
+    var last=lastWatched(); if(!last||findResume()) return null;
+    var eps=[]; seasons.forEach(function(s){ if(s.season_number!==-1) eps=eps.concat(s.episodes||[]); });
+    var i=eps.findIndex(function(e){return e.uuid===last.ep.uuid;}); if(i<0) return null;
+    if(!last.m.completed) i-=1;   // barely started: that one is next
+    for(var j=i+1;j<eps.length;j++){ var m=meta[eps[j].uuid]; if(!m||!m.completed){ var si=seasons.findIndex(function(s){return (s.episodes||[]).indexOf(eps[j])>=0;}); return {ep:eps[j],si:si}; } }
+    return null;
+  }
+  function firstUnwatched(){
+    for(var i=0;i<seasons.length;i++){ var eps=seasons[i].episodes||[]; for(var j=0;j<eps.length;j++){ var m=meta[eps[j].uuid]; if(!m||(!m.completed&&(m.position_seconds||0)<30)) return {ep:eps[j],si:i}; } }
+    return (seasons[0]&&seasons[0].episodes&&seasons[0].episodes[0])?{ep:seasons[0].episodes[0],si:0}:null;
+  }
+  function watchedCount(){ var n=0; for(var k in meta){ if(meta[k]&&meta[k].completed) n++; } return n; }
+
+  async function load(){
+    show=await getJSON('/library/tv-shows/'+encodeURIComponent(showTag));
+    var pm=await getJSON('/library/tv-shows/'+encodeURIComponent(showTag)+'/playback-meta');
+    meta=(pm&&pm.entries)||{};
+    if(!show){ stack.innerHTML='<div class="ksd-empty">Couldn’t load this show.</div>'; return; }
+    seasons=(show.seasons||[]).filter(function(s){return s.season_number!==-1;});
+    if(!seasons.length) seasons=(show.seasons||[]);
+    // default season = the resume/first-unwatched episode's season
+    var fu=findResume()||findNext()||firstUnwatched();
+    if(fu&&fu.ep){ var sIdx=seasons.findIndex(function(s){return (s.episodes||[]).some(function(e){return e.uuid===fu.ep.uuid;});}); if(sIdx>=0) activeIdx=sIdx; }
+    render();
+    // Arrived from the hub's Continue watching rail (?play=<uuid>): these
+    // are in-progress by definition, so offer Resume / Start over too
+    // (don't silently resume — feature request 2026-06-28).
+    if(autoUuid){ tryPlay(autoUuid, true, true); }
+  }
+
+  function heroHtml(){
+    var res=findResume(), fu=findNext()||firstUnwatched();
+    var resumeUuid, label;
+    if(res){ var n=epName(res.ep,0); var left=mins((res.m.duration_seconds||0)-res.m.position_seconds); resumeUuid=res.ep.uuid; label='Resume '+(n.sn||'')+(left>0?' · '+left+' min left':''); }
+    else if(fu){ var n2=epName(fu.ep,0); resumeUuid=fu.ep.uuid; label='Play '+(n2.sn||'episode'); }
+    else { resumeUuid=''; label='Play'; }
+    var poster=resolveImg(show.show_poster_url);
+    var wc=watchedCount();
+    return '<div class="det-hero"><div class="det-bd" style="background:'+dk(show.show_title)+'"></div>'
+      +'<div class="det-word">'+esc((show.show_title||'').toUpperCase())+'</div><div class="det-scrim"></div>'
+      +'<div class="det-back" id="det-back"><i class="ti ti-chevron-left" aria-hidden="true"></i> TV Shows</div>'
+      +'<div class="det-inner"><div class="det-poster" style="background:'+colr(show.show_title)+'">'+esc(show.show_title||'')+imgEl(poster)+'</div>'
+      +'<div class="det-col"><div class="det-name">'+esc(show.show_title||showTag)+'</div>'
+      +'<div class="det-sub"><b>'+(show.season_count||seasons.length)+' season'+((show.season_count||seasons.length)===1?'':'s')+' · '+(show.episode_count||0)+' episode'+((show.episode_count)===1?'':'s')+'</b></div>'
+      +(show.description?'<div class="det-ov">'+esc(show.description)+'</div>':'')
+      +'<div class="det-actions"><button class="det-resume" id="det-resume" data-uuid="'+esc(resumeUuid)+'" data-label="'+esc(label)+'"><i class="ti ti-player-play" aria-hidden="true"></i> '+esc(label)+'</button>'
+      +(wc>0?'<span class="det-note">'+wc+' of '+(show.episode_count||0)+' watched</span>':'')+'</div></div></div></div>';
+  }
+  function tabsHtml(){
+    var h='<div class="seasonbar" id="seasonbar"><div class="stabs" id="stabs">';
+    h+=seasons.map(function(s,i){ var lbl=(s.season_number===-1)?'Specials':('Season '+s.season_number); return '<button class="stab'+(i===activeIdx?' active':'')+'" data-label="'+esc(lbl)+'">'+esc(lbl)+'</button>'; }).join('')+'</div>';
+    var season=seasons[activeIdx]||{episodes:[]};
+    var wseen=(season.episodes||[]).filter(function(e){return meta[e.uuid]&&meta[e.uuid].completed;}).length;
+    h+='<span class="readout">'+((season.episodes||[]).length)+' episodes'+(wseen?' · '+wseen+' watched':'')+'</span></div>';
+    return h;
+  }
+  function epListHtml(){
+    var season=seasons[activeIdx]||{episodes:[]};
+    return '<div class="ep-list">'+(season.episodes||[]).map(function(ep,i){
+      var n=epName(ep,i); var m=meta[ep.uuid]||{};
+      var dur=ep.duration||m.duration_seconds||0;
+      var pct=(m.position_seconds>0&&m.duration_seconds>0)?Math.min(100,(m.position_seconds/m.duration_seconds)*100):0;
+      var state=m.completed?'<span class="ep-seen"><i class="ti ti-check" aria-hidden="true"></i> Watched</span>'
+        :(pct>0?'<span class="ep-left">'+mins((dur)-(m.position_seconds||0))+' min left</span>':'');
+      var still=resolveImg(ep.episode_still_path);
+      return '<div class="ep'+(m.completed?' watched':'')+'" data-uuid="'+esc(ep.uuid)+'" data-label="Play — '+esc(n.title)+'">'
+        +'<div class="ep-num">'+n.num+'</div>'
+        +'<div class="ep-still">'+imgEl(still)+(pct>0&&!m.completed?'<div class="ep-prog" style="width:'+pct.toFixed(1)+'%"></div>':'')+'<div class="play"><i class="ti ti-player-play" aria-hidden="true"></i></div></div>'
+        +'<div class="ep-body"><div class="ep-trow"><span class="ep-title">'+esc(n.title)+'</span>'+(dur?'<span class="ep-dur">'+Math.round(dur/60)+' min</span>':'')+state+'</div>'
+        +(ep.episode_overview?'<div class="ep-desc">'+esc(ep.episode_overview)+'</div>':'')+'</div></div>';
+    }).join('')+'</div>';
+  }
+
+  function render(){ stack.innerHTML=heroHtml()+tabsHtml()+epListHtml(); buildRows(); if(rows.length){first=true;paint();} }
+  function renderEpisodesOnly(){ // season switch: only rebuild tabs active + ep list
+    document.querySelector('.ep-list').outerHTML=epListHtml();
+    var old=document.getElementById('stabs'), x=old?old.scrollLeft:0;
+    var sb=document.getElementById('seasonbar'); sb.outerHTML=tabsHtml();
+    var nw=document.getElementById('stabs'); if(nw) nw.scrollLeft=x;
+    buildRows();
+  }
+
+  var stabsCache=[];
+  function buildRows(){
+    rows=[];
+    var resume=document.getElementById('det-resume');
+    rows.push([resume]);
+    stabsCache=Array.prototype.slice.call(document.querySelectorAll('.stab'));
+    rows.push(stabsCache);
+    Array.prototype.slice.call(document.querySelectorAll('.ep')).forEach(function(e){rows.push([e]);});
+    // clicks
+    if(resume) resume.onclick=function(){r=0;c=0;paint();activate();};
+    var back=document.getElementById('det-back'); if(back) back.onclick=function(){location.href='tv_shows_tv.html';};
+    stabsCache.forEach(function(t,i){ t.onclick=function(){activeIdx=i;renderEpisodesOnly();r=1;c=i;want=i;paint();}; });
+    Array.prototype.slice.call(document.querySelectorAll('.ep')).forEach(function(e){ e.onclick=function(){for(var ri=0;ri<rows.length;ri++){if(rows[ri][0]===e){r=ri;c=0;break;}}paint();activate();}; });
+  }
+
+  function paint(){
+    rows.forEach(function(row){row.forEach(function(el){el.classList.remove('foc');});});
+    if(!rows[r]) r=0; if(!rows[r][c]) c=0;
+    var el=rows[r][c]; el.classList.add('foc');
+    stabsIntoView(first);
+    var top=0;
+    if(r>0){var er=el.getBoundingClientRect(),sr=scroller.getBoundingClientRect();top=er.top-sr.top+scroller.scrollTop-(scroller.clientHeight*0.089);}
+    var maxT=scroller.scrollHeight-scroller.clientHeight;
+    top=Math.max(0,Math.min(maxT,top));
+    scroller.scrollTo({top:top,behavior:first?'auto':'smooth'});
+    first=false;
+  }
+  // Keep the active / focused season in the middle of the row's view.
+  function stabsIntoView(instant){
+    var box=document.getElementById('stabs'); if(!box) return;
+    var t=(r===1&&rows[1]&&rows[1][c])||box.children[activeIdx]; if(!t) return;
+    var x=t.offsetLeft-(box.clientWidth-t.offsetWidth)/2;
+    x=Math.max(0,Math.min(box.scrollWidth-box.clientWidth,x));
+    if(Math.abs(box.scrollLeft-x)<1) return;
+    if(instant) box.scrollLeft=x; else box.scrollTo({left:x,behavior:'smooth'});
+  }
+  function move(dr,dc){
+    if(!rows.length) return;
+    if(dc){
+      c=Math.max(0,Math.min(rows[r].length-1,c+dc)); want=c;
+      if(r===1){ activeIdx=c; renderEpisodesOnly(); }
+    }
+    if(dr){
+      r=Math.max(0,Math.min(rows.length-1,r+dr));
+      if(r===1){ c=Math.min(activeIdx,rows[1].length-1); want=c; } else { c=Math.min(want,rows[r].length-1); }
+    }
+    paint();
+  }
+  var toast=document.getElementById('ksd-toast'),toastT=document.getElementById('ksd-toast-t'),tmr;
+  function say(txt){toastT.textContent=txt;toast.classList.add('on');clearTimeout(tmr);tmr=setTimeout(function(){toast.classList.remove('on');},1500);}
+  function activate(){
+    if(!rows.length) return;
+    var el=rows[r][c];
+    var uuid=el.getAttribute('data-uuid');
+    if(!uuid) return;
+    // The hero "Resume" button resumes directly (that's its job); picking
+    // an in-progress EPISODE from the list offers Resume / Start over.
+    tryPlay(uuid, el.id!=='det-resume');
+  }
+  function playEpisode(uuid){
+    if(!uuid) return;
+    say('Loading…');
+    // Hand off to the player's native mpv (streams from the master, full
+    // quality). The player hides the webview, plays the episode, and
+    // re-tunes back to this channel when it ends.
+    fetch('/library/entries/'+encodeURIComponent(uuid)+'/play-native',{method:'POST',credentials:'same-origin'})
+      .then(function(r){ if(!r.ok){ return r.text().then(function(t){ say('Couldn’t play ('+r.status+')'); }); } })
+      .catch(function(){ say('Couldn’t reach the player.'); });
+  }
+
+  // ----- Resume / Start-over prompt (in-progress episode picked from the list) -----
+  var promptOpen=false, promptIdx=0, promptUuid='', promptOpts=[];
+  var PROMPT_IDS=['ksd-opt-0','ksd-opt-1','ksd-opt-goto','ksd-opt-2'];
+  function fmtTime(sec){ sec=Math.max(0,Math.floor(sec||0)); var h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),s=sec%60; return h>0?(h+':'+pad(m)+':'+pad(s)):(m+':'+pad(s)); }
+  function tryPlay(uuid,allowPrompt,fromHub){
+    var m=meta[uuid];
+    // Any in-progress episode (a row exists, not finished) gets the
+    // prompt — including the barely-started ones that sit in Continue
+    // Watching at a few seconds (so you can Resume / Start over / Remove
+    // them). The >30 cutoff only gates the hero "Resume" button's target.
+    if(allowPrompt&&m&&m.position_seconds>0&&!m.completed){ openPrompt(uuid,m,fromHub); }
+    // An "Up next" card from the hub (nothing to resume): still a prompt,
+    // so the show can be taken off Continue Watching (2026-10-10: after
+    // finishing an episode and dropping the show, there was no way to
+    // clear it).
+    else if(allowPrompt&&fromHub){ openPrompt(uuid,null,true); }
+    else { playEpisode(uuid); }
+  }
+  function openPrompt(uuid,m,fromHub){
+    promptUuid=uuid; promptIdx=0; promptOpen=true;
+    var ep=null; (show.seasons||[]).forEach(function(s){(s.episodes||[]).forEach(function(e){ if(e.uuid===uuid) ep=e; });});
+    var n=ep?epName(ep,0):{sn:'',title:''};
+    document.getElementById('ksd-prompt-title').textContent=(show.show_title||'')+(n.sn?(' · '+n.sn):'');
+    // m null = an "Up next" episode: Play from the top, no Start over.
+    document.getElementById('ksd-prompt-eyebrow').textContent=m?'Continue watching?':'Up next';
+    document.getElementById('ksd-opt-0-t').textContent=m?('Resume '+fmtTime(m.position_seconds)):'Play';
+    document.getElementById('ksd-opt-1').style.display=m?'':'none';
+    // "Go to show" only when the prompt came from a hub Continue
+    // Watching click (?play=…) — the fell-asleep case where the user
+    // wants the show page, not playback. Redundant from the ep list.
+    document.getElementById('ksd-opt-goto').style.display=fromHub?'':'none';
+    promptOpts=PROMPT_IDS.map(function(id){return document.getElementById(id);})
+      .filter(function(el){return el&&el.style.display!=='none';});
+    document.getElementById('ksd-prompt').classList.add('on');
+    paintPrompt();
+  }
+  function paintPrompt(){ promptOpts.forEach(function(el,i){ el.classList.toggle('foc',i===promptIdx); }); }
+  function promptMove(d){ promptIdx=Math.max(0,Math.min(promptOpts.length-1,promptIdx+d)); paintPrompt(); }
+  function closePrompt(){ promptOpen=false; document.getElementById('ksd-prompt').classList.remove('on'); }
+  function goToShow(){
+    // Land on the show page proper: drop the ?play trigger from the URL
+    // (so a refresh/Back doesn't re-raise the prompt) and park focus on
+    // the hero. The page under the prompt is already this show.
+    try{ history.replaceState(null,'',location.pathname+'?show='+encodeURIComponent(showTag)); }catch(e){}
+    r=0;c=0;want=0;paint();
+  }
+  function promptSelect(){
+    var uuid=promptUuid, el=promptOpts[promptIdx]; closePrompt();
+    if(!el) return;
+    if(el.id==='ksd-opt-2'){ removeFromContinue(uuid); }
+    else if(el.id==='ksd-opt-goto'){ goToShow(); }
+    else if(el.id==='ksd-opt-1'){ startOver(uuid); }
+    else { playEpisode(uuid); }
+  }
+  async function startOver(uuid){
+    say('Starting over…');
+    // Reset this episode's saved position to 0 (shared, on the master), then
+    // play — play-native then reads 0 and starts from the top. No server
+    // change needed; playback re-records progress from the start as you watch.
+    var body={entry_uuid:uuid,position_seconds:0};
+    var m=meta[uuid]; if(m&&m.duration_seconds) body.duration_seconds=m.duration_seconds;
+    try{ await fetch('/watch-progress',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); }catch(e){}
+    playEpisode(uuid);
+  }
+  async function removeFromContinue(uuid){
+    say('Removing…');
+    // Take the show off Continue Watching on the master (the player
+    // forwards) until it's watched again — an unfinished episode resets
+    // to "new", finished ones stay watched. Then re-render locally.
+    var ok=false;
+    try{ var rr=await fetch('/watch-progress/continue/remove',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({entry_uuid:uuid})}); ok=rr.ok; }catch(e){}
+    // A player too old for this route (Mac before 1.1.6) 404s — say so
+    // rather than "Removed" (2026-10-11: Cheers / DS9 Up Next
+    // looked removed and came straight back).
+    if(!ok){ say('Couldn’t remove — update this TV’s player'); return; }
+    if(meta[uuid]&&!meta[uuid].completed) delete meta[uuid];
+    // Drop the hub's ?play trigger so a refresh/Back doesn't re-raise it.
+    try{ history.replaceState(null,'',location.pathname+'?show='+encodeURIComponent(showTag)); }catch(e){}
+    render();
+    say('Removed from Continue Watching');
+  }
+
+  document.addEventListener('keydown',function(e){
+    var k=e.key;
+    // While the Resume/Start-over prompt is open it owns the d-pad:
+    // Up/Down switch options, OK selects, Back cancels (no page exit).
+    if(promptOpen){
+      if(k==='ArrowLeft'||k==='ArrowUp'){promptMove(-1);}
+      else if(k==='ArrowRight'||k==='ArrowDown'){promptMove(1);}
+      else if(k==='Enter'||k===' '){promptSelect();}
+      else if(k==='Escape'||k==='Backspace'){closePrompt();}
+      else return;
+      e.preventDefault(); return;
+    }
+    if(k==='ArrowRight'){move(0,1);}
+    else if(k==='ArrowLeft'){move(0,-1);}
+    else if(k==='ArrowDown'){move(1,0);}
+    else if(k==='ArrowUp'){move(-1,0);}
+    else if(k==='Enter'||k===' '){activate();}
+    else if(k==='Escape'||k==='Backspace'){back();}
+    else return;
+    e.preventDefault();
+  });
+
+  PROMPT_IDS.forEach(function(id){
+    document.getElementById(id).onclick=function(){
+      var i=promptOpts.indexOf(this);
+      if(i>=0){ promptIdx=i; promptSelect(); }
+    };
+  });
+
+  if(!showTag){ stack.innerHTML='<div class="ksd-empty">No show specified.</div>'; }
+  else { load(); }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<!--
+  Scheduling Audit — operator audit log + protection state for the
+  scheduler. Master-only admin page. Hits /v2/decisions and
+  /v2/protections (the API paths keep their historical /v2/ prefix;
+  user-facing copy doesn't mention V2 — it's just "the scheduler"
+  now, 2026-06-11).
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Scheduling Audit - Krevon</title>
+    <script>window.Krevon_NAV = 'scheduling-audit';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .v2-toolbar {
+            display: flex; align-items: center; gap: 1em;
+            margin-bottom: 1em; flex-wrap: wrap;
+        }
+        .v2-toolbar select, .v2-toolbar input {
+            background: var(--p-surface); color: var(--p-text);
+            border: 1px solid var(--p-border); padding: 0.35em 0.6em;
+            border-radius: 4px; font-size: 0.95em;
+        }
+        .v2-section {
+            margin-bottom: 2em;
+        }
+        .v2-section h2 {
+            color: var(--p-text); font-size: 1.15em;
+            margin: 0 0 0.6em; padding-bottom: 0.3em;
+            border-bottom: 1px solid var(--p-border);
+        }
+        .v2-meta {
+            color: var(--p-text-muted); font-size: 0.85em;
+            margin-bottom: 0.6em;
+        }
+        .v2-protections {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+            gap: 0.7em;
+        }
+        .v2-protection-card {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-left: 4px solid #ff9357;
+            border-radius: 6px; padding: 0.7em 0.9em;
+            color: var(--p-text);
+        }
+        .v2-protection-card .seq {
+            font-weight: 600; font-size: 1em; margin-bottom: 0.2em;
+        }
+        .v2-protection-card .rp {
+            color: var(--p-text-muted); font-size: 0.8em;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            word-break: break-all; margin-bottom: 0.4em;
+        }
+        .v2-protection-card button {
+            font-size: 0.8em; padding: 0.25em 0.6em;
+            background: transparent; color: var(--p-text-muted);
+            border: 1px solid var(--p-border); border-radius: 3px;
+            cursor: pointer;
+        }
+        .v2-protection-card button:hover {
+            background: #f85149; color: white; border-color: #f85149;
+        }
+        table.v2-decisions {
+            width: 100%; border-collapse: collapse;
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 6px; overflow: hidden;
+            font-size: 0.9em; color: var(--p-text);
+        }
+        table.v2-decisions th, table.v2-decisions td {
+            text-align: left; padding: 0.5em 0.7em;
+            border-bottom: 1px solid var(--p-border);
+        }
+        table.v2-decisions th {
+            background: rgba(255,255,255,0.04);
+            font-weight: 600; font-size: 0.85em;
+            color: var(--p-text-muted);
+            text-transform: uppercase; letter-spacing: 0.04em;
+        }
+        table.v2-decisions tr:last-child td { border-bottom: none; }
+        /* AZURE de-pill: decision kinds as quiet colored mono text —
+           the per-kind color carries the meaning, no chip chrome. */
+        .kind-badge {
+            display: inline-block;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+            font-size: 0.8em;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+        }
+        .kind-bleed, .kind-pad_drain { color: var(--p-accent); }
+        .kind-forward_cancel { color: #ffa657; }
+        .kind-backward_absorption, .kind-sizing_stack { color: #7ee787; }
+        .kind-multi_slot_consume { color: #d2a8ff; }
+        .kind-random_fill { color: #56d4dd; }
+        .kind-sizing_clean_fit, .kind-sizing_break_stretch { color: var(--p-text-muted); }
+        .kind-protection_set { color: #ff9357; }
+        .kind-protection_broken { color: #f85149; font-weight: 700; }
+        .rationale {
+            color: var(--p-text-muted); font-size: 0.85em;
+            font-family: ui-monospace, SFMono-Regular, monospace;
+        }
+        .v2-empty {
+            color: var(--p-text-muted); font-style: italic;
+            padding: 1em 0;
+        }
+    </style>
+</head>
+<body>
+    <script src="common.js?v=portal80"></script>
+    <script src="krevon_client.js"></script>
+    <script>
+        async function pageBoot() {
+            const content = `
+                <div class="content-section">
+                    <nav class="p-subnav" aria-label="Schedule sections">
+                    <a href="/static/lineup.html" class="p-subnav-link">Lineup</a>
+                        <a href="/static/schedule.html" class="p-subnav-link">Grid (legacy)</a>
+                        <a href="/static/programming.html" class="p-subnav-link">Overrides</a>
+                        <a href="/static/sequences.html" class="p-subnav-link">Sequences</a>
+                        <a href="/static/auto_extend.html" class="p-subnav-link">Auto-Extend</a>
+                        <a href="/static/scheduling_audit.html" class="p-subnav-link active">Audit</a>
+                    </nav>
+                    <h1>Scheduling Audit</h1>
+                    <p class="v2-meta">
+                        The scheduler's audit log + protection state.
+                        Operator-only; master-served.
+                    </p>
+
+                    <div class="v2-toolbar">
+                        <label>Station:
+                          <select id="v2-station">
+                            <option value="">All</option>
+                          </select>
+                        </label>
+                        <label>Decision kind:
+                          <select id="v2-kind">
+                            <option value="">All</option>
+                            <option>sizing_clean_fit</option>
+                            <option>sizing_stack</option>
+                            <option>sizing_break_stretch</option>
+                            <option>bleed</option>
+                            <option>pad_drain</option>
+                            <option>forward_cancel</option>
+                            <option>backward_absorption</option>
+                            <option>multi_slot_consume</option>
+                            <option>random_fill</option>
+                            <option>protection_set</option>
+                            <option>protection_broken</option>
+                          </select>
+                        </label>
+                        <label>Limit:
+                          <input id="v2-limit" type="number" min="10" max="500" value="100" style="width: 80px">
+                        </label>
+                        <button class="pure-button pure-button-primary" id="v2-refresh">Refresh</button>
+                    </div>
+
+                    <div class="v2-section">
+                        <h2>Active cancellation protections</h2>
+                        <p class="v2-meta">
+                            Sequences where the next-up episode was cancelled in a prior
+                            generation. The protected episode is queued to air uncancelled
+                            on its next slot. Clears automatically when the episode airs.
+                        </p>
+                        <div id="v2-protections-out" class="v2-protections"></div>
+                    </div>
+
+                    <div class="v2-section">
+                        <h2>Recent scheduling decisions</h2>
+                        <p class="v2-meta">
+                            Every non-trivial scheduling decision goes here.
+                            Use the filters to dial in. <em>"Why is X scheduled?"</em>
+                            answers usually start by filtering to a specific station and
+                            kind.
+                        </p>
+                        <div id="v2-decisions-out"></div>
+                    </div>
+                </div>
+            `;
+            document.body.innerHTML = await window.krevonCommon.createPageLayout(
+                'Scheduling Audit', content
+            );
+            wire();
+            await loadStations();
+            await refresh();
+            // Auto-refresh decisions every 30s
+            setInterval(() => {
+                if (!document.hidden) refresh();
+            }, 30000);
+        }
+
+        async function loadStations() {
+            try {
+                const r = await fetch('/summary');
+                const j = await r.json();
+                // /summary answers {summary_data: [...]}. Its rows carry
+                // no scheduler_version, and every station schedules the
+                // current way, so list them all.
+                const rows = Array.isArray(j) ? j : ((j && (j.summary_data || j.stations)) || []);
+                const stations = rows
+                    .filter(s => !s.scheduler_version || s.scheduler_version === 'v2')
+                    .map(s => s.network_name)
+                    .filter(Boolean);
+                const sel = document.getElementById('v2-station');
+                stations.forEach(n => {
+                    const opt = document.createElement('option');
+                    opt.value = n; opt.textContent = n;
+                    sel.appendChild(opt);
+                });
+            } catch (e) {
+                console.warn('station list load failed:', e);
+            }
+        }
+
+        function wire() {
+            ['v2-station', 'v2-kind', 'v2-limit'].forEach(id => {
+                document.getElementById(id).addEventListener('change', refresh);
+            });
+            document.getElementById('v2-refresh')
+                .addEventListener('click', refresh);
+        }
+
+        async function refresh() {
+            await Promise.all([refreshProtections(), refreshDecisions()]);
+        }
+
+        async function refreshProtections() {
+            const station = document.getElementById('v2-station').value;
+            const out = document.getElementById('v2-protections-out');
+            try {
+                const url = station
+                    ? `/v2/protections?station=${encodeURIComponent(station)}`
+                    : '/v2/protections';
+                const r = await fetch(url);
+                const j = await r.json();
+                if (!j.protections || j.protections.length === 0) {
+                    out.innerHTML = `<div class="v2-empty">No active protections.</div>`;
+                    return;
+                }
+                // data-attrs + listeners, not inline onclick with quoted
+                // args — an apostrophe in a station/sequence name made
+                // the handler a silent SyntaxError (same bug class as
+                // the commercials Queue button).
+                out.innerHTML = j.protections.map(p => `
+                    <div class="v2-protection-card">
+                      <div class="seq">${escapeHtml(p.station)} · ${escapeHtml(p.sequence_name)}@${escapeHtml(p.tag_path)}</div>
+                      <div class="rp">${escapeHtml(p.protected_realpath)}</div>
+                      <button class="v2-clear-prot" data-station="${escapeHtml(p.station)}"
+                              data-seq="${escapeHtml(p.sequence_name)}"
+                              data-tag="${escapeHtml(p.tag_path)}">Manual clear</button>
+                    </div>
+                `).join('');
+                out.querySelectorAll('.v2-clear-prot').forEach(b => {
+                    b.onclick = () => clearProtection(
+                        b.dataset.station, b.dataset.seq, b.dataset.tag);
+                });
+            } catch (e) {
+                out.innerHTML = `<div class="v2-empty">Load failed: ${escapeHtml(String(e && e.message || e))}</div>`;
+            }
+        }
+
+        async function refreshDecisions() {
+            const station = document.getElementById('v2-station').value;
+            const kind = document.getElementById('v2-kind').value;
+            const limit = document.getElementById('v2-limit').value || 100;
+            const params = new URLSearchParams({limit});
+            if (station) params.set('station', station);
+            if (kind) params.set('decision_kind', kind);
+            const out = document.getElementById('v2-decisions-out');
+            try {
+                const r = await fetch('/v2/decisions?' + params.toString());
+                const j = await r.json();
+                if (!j.decisions || j.decisions.length === 0) {
+                    out.innerHTML = `<div class="v2-empty">No decisions match the filter.</div>`;
+                    return;
+                }
+                out.innerHTML = `
+                  <table class="v2-decisions">
+                    <thead><tr>
+                      <th>Slot</th>
+                      <th>Station</th>
+                      <th>Kind</th>
+                      <th>Rationale</th>
+                    </tr></thead>
+                    <tbody>
+                      ${j.decisions.map(d => `
+                        <tr>
+                          <td>${escapeHtml(d.slot_start || '')}</td>
+                          <td>${escapeHtml(d.station || '')}</td>
+                          <td><span class="kind-badge kind-${escapeHtml(d.decision_kind || '')}">${escapeHtml(d.decision_kind || '')}</span></td>
+                          <td class="rationale">${escapeHtml(d.rationale || '')}</td>
+                        </tr>
+                      `).join('')}
+                    </tbody>
+                  </table>
+                `;
+            } catch (e) {
+                out.innerHTML = `<div class="v2-empty">Load failed: ${escapeHtml(String(e && e.message || e))}</div>`;
+            }
+        }
+
+        async function clearProtection(station, seq, tag) {
+            if (!confirm(`Clear protection for ${seq}@${tag} on ${station}?`)) return;
+            try {
+                const r = await fetch(`/v2/protections/clear?station=${encodeURIComponent(station)}&sequence_name=${encodeURIComponent(seq)}&tag_path=${encodeURIComponent(tag)}`,
+                    {method: 'POST'});
+                const j = await r.json();
+                if (j.ok) {
+                    await refreshProtections();
+                } else {
+                    alert('Clear failed: ' + JSON.stringify(j));
+                }
+            } catch (e) { alert('Clear failed: ' + e); }
+        }
+
+        function escapeHtml(s) {
+            return String(s)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        document.addEventListener('DOMContentLoaded', pageBoot);
+    </script>
+</body>
+</html>

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<!--
+  Health — the nightly library health pass (krevon/library_health.py):
+  rows vs disk, numbering, pins/.nfo, sequences, upcoming blocks,
+  duplicate dialogue, wrong subtitles, files that stop early.
+  Report-only; acknowledging a finding hides it until it changes.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Library Health - Krevon</title>
+  <script>window.Krevon_NAV = 'library-health';</script>
+  <link rel="stylesheet" href="/static/vendor/pure-min.css">
+  <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+  <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+  <style>
+    .lh-status { max-width: 1100px; display: flex; gap: 1.2em; align-items: baseline; flex-wrap: wrap;
+      margin: 0.2em 0 1em; font-size: 0.92em; color: var(--p-text-muted); }
+    .lh-status .big { font-size: 1.25em; font-weight: 600; color: var(--p-text); }
+    .lh-status .big.ok { color: var(--p-success); }
+    .lh-status .big.bad { color: #ffc978; }
+    details.lh-group { background: var(--p-surface); border: 1px solid var(--p-border);
+      border-radius: 6px; margin-bottom: 0.7em; max-width: 1100px; }
+    details.lh-group > summary { cursor: pointer; padding: 0.7em 1.1em; display: flex; gap: 0.7em;
+      align-items: baseline; list-style: none; }
+    details.lh-group > summary::-webkit-details-marker { display: none; }
+    details.lh-group > summary .n { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 2.2em; }
+    details.lh-group.issue > summary .n { color: #ffc978; }
+    details.lh-group.info > summary .n { color: var(--p-text-muted); }
+    details.lh-group > summary .acked { color: var(--p-text-muted); font-size: 0.82em; }
+    ul.lh-items { list-style: none; margin: 0; padding: 0 1.1em 0.8em; }
+    ul.lh-items li { display: flex; gap: 0.8em; align-items: flex-start; padding: 0.4em 0;
+      border-top: 1px solid var(--p-border); font-size: 0.85em; }
+    ul.lh-items li .d { flex: 1; word-break: break-word; font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
+    ul.lh-items li.acked .d { opacity: 0.5; }
+    ul.lh-items li .since { color: var(--p-text-muted); white-space: nowrap; }
+    ul.lh-items .pure-button { font-size: 0.78em; padding: 0.25em 0.7em; }
+    .lh-empty { padding: 1.6em; color: var(--p-text-muted); text-align: center; max-width: 1100px;
+      background: var(--p-surface); border: 1px dashed var(--p-border); border-radius: 6px; }
+  </style>
+</head>
+<body>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+  const content = `
+    <nav class="p-subnav" aria-label="Library sections">
+      <a href="/static/library.html" class="p-subnav-link">Library</a>
+      <a href="/static/incoming.html" class="p-subnav-link">Incoming</a>
+      <a href="/static/library_health.html" class="p-subnav-link active">Health</a>
+      <a href="/static/transcode.html" class="p-subnav-link">Convert</a>
+      <a href="/static/commercials.html" class="p-subnav-link">Commercials</a>
+    </nav>
+    <div class="p-page-title">
+      <div>
+        <h1>Library Health</h1>
+        <p class="desc">Every night Krevon checks the TV library against the disk, TMDB and the schedule: files the library lost track of,
+          numbering that disagrees, sequences out of order, upcoming blocks that would play a missing file, the same episode under two names,
+          subtitles from another episode, and files that stop before their end. Nothing is changed here — this is the list of what to look at.</p>
+      </div>
+      <div>
+        <button id="lh-run" class="pure-button" type="button" title="Run the checks now (the decode check stays nightly)">Check now</button>
+      </div>
+    </div>
+    <div class="lh-status" id="lh-status"></div>
+    <div id="lh-groups"></div>
+  `;
+  if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+    document.body.innerHTML = await window.krevonCommon.createPageLayout('Library Health', content);
+  } else {
+    document.body.innerHTML = content;
+  }
+  document.getElementById('lh-run').addEventListener('click', runNow);
+  refresh();
+});
+
+let _poll = null;
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function when(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
+         d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+function errText(e) { return (e && (e.detail || e.message)) || String(e); }
+
+async function runNow() {
+  const b = document.getElementById('lh-run');
+  b.disabled = true; b.textContent = 'Checking…';
+  try { await window.krevonApi.post('library-health/run', {}); } catch (e) { alert(errText(e)); }
+  clearTimeout(_poll); _poll = setTimeout(refresh, 4000);
+}
+
+async function refresh() {
+  let r;
+  try { r = await window.krevonApi.get('library-health'); }
+  catch (e) {
+    document.getElementById('lh-groups').innerHTML = `<div class="lh-empty">Couldn't load: ${esc(errText(e))}</div>`;
+    // Don't leave the button stuck on "Checking…": let the operator
+    // try again, and keep trying on our own.
+    const rb = document.getElementById('lh-run');
+    if (rb) { rb.disabled = false; rb.textContent = 'Check now'; }
+    clearTimeout(_poll); _poll = setTimeout(refresh, 15000);
+    return;
+  }
+  const b = document.getElementById('lh-run');
+  b.disabled = !!r.running; b.textContent = r.running ? 'Checking…' : 'Check now';
+  render(r);
+  clearTimeout(_poll);
+  _poll = setTimeout(refresh, r.running ? 5000 : 120000);
+}
+
+function render(r) {
+  const groups = r.groups || [];
+  const open = g => g.items.filter(i => !i.acked).length;
+  const issues = groups.filter(g => g.severity === 'issue').reduce((n, g) => n + open(g), 0);
+  const last = r.last_run;
+  document.getElementById('lh-status').innerHTML = !last
+    ? `<span class="big">Not checked yet</span><span>the first pass runs tonight, or press Check now</span>`
+    : `<span class="big ${issues ? 'bad' : 'ok'}">${issues ? `${issues} thing${issues === 1 ? '' : 's'} to look at` : 'All clear'}</span>
+       <span>last checked ${esc(when(last.finished_at))}</span>`;
+  const box = document.getElementById('lh-groups');
+  if (!groups.length) {
+    box.innerHTML = last ? `<div class="lh-empty">Nothing found.</div>` : '';
+    return;
+  }
+  box.innerHTML = groups.map(g => {
+    const n = open(g), acked = g.items.length - n;
+    return `
+      <details class="lh-group ${esc(g.severity)}" ${g.severity === 'issue' && n ? 'open' : ''}>
+        <summary><span class="n">${n}</span><span>${esc(g.check)}</span>
+          ${acked ? `<span class="acked">+${acked} acknowledged</span>` : ''}</summary>
+        <ul class="lh-items">${g.items.map(i => `
+          <li class="${i.acked ? 'acked' : ''}"><span class="d">${esc(i.detail)}</span>
+            <span class="since">since ${esc(when(i.first_seen))}</span>
+            <button class="pure-button" type="button" data-id="${i.id}" data-undo="${i.acked ? 1 : 0}"
+              title="${i.acked ? 'Show it again' : 'Known / intended — stop counting it'}">${i.acked ? 'Un-acknowledge' : 'Acknowledge'}</button>
+          </li>`).join('')}</ul>
+      </details>`;
+  }).join('');
+}
+
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('button[data-id]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await window.krevonApi.post(`library-health/${b.dataset.id}/ack${b.dataset.undo === '1' ? '?undo=true' : ''}`, {});
+  } catch (e) { alert(errText(e)); }
+  refresh();
+});
+</script>
+</body>
+</html>

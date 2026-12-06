@@ -1,0 +1,11 @@
+# What the Mac and Windows server apps install on top of
+# requirements-headless.txt (with constraints-headless.txt), pinned here
+# exactly: the Docker image reads /proc and the Debian zone files instead
+# (2026-11-30).
+#
+#   psutil   CPU, memory and load for the health page (no /proc there)
+#   tzlocal  the PC's zone by its IANA name on Windows
+#   tzdata   zone files for Python on Windows, which has none
+psutil==7.2.2
+tzlocal==5.4.5
+tzdata==2026.6

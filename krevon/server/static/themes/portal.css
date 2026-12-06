@@ -1,0 +1,2012 @@
+/* =========================================================
+   Krevon Portal Theme — v2 (2026-04-23)
+   ---------------------------------------------------------
+   Hybrid: Option C structure (sidebar shell + breadcrumb +
+   shared component vocabulary) with Option A's softer
+   blue-violet palette + 16px base font.
+
+   Selected after a mockup round.
+
+   Loaded by every admin page via common.js.
+
+   Organization:
+     1.  Design tokens (CSS variables)
+     2.  Reset + base typography
+     3.  App shell (sidebar + main + header bar)
+     4.  Component primitives (.btn, .input, .badge, .card,
+         .table, .alert, .kbd, .chip, .pill)
+     5.  Page-specific helpers (.empty, .help)
+     6.  Compatibility shims for unconverted pages that
+         still reference Pure.css / .custom-menu
+     7.  Accessibility (focus rings, reduced motion, etc.)
+   ========================================================= */
+
+/* ---------- 0. Font face — Inter Variable, self-hosted ----------
+   Loaded from `/static/fonts/InterVariable.woff2` (~344kb single
+   variable file covering all weights 100-900 and italic axis).
+   Self-hosted rather than CDN-fetched so:
+     * On-TV channels keep rendering correctly if master loses
+       internet (Bonjour-only LAN, ISP outage, etc.)
+     * Viewer IPs never leave the LAN (Google Fonts CDN logs them)
+     * Faster first paint — no DNS+TLS to fonts.googleapis.com
+     * Version-pinned to whatever ships in the container build
+
+   Source: https://rsms.me/inter/ (SIL Open Font License — free
+   to redistribute). Update by replacing the file and rebuilding
+   the container.
+   ----------------------------------------------------------- */
+@font-face {
+    font-family: 'Inter';
+    src: url('/static/fonts/InterVariable.woff2') format('woff2-variations'),
+         url('/static/fonts/InterVariable.woff2') format('woff2');
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+}
+
+/* ---------- 1. Design tokens ---------- */
+:root {
+    /* ================= AZURE reskin (2026-06-10) =================
+       The old glass-card + pastel-blue look read as generic
+       template. New identity:
+       Plex-style structure, Krevon's brand blues (accent drawn from
+       the logo's azure gradient), SOLID elevation surfaces (no more
+       translucent glass), bolder type, dot+word statuses (de-pill is
+       the ongoing component pass), and NO YELLOW anywhere — warning
+       is orange. Base is a notch lighter than the on-TV themes
+       (#0b1220) so portal and channel UIs read as kin. */
+    --p-bg:           #0e1422;
+    --p-bg-elev:      #131b2d;            /* used by hovered/raised tones */
+    --p-surface:      #1a2338;            /* SOLID elevation step 1 (was glass rgba) */
+    --p-surface-2:    #212c44;            /* step 2 */
+    --p-surface-3:    #283552;            /* step 3 */
+    --p-popover:      #232f4a;            /* context menus, modal cards, dropdowns —
+                                              kept distinct; sits above surface-2 */
+    --p-border:       rgba(151,160,179,0.14);
+    --p-border-strong:rgba(151,160,179,0.26);
+
+    /* Text */
+    --p-text:         #eef2f8;
+    --p-text-muted:   #97a0b3;
+    --p-text-faint:   #5d6678;
+
+    /* Accent — azure pulled from the Krevon logo wordmark. Brighter
+       and more deliberate than the old pastel sky blue. */
+    --p-accent:       #3ea6ff;
+    --p-accent-hover: #7cc4ff;
+    --p-accent-soft:  rgba(62,166,255,0.12);
+    --p-accent-fg:    #06121f;
+    --p-accent-ring:  rgba(62,166,255,0.32);
+
+    /* Status colors — NO YELLOW (design rule): warning is orange */
+    --p-success:      #5fd38a;
+    --p-success-soft: rgba(95,211,138,0.13);
+    --p-warning:      #ff9357;
+    --p-warning-soft: rgba(255,147,87,0.13);
+    --p-danger:       #ff6b5e;
+    --p-danger-soft:  rgba(255,107,94,0.13);
+    --p-info:         #3ea6ff;
+
+    /* Misc accent shades for tag colors / chips (the amber SLOT is
+       orange now; name kept so existing pages don't break) */
+    --p-violet:       #c084fc;
+    --p-amber:        #ff9357;
+    --p-emerald:      #4ade80;
+    --p-rose:         #f87171;
+
+    /* Type scale + family */
+    --p-font-sans:    'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --p-font-mono:    'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', monospace;
+    --p-font-base:    16px;
+    --p-line-base:    1.55;
+
+    /* Spacing scale */
+    --p-space-1:      4px;
+    --p-space-2:      8px;
+    --p-space-3:      12px;
+    --p-space-4:      16px;
+    --p-space-5:      24px;
+    --p-space-6:      32px;
+    --p-space-8:      48px;
+
+    /* Radii */
+    --p-radius-sm:    4px;
+    --p-radius:       7px;
+    --p-radius-lg:    10px;
+    --p-radius-xl:    14px;
+    --p-radius-pill:  999px;
+
+    /* Shadows */
+    --p-shadow-sm:    0 1px 2px rgba(0,0,0,0.3);
+    --p-shadow:       0 4px 12px rgba(0,0,0,0.4);
+    --p-shadow-lg:    0 12px 36px rgba(0,0,0,0.5);
+
+    /* Layout */
+    --p-sidebar-w:        205px;
+    --p-sidebar-w-collapsed: 60px;
+    --p-content-max:      1320px;
+    --p-header-h:         54px;
+
+    /* Animation */
+    --p-easing:       cubic-bezier(0.2, 0.0, 0.2, 1);
+}
+
+/* ---------- 2. Reset + base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { font-feature-settings: "cv02","cv03","cv04","cv11"; }
+
+/* When the new portal theme owns the page, override the old
+   default.css body. Pages that haven't been converted yet keep
+   their old body styles since portal.css is loaded SECOND. */
+body {
+    /* Layered background: base bg + a soft radial spotlight up-left
+       and a subtle accent glow at the bottom-right gives the glass
+       cards something to refract against. Matches the games-channel
+       "looking-up-at-a-CRT-from-the-couch" feel. */
+    background:
+        radial-gradient(ellipse 1200px 800px at 12% -10%, rgba(62,166,255,0.07), transparent 70%),
+        radial-gradient(ellipse 900px 700px at 100% 110%, rgba(192,132,252,0.05), transparent 70%),
+        var(--p-bg);
+    background-attachment: fixed;
+    color: var(--p-text);
+    font-family: var(--p-font-sans);
+    font-size: var(--p-font-base);
+    line-height: var(--p-line-base);
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    color: var(--p-text);
+    margin: 0;
+    letter-spacing: -0.015em;
+}
+/* AZURE type scale: bold, confident headings (the timid
+   weights were part of the template look). Inter variable carries
+   the in-between weights cleanly. */
+h1 { font-weight: 800; font-size: 1.7em; letter-spacing: -0.02em; }
+h2 { font-weight: 800; font-size: 1.25em; }
+h3 { font-weight: 750; }
+body { font-weight: 450; }
+
+a { color: var(--p-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+code, pre, kbd, samp {
+    font-family: var(--p-font-mono);
+    font-size: 0.92em;
+}
+
+/* Hide the old-shell H1 that createPageLayout used to put inline.
+   It's now rendered by the new shell's page-title block. */
+.app-shell + h1, .app-shell ~ h1.krevon-legacy-title { display: none; }
+
+/* ---------- 3. App shell ---------- */
+.app-shell {
+    display: grid;
+    grid-template-columns: var(--p-sidebar-w) 1fr;
+    grid-template-rows: 1fr auto;
+    grid-template-areas:
+        "side main"
+        "pulse pulse";
+    min-height: 100vh;
+    transition: grid-template-columns 0.18s var(--p-easing);
+}
+.app-shell.sidebar-collapsed { grid-template-columns: var(--p-sidebar-w-collapsed) 1fr; }
+.app-shell > .p-sidebar { grid-area: side; }
+.app-shell > .p-main    { grid-area: main; }
+.app-shell > .p-pulse-strip { grid-area: pulse; }
+
+/* Sidebar */
+.p-sidebar {
+    background: var(--p-surface);
+    border-right: 1px solid var(--p-border);
+    padding: 0.7em 0.7em;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45em;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    transition: padding 0.18s var(--p-easing);
+}
+
+.p-sidebar .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    padding: 0 0.5em;
+    margin-bottom: 0.5em;
+    font-weight: 600;
+    font-size: 1em;
+    color: var(--p-text);
+    text-decoration: none;
+    white-space: nowrap;
+}
+.p-sidebar .brand:hover { text-decoration: none; }
+/* Logo image — primary brand mark. Hides the fallback "K" dot when
+   loaded; if the image errors out we fall back to the dot via the
+   :has selector or a JS onerror swap on the <img>. */
+.p-sidebar .brand-logo {
+    display: block;
+    max-width: 100%;
+    width: auto;
+    height: 42px;
+    object-fit: contain;
+    object-position: left center;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.p-sidebar .brand-dot {
+    width: 26px; height: 26px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, var(--p-accent), var(--p-violet));
+    display: grid; place-items: center;
+    color: var(--p-bg); font-weight: 700; font-size: 0.78em;
+    flex-shrink: 0;
+    box-shadow: var(--p-shadow-sm);
+}
+/* When the logo loaded successfully (browsers don't auto-set a class
+   for that, so default to "show fallback only when logo fails" via
+   error-state JS or simply hide the fallback always — logo is shipped
+   inside the bundle so it'll always load on a healthy install).
+   Keep the fallback wrapper hidden by default; restore via JS if the
+   <img> errors. */
+.p-sidebar .brand-dot-fallback { display: none; }
+.p-sidebar .brand.logo-failed .brand-logo { display: none; }
+.p-sidebar .brand.logo-failed .brand-dot-fallback { display: grid; }
+/* Collapsed sidebar — stack the logo down to a small square mark.
+   Drops the long logotype in favor of the K-mark fallback for the
+   narrow 60px column. */
+.app-shell.sidebar-collapsed .p-sidebar .brand-logo { display: none; }
+.app-shell.sidebar-collapsed .p-sidebar .brand-dot-fallback { display: grid; }
+
+.p-sidebar .nav-group { display: flex; flex-direction: column; gap: 0; }
+.p-sidebar .nav-label {
+    /* AZURE: wider-tracked group labels (mockup WATCH / MANAGE) */
+    color: var(--p-text-faint);
+    font-size: 0.66em;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    padding: 0.5em 0.6em 0.2em;
+    white-space: nowrap;
+}
+.p-sidebar a.nav-link, .p-sidebar button.nav-link {
+    display: flex;
+    align-items: center;
+    gap: 0.65em;
+    padding: 0.34em 0.55em;
+    /* AZURE: active state is a left azure bar + soft tint (Plex-style),
+       so square off the left edge; keep the right radius. */
+    border-radius: 0 var(--p-radius) var(--p-radius) 0;
+    border-left: 3px solid transparent;
+    color: #c2c9d8;
+    text-decoration: none;
+    font-size: 0.95em;
+    font-weight: 600;
+    transition: background 0.1s var(--p-easing), color 0.1s var(--p-easing);
+    background: transparent;
+    border-top: none; border-right: none; border-bottom: none;
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+}
+.p-sidebar a.nav-link:hover, .p-sidebar button.nav-link:hover {
+    background: var(--p-surface);
+    color: var(--p-text);
+    text-decoration: none;
+}
+.p-sidebar a.nav-link.active, .p-sidebar button.nav-link.active {
+    background: var(--p-accent-soft);
+    color: var(--p-accent-hover);
+    border-left-color: var(--p-accent);
+    font-weight: 750;
+}
+/* Sidebar icons removed 2026-05-12 — the unicode glyphs
+   were distracting and not adding meaning. Markup is preserved
+   (every nav-link still has a <span class="ico">) so we can re-enable
+   or swap in proper custom icons later by reverting this rule. */
+.p-sidebar .ico {
+    display: none;
+}
+.p-sidebar .nav-link.danger { color: var(--p-danger); }
+.p-sidebar .nav-link.danger:hover { background: rgba(248,113,113,0.08); color: var(--p-danger); }
+
+.p-sidebar .footer {
+    margin-top: auto;
+    padding: 0.4em 0.6em 0.1em;
+    border-top: 1px solid var(--p-border);
+    display: flex;
+    align-items: center;
+    gap: 0.55em;
+    font-size: 0.8em;
+    color: var(--p-text-muted);
+}
+/* About link — lives in the footer since the sidebar consolidation
+   (2026-06-11); quiet glyph that brightens on hover. */
+.p-sidebar .footer .footer-about {
+    margin-left: auto;
+    color: var(--p-text-faint);
+    font-size: 1.15em;
+    text-decoration: none;
+    line-height: 1;
+}
+.p-sidebar .footer .footer-about:hover { color: var(--p-accent); text-decoration: none; }
+.p-sidebar .footer .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--p-success);
+    box-shadow: 0 0 8px rgba(74,222,128,0.55);
+    flex-shrink: 0;
+}
+.p-sidebar .footer .label { font-weight: 500; color: var(--p-text); }
+.p-sidebar .footer .sub { font-size: 0.85em; }
+
+/* Sidebar collapse toggle */
+.p-sidebar .collapse-btn {
+    margin-left: auto;
+    background: transparent; border: none; color: var(--p-text-muted);
+    cursor: pointer; padding: 0.25em 0.4em; border-radius: 4px;
+    font-size: 0.95em;
+}
+.p-sidebar .collapse-btn:hover { background: var(--p-surface-2); color: var(--p-text); }
+
+/* Collapsed state — hide labels, center icons. The collapse-btn STAYS
+   visible (centered under the brand) so the user can re-expand. */
+.app-shell.sidebar-collapsed .p-sidebar { padding: 1.2em 0.4em; }
+.app-shell.sidebar-collapsed .p-sidebar .brand-text,
+.app-shell.sidebar-collapsed .p-sidebar .nav-label,
+.app-shell.sidebar-collapsed .p-sidebar .nav-link span:not(.ico),
+.app-shell.sidebar-collapsed .p-sidebar .footer > div { display: none; }
+.app-shell.sidebar-collapsed .p-sidebar .nav-link {
+    justify-content: center;
+    padding: 0.6em 0;
+}
+.app-shell.sidebar-collapsed .p-sidebar .brand {
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5em;
+    padding: 0;
+}
+.app-shell.sidebar-collapsed .p-sidebar .collapse-btn {
+    margin-left: 0;
+    transform: rotate(180deg);
+}
+.app-shell.sidebar-collapsed .p-sidebar .collapse-btn::after {
+    content: '';
+}
+
+/* Main area */
+.p-main { padding: 0; min-width: 0; /* prevent grid blowout */ }
+
+.p-header-bar {
+    /* Retired 2026-04-23 — every page already has a .p-page-title
+       h1 that states what it is, so the breadcrumb strip on top was
+       redundant (and ate ~55px of vertical space above every grid
+       and table). Kept the styling here in case we ever want to
+       bring it back; the rule below hides it. */
+    display: none;
+    border-bottom: 1px solid var(--p-border);
+    padding: 0.85em 2em;
+    align-items: center;
+    gap: 1em;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    background: rgba(11,13,18,0.78);
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    min-height: var(--p-header-h);
+}
+.p-breadcrumb {
+    color: var(--p-text-faint);
+    font-size: 0.92em;
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+}
+.p-breadcrumb .sep { color: var(--p-text-faint); }
+.p-breadcrumb .current { color: var(--p-text); font-weight: 500; }
+.p-header-bar .right { margin-left: auto; display: flex; align-items: center; gap: 0.5em; }
+
+.p-content {
+    padding: 2em;
+    /* Was max-width: var(--p-content-max) (1320px). Removed
+       2026-05-10: portal pages are content-dense (tables,
+       grids, library lists) and benefit from the full viewport width
+       on wide monitors. The 1320px cap left dead space on the right
+       of every page. The variable is preserved in :root for any
+       page that explicitly opts back in. */
+    max-width: none;
+}
+
+.p-page-title {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 2em;
+    margin-bottom: 0.4em;
+}
+.p-page-title h1 {
+    font-size: 1.85em;
+    font-weight: 700;
+    margin: 0;
+    letter-spacing: -0.02em;
+}
+.p-page-title .desc {
+    color: var(--p-text-muted);
+    font-size: 0.98em;
+    margin: 0.25em 0 1.6em;
+}
+.p-page-title-actions {
+    display: flex;
+    gap: 0.5em;
+    flex-shrink: 0;
+}
+
+/* ---------- 4. Components ---------- */
+
+/* Button — variants: default (filled accent), outline, ghost, danger */
+.p-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.5em 0.95em;
+    border-radius: var(--p-radius);
+    font-family: inherit;
+    font-size: 0.9em;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid transparent;
+    text-decoration: none;
+    transition: background 0.1s var(--p-easing), border-color 0.1s var(--p-easing), color 0.1s var(--p-easing);
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.p-btn:hover { text-decoration: none; }
+.p-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.p-btn-default {
+    background: var(--p-accent);
+    color: var(--p-accent-fg);
+}
+.p-btn-default:hover { background: var(--p-accent-hover); }
+.p-btn-outline {
+    background: transparent;
+    color: var(--p-text);
+    border-color: var(--p-border-strong);
+}
+.p-btn-outline:hover { background: var(--p-surface-2); border-color: #404656; }
+.p-btn-ghost {
+    background: transparent;
+    color: var(--p-text-muted);
+}
+.p-btn-ghost:hover { background: var(--p-surface-2); color: var(--p-text); }
+.p-btn-danger {
+    background: transparent;
+    color: var(--p-danger);
+    border-color: rgba(248,113,113,0.35);
+}
+.p-btn-danger:hover { background: rgba(248,113,113,0.08); border-color: var(--p-danger); }
+.p-btn-danger-filled {
+    background: var(--p-danger);
+    color: var(--p-bg);
+}
+.p-btn-danger-filled:hover { background: #f56363; }
+
+/* Convenience alias: `.p-btn-primary` reads more naturally than
+   `.p-btn-default` for "the primary call-to-action button" — keep
+   both spellings working so pages can use whichever is clearer.
+   `.p-btn-default` is the historical name; `.p-btn-primary` is the
+   one new pages should reach for first. */
+.p-btn-primary {
+    background: var(--p-accent);
+    color: var(--p-accent-fg);
+}
+.p-btn-primary:hover { background: var(--p-accent-hover); }
+
+.p-btn-sm { padding: 0.35em 0.75em; font-size: 0.86em; }
+.p-btn-lg { padding: 0.65em 1.2em; font-size: 1em; }
+
+/* Inputs */
+.p-input,
+.p-select,
+.p-textarea {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border-strong);
+    color: var(--p-text);
+    border-radius: var(--p-radius);
+    padding: 0.5em 0.7em;
+    font-family: inherit;
+    font-size: 0.9em;
+    line-height: 1.4;
+    transition: border-color 0.1s var(--p-easing), box-shadow 0.1s var(--p-easing);
+}
+.p-input::placeholder, .p-textarea::placeholder { color: var(--p-text-faint); }
+.p-input:focus,
+.p-select:focus,
+.p-textarea:focus {
+    outline: none;
+    border-color: var(--p-accent);
+    box-shadow: 0 0 0 3px var(--p-accent-ring);
+}
+.p-textarea { resize: vertical; min-height: 5em; }
+
+/* Native checkbox / radio — keep them visible (the old default.css
+   stripped appearance via theme; we restore to ensure check + dot
+   show on the dark background). */
+.p-checkbox, .p-radio,
+input[type="checkbox"].p-input, input[type="radio"].p-input {
+    appearance: auto !important;
+    -webkit-appearance: auto !important;
+    accent-color: var(--p-accent);
+    width: 16px; height: 16px;
+    margin: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+/* Stat row — the big-number summary block at the top of admin pages
+   (library, dashboard, tv-shows, movies, etc.). One canonical look so
+   every page that surfaces "here's what's in this category" reads the
+   same. Both the .p-* prefixed names (preferred) and the unprefixed
+   .stat-* aliases (compat with library.html's original copy) work. */
+.p-stat-row, .stat-row {
+    display: flex; gap: 2em; flex-wrap: wrap; margin-bottom: 0.5em;
+}
+.p-stat-cell, .stat-cell { display: flex; flex-direction: column; }
+.p-stat-num, .stat-num {
+    font-size: 2em; font-weight: 600; color: var(--p-accent);
+    font-variant-numeric: tabular-nums;
+}
+.p-stat-label, .stat-label {
+    color: var(--p-text-muted); font-size: 0.85em;
+    text-transform: uppercase; letter-spacing: 0.04em;
+}
+
+/* Cards.
+
+   `.p-card` is the canonical card surface; the unprefixed legacy
+   namespaces (.lib-card, .gen-card, .gms-card, .ad-card, .tvsd-card,
+   .gr-section) are aliased so per-page CSS that used to redefine the
+   same look can be retired without rewriting markup. New code should
+   reach for `.p-card`. */
+.p-card,
+.app-shell .lib-card,
+.app-shell .gen-card,
+.app-shell .ad-card,
+.app-shell .tvsd-section,
+.app-shell .gr-section {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    padding: 1.25em;
+    /* Glass effect — token shift made --p-surface translucent, so a
+       backdrop-blur lifts text legibility over the bg gradient.
+       Inset highlight + soft drop-shadow gives the "lifted glass"
+       look requested (matches games-channel aesthetic). */
+    backdrop-filter: blur(14px) saturate(1.4);
+    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,0.06),
+        0 8px 24px rgba(0,0,0,0.25);
+}
+/* Legacy cards stack — give them a default bottom margin so a column
+   of them reads correctly without each page having to add it. */
+.app-shell .lib-card,
+.app-shell .gen-card,
+.app-shell .ad-card,
+.app-shell .tvsd-section,
+.app-shell .gr-section {
+    margin-bottom: 1em;
+}
+.p-card-header,
+.app-shell .lib-card-header,
+.app-shell .gen-card-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 0.9em;
+}
+.p-card-title {
+    margin: 0; font-size: 1.05em; font-weight: 600;
+}
+/* `<h2>` inside any card variant should look like the canonical
+   .p-card-title so headings are uniform. */
+.app-shell .lib-card > h2,
+.app-shell .gen-card > h2,
+.app-shell .ad-card > h2,
+.app-shell .tvsd-section > h2,
+.app-shell .gr-section > h2 {
+    margin: 0 0 0.75em 0;
+    font-size: 1.05em;
+    font-weight: 600;
+}
+
+/* Data table */
+.p-table-wrap {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    overflow: hidden;
+}
+.p-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.93em;
+}
+.p-table thead { background: var(--p-surface-2); }
+.p-table th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--p-text-muted);
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.7em 1em;
+    border-bottom: 1px solid var(--p-border);
+}
+.p-table td {
+    padding: 0.85em 1em;
+    border-bottom: 1px solid var(--p-border);
+    color: var(--p-text);
+    vertical-align: middle;
+}
+.p-table tbody tr:last-child td { border-bottom: none; }
+.p-table tbody tr { transition: background 0.08s var(--p-easing); }
+.p-table tbody tr:hover { background: rgba(124,156,255,0.05); }
+.p-table td.actions {
+    text-align: right;
+    white-space: nowrap;
+}
+.p-table td.actions .p-btn { margin-left: 0.2em; }
+
+/* Badges — AZURE de-pill (2026-06-11): quiet colored text labels.
+   Class names kept so consumers don't churn; the pill chrome (bg ring
+   + 999px radius) is gone — the semantic color carries the meaning. */
+.p-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3em;
+    font-size: 0.78em;
+    font-weight: 600;
+    padding: 0;
+    line-height: 1.4;
+}
+.p-badge-blue    { color: #9fc3ff; }
+.p-badge-violet  { color: #d4b6ff; }
+.p-badge-amber   { color: #ffb088; }   /* orange family — NO yellow */
+.p-badge-green   { color: #8fe7b1; }
+.p-badge-rose    { color: #fca5a5; }
+.p-badge-gray    { color: var(--p-text-muted); }
+.p-badge-active::before {
+    content: '';
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--p-success);
+    box-shadow: 0 0 4px var(--p-success);
+}
+
+/* Alerts */
+.p-alert {
+    border-radius: var(--p-radius);
+    padding: 0.7em 0.95em;
+    display: flex;
+    align-items: center;
+    gap: 0.7em;
+    font-size: 0.95em;
+    margin-bottom: 1em;
+    border: 1px solid transparent;
+}
+.p-alert .p-alert-icon {
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    display: grid; place-items: center;
+    font-weight: 700; font-size: 0.78em;
+    flex-shrink: 0;
+}
+.p-alert-success {
+    background: var(--p-success-soft);
+    border-color: rgba(74,222,128,0.3);
+    color: #d6f5e0;
+}
+.p-alert-success .p-alert-icon { background: var(--p-success); color: #064024; }
+.p-alert-warning {
+    background: var(--p-warning-soft);
+    border-color: rgba(255,147,87,0.3);
+    color: #ffd0b3;
+}
+.p-alert-warning .p-alert-icon { background: var(--p-warning); color: #401e08; }
+.p-alert-error {
+    background: var(--p-danger-soft);
+    border-color: rgba(248,113,113,0.35);
+    color: #fecaca;
+}
+.p-alert-error .p-alert-icon { background: var(--p-danger); color: #4a0d11; }
+.p-alert-info {
+    background: rgba(96,165,250,0.1);
+    border-color: rgba(96,165,250,0.3);
+    color: #bfdbfe;
+}
+.p-alert-info .p-alert-icon { background: var(--p-info); color: #06203f; }
+.p-alert .p-alert-meta { color: var(--p-text-muted); font-size: 0.9em; margin-left: auto; }
+
+/* Keyboard shortcut chip */
+.p-kbd {
+    font-family: var(--p-font-mono);
+    background: var(--p-surface-2);
+    border: 1px solid var(--p-border);
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 0.82em;
+    color: var(--p-text-muted);
+}
+
+/* ---------- Structural components from the locked mockup
+   (option C + option A palette). These let any admin page assemble
+   the same shape as the Schedule mockup: an action-card row, a
+   sidebar+grid content layout, a chips panel, and a grid footer. */
+
+/* Ops card — horizontal action bar with controls on the left,
+   meta / last-run summary on the right. */
+.p-ops-card {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    padding: 0.9em 1.1em;
+    margin-bottom: 1em;
+    display: flex;
+    align-items: center;
+    gap: 0.7em;
+    flex-wrap: wrap;
+}
+.p-ops-card > label,
+.p-ops-card .p-ops-label {
+    color: var(--p-text-muted);
+    font-size: 0.92em;
+    margin: 0;
+}
+.p-ops-card .p-ops-label + label { margin-left: 0.7em; }
+.p-ops-card .p-ops-spacer { flex: 1; }
+.p-ops-card .p-ops-meta {
+    margin-left: auto;
+    color: var(--p-text-muted);
+    font-size: 0.9em;
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+}
+.p-ops-card .p-ops-meta .p-mono {
+    color: var(--p-text);
+}
+
+/* Sidebar + main content layout inside a page (the mockup's .layout).
+   Used when a page has a tool panel (filters / chips / legend) alongside
+   its primary content. Collapses to a single column on narrow viewports. */
+.p-layout {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    gap: 1em;
+    align-items: stretch;
+}
+.p-layout-sidebar {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    padding: 1em;
+    align-self: start;
+    position: sticky;
+    top: calc(var(--p-header-h) + 1em);
+    max-height: calc(100vh - var(--p-header-h) - 2em);
+    overflow-y: auto;
+}
+.p-layout-sidebar h3,
+.p-layout-sidebar .p-section-label {
+    font-size: 0.72em;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--p-text-faint);
+    margin: 0 0 0.65em;
+    font-weight: 600;
+}
+.p-layout-main { min-width: 0; }
+
+/* Chip list inside a p-layout-sidebar (mockup style — dot + label + count). */
+.p-chip-list { display: flex; flex-direction: column; gap: 1px; }
+.p-chip {
+    display: flex;
+    align-items: center;
+    gap: 0.55em;
+    padding: 0.45em 0.6em;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    font-size: 0.92em;
+    color: var(--p-text-muted);
+    user-select: none;
+    transition: background 0.08s var(--p-easing), color 0.08s var(--p-easing);
+}
+.p-chip:hover {
+    background: var(--p-surface-2);
+    color: var(--p-text);
+}
+.p-chip.active,
+.p-chip.armed {
+    background: var(--p-accent-soft);
+    color: var(--p-accent);
+    border-color: var(--p-accent);
+}
+.p-chip .p-chip-dot {
+    width: 10px; height: 10px; border-radius: 3px;
+    flex-shrink: 0;
+    background: var(--p-text-muted);
+}
+.p-chip .p-chip-label {
+    flex: 1 1 auto;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.p-chip .p-chip-count {
+    color: var(--p-text-faint);
+    font-family: var(--p-font-mono);
+    font-size: 0.82em;
+}
+
+/* Grid wrapper — a card that holds a data table or weekly grid,
+   with an optional footer bar for bulk-action UI. */
+.p-grid-wrap {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    overflow: hidden;
+}
+.p-grid-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5em;
+    padding: 0.75em 1em;
+    border-top: 1px solid var(--p-border);
+    font-size: 0.9em;
+    color: var(--p-text-muted);
+    background: var(--p-surface);
+    flex-wrap: wrap;
+}
+.p-grid-footer .p-grid-footer-actions {
+    display: flex; gap: 0.4em;
+    margin-left: auto;
+}
+
+/* Segmented tab strip — for outer/inner tabs that feel like a
+   modern segmented control rather than the old underline tabs. */
+.p-tabs {
+    display: inline-flex;
+    background: var(--p-surface-2);
+    border: 1px solid var(--p-border-strong);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 2px;
+    margin-bottom: 1.25em;
+}
+.p-tab {
+    background: transparent;
+    color: var(--p-text-muted);
+    border: none;
+    padding: 0.4em 1em;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.9em;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.1s var(--p-easing), color 0.1s var(--p-easing);
+}
+.p-tab:hover { color: var(--p-text); }
+.p-tab.active {
+    background: var(--p-surface);
+    color: var(--p-text);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.04);
+}
+
+/* Responsive collapse for p-layout. */
+@media (max-width: 900px) {
+    .p-layout { grid-template-columns: 1fr; }
+    .p-layout-sidebar {
+        position: static;
+        max-height: none;
+    }
+}
+
+/* Progress panel — modern replacement for the old terminal-style
+   log box used by Generate Schedule / Wipe Schedule / Add Time on
+   the Schedule page. Renders as a calm card with an animated
+   indeterminate bar (only animates while data-status="running"),
+   a status dot + title in the header, and an activity feed of
+   rows where the latest line is accent-highlighted.
+
+   Compatible with consumers that still render via createLogDisplay() —
+   the old `.log-container` / `.krevon-terminal` classes are dropped
+   in favor of `.progress-panel`. */
+.app-shell .progress-panel {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    margin-bottom: 1em;
+    overflow: hidden;
+}
+.app-shell .progress-panel-bar {
+    height: 3px;
+    background: rgba(255, 255, 255, 0.05);
+    overflow: hidden;
+    position: relative;
+}
+.app-shell .progress-panel-bar > span {
+    display: block;
+    position: absolute;
+    inset: 0;
+    width: 35%;
+    background: linear-gradient(90deg,
+        transparent 0%,
+        rgba(88, 166, 255, 0.85) 50%,
+        transparent 100%);
+    transform: translateX(-100%);
+}
+.app-shell .progress-panel[data-status="running"] .progress-panel-bar > span {
+    animation: progress-panel-sweep 1.4s linear infinite;
+}
+@keyframes progress-panel-sweep {
+    0%   { transform: translateX(-100%); }
+    100% { transform: translateX(385%); }
+}
+.app-shell .progress-panel[data-status="done"] .progress-panel-bar > span,
+.app-shell .progress-panel[data-status="error"] .progress-panel-bar > span {
+    transform: none;
+    width: 100%;
+    background: var(--p-success, #4ec977);
+    opacity: 0.85;
+}
+.app-shell .progress-panel[data-status="error"] .progress-panel-bar > span {
+    background: var(--p-danger, #ff6b6b);
+}
+
+.app-shell .progress-panel-header {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    padding: 0.7em 1em 0.55em 1em;
+}
+.app-shell .progress-panel-title {
+    margin: 0;
+    font-size: 0.95em;
+    font-weight: 600;
+    color: var(--p-text);
+}
+.app-shell .progress-panel-spacer {
+    flex: 1 1 auto;
+}
+.app-shell .progress-panel-header .p-btn {
+    font-size: 0.8em;
+    padding: 0.3em 0.7em;
+}
+.app-shell .progress-panel-status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--p-muted, #6e7681);
+    flex-shrink: 0;
+    box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.6);
+}
+.app-shell .progress-panel[data-status="running"] .progress-panel-status-dot {
+    background: #58a6ff;
+    animation: progress-panel-pulse 1.5s ease-in-out infinite;
+}
+.app-shell .progress-panel[data-status="done"] .progress-panel-status-dot {
+    background: var(--p-success, #4ec977);
+}
+.app-shell .progress-panel[data-status="error"] .progress-panel-status-dot {
+    background: var(--p-danger, #ff6b6b);
+}
+@keyframes progress-panel-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.5); }
+    50%      { box-shadow: 0 0 0 6px rgba(88, 166, 255, 0); }
+}
+
+/* Rich body slot — alternative to .progress-panel-feed for panels
+   that show structured content (tables, counters, percentages)
+   instead of a stream of log lines. The panel chrome (bar +
+   header) is shared. */
+.app-shell .progress-panel-body {
+    padding: 0 1em 0.85em 1em;
+    font-size: 0.9em;
+    line-height: 1.45;
+    color: var(--p-text);
+}
+.app-shell .progress-panel-body table {
+    font-size: 0.92em;
+    margin: 0 0 0.4em 0;
+    border-collapse: collapse;
+}
+.app-shell .progress-panel-body .progress-panel-meta {
+    font-size: 0.85em;
+    color: var(--p-text-muted, var(--p-text));
+    margin-bottom: 0.35em;
+}
+.app-shell .progress-panel-body .progress-panel-current-file {
+    font-size: 0.78em;
+    color: var(--p-text-muted, var(--p-text));
+    font-family: var(--p-font-mono);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 0.25em;
+    opacity: 0.85;
+}
+.app-shell .progress-panel-body .progress-panel-bigstat {
+    font-size: 1.05em;
+    font-weight: 600;
+    color: var(--p-text);
+}
+
+.app-shell .progress-panel-feed {
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 0 1em 0.7em 1em;
+    font-size: 0.88em;
+    line-height: 1.45;
+    color: var(--p-text-muted, var(--p-text));
+}
+.app-shell .progress-panel-feed:empty {
+    display: none;
+}
+.app-shell .progress-panel-row {
+    padding: 0.32em 0.6em;
+    border-left: 2px solid transparent;
+    border-radius: 3px;
+    transition: background-color 0.15s ease;
+    word-break: break-word;
+}
+.app-shell .progress-panel-row + .progress-panel-row {
+    margin-top: 0.15em;
+}
+.app-shell .progress-panel-row.is-current {
+    color: var(--p-text);
+    background: rgba(88, 166, 255, 0.08);
+    border-left-color: #58a6ff;
+    font-weight: 500;
+}
+.app-shell .progress-panel[data-status="done"] .progress-panel-row.is-current {
+    background: rgba(78, 201, 119, 0.1);
+    border-left-color: var(--p-success, #4ec977);
+}
+.app-shell .progress-panel[data-status="error"] .progress-panel-row.is-current {
+    background: rgba(255, 107, 107, 0.1);
+    border-left-color: var(--p-danger, #ff6b6b);
+}
+
+/* Sub-nav strip — used to group the four Schedule-related admin
+   pages (Grid / Overrides / Sequences / Auto-Extend) into a single
+   visual cluster without doing a full tab-merge. Each page sets
+   `active` on its own link. Pattern is generic enough that other
+   page groups (e.g. system settings) can adopt the same control. */
+.p-subnav {
+    display: flex;
+    gap: 0.4em;
+    border-bottom: 1px solid var(--p-border);
+    margin: 0 0 1em 0;
+    padding: 0;
+    /* Hidden on both axes. The links use `margin-bottom: -1px` to
+       overlap the container's 1px border-bottom so the active-tab
+       underline sits flush; that negative margin makes the container
+       a scroll box if overflow is `auto`/`scroll`/default, which
+       paints a thin vertical scrollbar sliver on the right edge in
+       Chrome. `overflow: hidden` suppresses the scrollbar without
+       affecting the visual overlap. */
+    overflow: hidden;
+}
+.p-subnav-link {
+    color: var(--p-text-muted);
+    text-decoration: none;
+    padding: 0.55em 1.1em;
+    font-size: 0.92em;
+    font-weight: 500;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    white-space: nowrap;
+    transition: color 0.1s var(--p-easing), border-color 0.1s var(--p-easing);
+}
+.p-subnav-link:hover {
+    color: var(--p-text);
+    text-decoration: none;
+}
+.p-subnav-link.active {
+    color: var(--p-accent);
+    border-bottom-color: var(--p-accent);
+}
+
+/* Status indicators — AZURE de-pill (2026-06-11): dot + word, the
+   approved convention from the azure mockups. Class names kept
+   (".p-pill" is historical); the translucent chip chrome is gone —
+   a 7px dot in the semantic color + colored text, no bg/border.
+   Every .p-pill gets a ::before dot, so the explicit .p-pill-dot
+   child some markup carries is hidden to avoid doubles. */
+.p-pill {
+    display: inline-flex; align-items: center; gap: 0.5em;
+    padding: 0;
+    font-size: 0.85em; font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+.p-pill::before {
+    content: ''; width: 7px; height: 7px; flex-shrink: 0;
+    border-radius: 50%; background: currentColor;
+}
+.p-pill .p-pill-dot { display: none; }
+.p-pill-info    { color: var(--p-accent); }
+.p-pill-success { color: var(--p-success); }
+.p-pill-warning { color: var(--p-warning); }
+.p-pill-danger  { color: var(--p-danger); }
+.p-pill-muted   { color: var(--p-text-muted); }
+.p-pill-muted::before { background: var(--p-text-faint); }
+/* Standalone dot for hand-rolled status rows (dot + word in page markup) */
+.p-pill-dot {
+    display: inline-block; width: 7px; height: 7px;
+    border-radius: 50%; background: currentColor;
+}
+
+/* Rail — horizontal-scrolling content strip used by the dashboard
+   for Now Playing / Active Rentals / etc. Each rail has a header
+   row + a horizontally-scrolling track of cards. */
+.p-rail-section { margin-bottom: 1.8em; }
+.p-rail-header {
+    display: flex; align-items: baseline; justify-content: space-between;
+    margin-bottom: 0.85em;
+}
+.p-rail-title {
+    font-size: 0.78em; letter-spacing: 0.15em; text-transform: uppercase;
+    color: var(--p-text-faint); font-weight: 600;
+}
+.p-rail-meta {
+    font-size: 0.78em; color: var(--p-text-muted);
+}
+.p-rail-meta a { color: var(--p-accent); text-decoration: none; }
+.p-rail-meta a:hover { text-decoration: underline; }
+.p-rail-track {
+    display: flex; gap: 1em;
+    overflow-x: auto;
+    padding-bottom: 0.4em;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255,255,255,0.15) transparent;
+}
+.p-rail-track::-webkit-scrollbar { height: 6px; }
+.p-rail-track::-webkit-scrollbar-thumb {
+    background: rgba(255,255,255,0.15); border-radius: 3px;
+}
+
+/* Now-Playing card — per-active-player tile in the Now Playing rail.
+   16:9 cover-art top half + meta bottom (player name, channel pill,
+   progress bar). */
+.p-np-card {
+    flex: 0 0 380px;
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    backdrop-filter: blur(14px) saturate(1.4);
+    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,0.06),
+        0 8px 24px rgba(0,0,0,0.25);
+}
+.p-np-cover {
+    aspect-ratio: 16/9;
+    position: relative;
+    overflow: hidden;
+    background: var(--p-surface-3) center/cover no-repeat;
+}
+.p-np-cover-overlay {
+    position: absolute; inset: 0;
+    background: linear-gradient(180deg, rgba(0,0,0,0.0) 40%, rgba(0,0,0,0.85) 100%);
+    display: flex; align-items: flex-end;
+    padding: 1em 1.2em;
+}
+.p-np-cover-show {
+    color: white; text-shadow: 0 1px 6px rgba(0,0,0,0.7);
+    font-size: 1.1em; font-weight: 600; line-height: 1.25;
+}
+.p-np-cover-episode {
+    color: rgba(255,255,255,0.8); font-size: 0.82em; margin-top: 0.1em;
+}
+.p-np-live-badge {
+    /* AZURE de-pill: dot + word over artwork — shadow for legibility */
+    position: absolute; top: 0.8em; right: 0.8em;
+    color: #fff;
+    font-size: 0.7em; font-weight: 800; letter-spacing: 0.12em;
+    text-shadow: 0 1px 6px rgba(0,0,0,0.8);
+    display: flex; align-items: center; gap: 0.45em;
+}
+.p-np-live-badge::before {
+    content: ''; width: 7px; height: 7px;
+    border-radius: 50%; background: var(--p-success);
+    box-shadow: 0 0 6px var(--p-success);
+    animation: p-pulse 2s ease-in-out infinite;
+}
+@keyframes p-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+.p-np-meta {
+    padding: 0.85em 1.2em 1em;
+    display: flex; flex-direction: column; gap: 0.5em;
+}
+.p-np-row1 {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 0.6em;
+}
+.p-np-player-name {
+    font-size: 0.78em; color: var(--p-text-muted);
+    letter-spacing: 0.08em; text-transform: uppercase; font-weight: 500;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex: 1; min-width: 0;
+}
+.p-np-channel {
+    /* AZURE de-pill: plain mono accent text (mockup "SCIFI · CH 7") */
+    font-family: var(--p-font-mono);
+    color: var(--p-accent);
+    padding: 0;
+    font-size: 0.76em; font-weight: 700; letter-spacing: 0.06em;
+    flex-shrink: 0;
+}
+.p-np-progress {
+    height: 4px; background: rgba(255,255,255,0.08);
+    border-radius: 2px; overflow: hidden;
+}
+.p-np-progress-fill {
+    height: 100%; background: var(--p-accent);
+    border-radius: 2px;
+    box-shadow: 0 0 8px var(--p-accent-soft);
+    transition: width 0.5s ease;
+}
+.p-np-time {
+    display: flex; justify-content: space-between;
+    font-family: var(--p-font-mono); font-size: 0.74em;
+    color: var(--p-text-muted);
+}
+.p-np-time .right { color: var(--p-text-faint); }
+.p-np-card.empty {
+    border-style: dashed;
+    border-color: var(--p-border-strong);
+    padding: 2em;
+    align-items: center; justify-content: center;
+    text-align: center; gap: 0.4em;
+    color: var(--p-text-muted);
+    cursor: default;
+}
+.p-np-card.empty:hover { transform: none; border-color: var(--p-border-strong); }
+.p-np-card.empty .icon { font-size: 1.8em; opacity: 0.5; }
+.p-np-card.empty .label { font-size: 0.92em; }
+.p-np-card.empty .player-id {
+    font-size: 0.75em; color: var(--p-text-faint);
+    letter-spacing: 0.08em; text-transform: uppercase;
+    margin-top: 0.6em;
+}
+
+/* Rental card — used by Active Game Rentals + Active PPV Rentals.
+   5:7 box-art aspect (matches games-channel cover canvas). */
+.p-rental-card {
+    flex: 0 0 200px;
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    overflow: hidden;
+    display: flex; flex-direction: column;
+    backdrop-filter: blur(14px) saturate(1.4);
+    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,0.06),
+        0 6px 18px rgba(0,0,0,0.25);
+}
+.p-rental-cover {
+    aspect-ratio: 5/7;
+    background-size: cover;
+    background-position: center;
+    background-color: var(--p-surface-3);
+    position: relative;
+}
+.p-rental-system-tag {
+    /* Over-artwork tag: keeps a scrim for legibility, but squared
+       (4px) — pills are gone portal-wide (AZURE). */
+    position: absolute; top: 0.6em; left: 0.6em;
+    background: rgba(0,0,0,0.7); color: var(--p-accent);
+    font-family: var(--p-font-mono);
+    font-size: 0.66em; font-weight: 700;
+    letter-spacing: 0.12em; padding: 0.2em 0.5em;
+    border-radius: 4px;
+    backdrop-filter: blur(4px);
+}
+.p-rental-system-tag.ppv {
+    color: var(--p-warning);
+}
+.p-rental-meta { padding: 0.7em 0.85em 0.85em; }
+.p-rental-title {
+    font-size: 0.92em; font-weight: 600; line-height: 1.25;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.p-rental-sub {
+    color: var(--p-text-muted); font-size: 0.75em;
+    margin-top: 0.2em;
+    font-family: var(--p-font-mono);
+    display: flex; justify-content: space-between;
+}
+.p-rental-sub .credits { color: var(--p-warning); }
+.p-rental-sub .time-left.expiring { color: var(--p-danger); }
+.p-rental-card.affordance { opacity: 0.55; }
+.p-rental-card.affordance .p-rental-cover {
+    background: linear-gradient(135deg, #1a1f2a 0%, #2a3140 100%);
+    display: flex; align-items: center; justify-content: center;
+}
+.p-rental-card.affordance .p-rental-cover::before {
+    content: '+'; font-size: 2em; opacity: 0.4;
+}
+.p-rental-card.affordance .p-rental-title { color: var(--p-text-muted); }
+.p-rail-empty {
+    flex: 1;
+    background: var(--p-surface);
+    border: 1px dashed var(--p-border-strong);
+    border-radius: var(--p-radius-lg);
+    padding: 1.4em 2em;
+    display: flex; align-items: center; gap: 1em;
+    color: var(--p-text-muted);
+}
+.p-rail-empty .icon { font-size: 1.6em; opacity: 0.4; }
+.p-rail-empty .label { font-size: 0.9em; }
+.p-rail-empty a {
+    margin-left: auto; color: var(--p-accent);
+    font-size: 0.85em; text-decoration: none;
+}
+.p-rail-empty a:hover { text-decoration: underline; }
+
+/* Channel grid — every station as a glanceable tile showing what's
+   airing right now. Replaces the legacy station-summary table on the
+   dashboard. */
+.p-channels-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-auto-rows: 1fr;     /* every row the same height */
+    gap: 0.75em;
+}
+.p-ch-card {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    padding: 0.85em 1em 0.95em;
+    display: flex; flex-direction: column; gap: 0.5em;
+    /* Tightened 2026-05-05 PM: was 220px (with always-reserved
+       progress strip even when empty). Now the logo block grows
+       to absorb dead space when progress is absent, so the card
+       can settle to ~190px while still letting the logo breathe. */
+    min-height: 190px;
+    /* AZURE: backdrop blur dropped — surfaces are solid now, the
+       filter was pure GPU cost over an opaque background. */
+    box-shadow: 0 4px 14px rgba(0,0,0,0.2);
+}
+/* AZURE hero variant — channel card painted by what's airing
+   (episode still / show poster via chooseNowPlayingCover). Artwork
+   carries the tile: bottom shade for legibility, mono kicker
+   (NET · CH n), bold show line, thin azure progress on the bottom
+   edge (the Plex signature from the approved azure mockups). */
+.p-ch-card.p-ch-hero {
+    position: relative; overflow: hidden;
+    padding: 0; border: none;
+    background-color: #000;
+    background-size: cover; background-position: center;
+    display: flex; flex-direction: column; justify-content: flex-end;
+    /* No cursor:pointer — these tiles are display-only, not links
+       (2026-06-11). */
+}
+.p-ch-hero .p-ch-shade {
+    position: absolute; inset: 0;
+    background: linear-gradient(12deg, rgba(10,14,22,0.93) 12%, rgba(10,14,22,0.12) 62%);
+}
+.p-ch-hero .p-ch-hero-body { position: relative; padding: 0.8em 1em 0.9em; }
+.p-ch-hero .p-ch-kicker {
+    font-family: var(--p-font-mono);
+    font-size: 0.72em; font-weight: 700; letter-spacing: 0.09em;
+    color: var(--p-accent-hover); text-transform: uppercase;
+}
+.p-ch-hero .p-ch-hero-show {
+    font-size: 1.12em; font-weight: 800; letter-spacing: -0.01em;
+    color: #fff; margin-top: 0.1em;
+    text-shadow: 0 1px 8px rgba(0,0,0,0.6);
+    overflow: hidden; display: -webkit-box;
+    -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.p-ch-hero .p-ch-hero-ep {
+    font-size: 0.8em; color: #c4cbd8;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.p-ch-hero .p-ch-hero-prog {
+    position: absolute; bottom: 0; left: 0; height: 3px;
+    background: var(--p-accent); z-index: 1;
+}
+/* Logo block — every channel card emits one (empty placeholder
+   when no logo is set). margin-top:auto pushes it past the now-
+   line / desc; flex:1 makes it absorb dead space when no progress
+   bar follows so the logo can grow into the available room. */
+.p-ch-card .ch-logo-block {
+    margin-top: auto;
+    flex: 1 1 auto;
+    min-height: 100px;
+    display: flex; justify-content: center; align-items: center;
+    padding: 0.3em 0;
+}
+.p-ch-card .ch-logo-block img {
+    max-width: 80%;
+    max-height: 100%;
+    object-fit: contain;
+    opacity: 0.95;
+}
+/* Bottom strip — only present when progress data is available.
+   Cards without progress drop this entirely so vertical space
+   isn't wasted on empty real estate. */
+.p-ch-card .ch-bottom-strip { flex: 0 0 auto; }
+.p-ch-card .ch-bottom-strip .p-ch-progress { margin-top: 0; }
+/* Show description below the now-line for stations that don't have
+   "currently airing" data (web / streaming / loop / playlist / etc.) */
+.p-ch-desc {
+    color: var(--p-text-muted);
+    font-size: 0.78em;
+    line-height: 1.4;
+    margin-top: 0.1em;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+}
+.p-ch-row1 {
+    display: flex; align-items: center; gap: 0.6em;
+}
+.p-ch-num {
+    /* AZURE de-pill: plain mono accent text */
+    font-family: var(--p-font-mono);
+    color: var(--p-accent);
+    padding: 0;
+    font-size: 0.8em; font-weight: 700; letter-spacing: 0.06em;
+    min-width: 2.2em; text-align: left;
+}
+.p-ch-net {
+    font-weight: 600; font-size: 0.95em;
+    flex: 1; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.p-ch-now {
+    font-size: 0.86em; line-height: 1.3;
+    overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.p-ch-now-show { color: var(--p-text); font-weight: 500; }
+.p-ch-now-ep   { color: var(--p-text-muted); }
+.p-ch-meta-row {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 0.74em; color: var(--p-text-muted);
+    font-family: var(--p-font-mono);
+    margin-top: 0.1em;
+}
+.p-ch-progress {
+    height: 2px; background: rgba(255,255,255,0.06);
+    border-radius: 1px; overflow: hidden;
+}
+.p-ch-progress-fill { height: 100%; background: var(--p-accent); }
+/* Plain number on every card (2026-11-24: no box behind the
+   system channels' numbers) — only the colour says what kind it is. */
+.p-ch-card.reserved .p-ch-num {
+    color: var(--p-text-muted);
+}
+.p-ch-card.reserved .p-ch-now,
+.p-ch-card.idle .p-ch-now {
+    color: var(--p-text-muted); font-style: italic; font-size: 0.82em;
+}
+.p-ch-card.rented .p-ch-num {
+    color: var(--p-success);
+}
+
+/* Footer pulse strip — fleet health at the bottom of every page.
+   Replaces the legacy hero "System health" card with an always-on,
+   minimum-chrome glance. Click "Health details" to drill down. */
+.p-pulse-strip {
+    background: rgba(0,0,0,0.4);
+    border-top: 1px solid var(--p-border);
+    padding: 0.6em 1.4em;
+    display: flex; align-items: center; gap: 1.5em;
+    font-size: 0.82em;
+    backdrop-filter: blur(14px) saturate(1.4);
+    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    flex-wrap: wrap;
+}
+.p-pulse-label {
+    color: var(--p-text-faint); font-size: 0.72em;
+    letter-spacing: 0.12em; text-transform: uppercase;
+}
+.p-pulse-host {
+    display: flex; align-items: center; gap: 0.45em; color: var(--p-text-muted);
+}
+.p-pulse-host strong { color: var(--p-text); font-weight: 500; }
+.p-pulse-host .p-pill-dot { width: 8px; height: 8px; }
+.p-pulse-host.ok    .p-pill-dot { color: var(--p-success); }
+.p-pulse-host.warn  .p-pill-dot { color: var(--p-warning); }
+.p-pulse-host.bad   .p-pill-dot { color: var(--p-danger); }
+.p-pulse-spacer { flex: 1; }
+.p-pulse-link {
+    color: var(--p-text-muted); text-decoration: none; font-size: 0.85em;
+}
+.p-pulse-link:hover { color: var(--p-accent); }
+
+/* ---------- 5. Helpers ---------- */
+/* Single empty-state look for the whole portal. The unprefixed
+   `.empty` and several legacy per-page namespaces (.ad-empty etc.)
+   are aliased so pages can keep their existing markup while the
+   per-page CSS that used to define them is retired. New code should
+   prefer `.p-empty`. */
+.p-empty,
+.app-shell .empty,
+.ad-empty, .gms-empty, .gen-empty, .tvsd-empty {
+    color: var(--p-text-faint);
+    padding: 1em;
+    text-align: center;
+    font-style: italic;
+    font-size: 0.92em;
+}
+/* `.help` is the legacy unprefixed spelling on most pages. Aliased
+   into `.p-help` so per-page `.help { ... }` definitions can be
+   retired without rewriting markup. New code: prefer `.p-help`. */
+.p-help,
+.app-shell .help {
+    color: var(--p-text-muted);
+    font-size: 0.88em;
+}
+.p-mono {
+    font-family: var(--p-font-mono);
+    font-feature-settings: "tnum";
+}
+
+/* ---------- 6. Compatibility shims ----------
+   Pages still using the old Pure.css buttons / tables get a refresh
+   for free. These are scoped narrowly so they only affect old admin
+   pages — player-facing surfaces (guide.html, livetv.html, remote.html)
+   are still allowed to look however they want. */
+.app-shell .pure-button {
+    background: transparent;
+    color: var(--p-text);
+    border: 1px solid var(--p-border-strong);
+    border-radius: var(--p-radius);
+    padding: 0.45em 0.95em;
+    font-family: inherit;
+    font-size: 0.9em;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.1s var(--p-easing);
+    line-height: 1.3;
+}
+.app-shell .pure-button:hover { background: var(--p-surface-2); }
+.app-shell .pure-button-primary {
+    background: var(--p-accent);
+    color: var(--p-accent-fg);
+    border-color: transparent;
+}
+.app-shell .pure-button-primary:hover { background: var(--p-accent-hover); }
+.app-shell .pure-button-danger {
+    background: var(--p-danger);
+    color: var(--p-bg);
+    border-color: transparent;
+}
+.app-shell .pure-button-danger:hover { background: #f56363; }
+
+.app-shell input[type="text"],
+.app-shell input[type="number"],
+.app-shell input[type="date"],
+.app-shell input[type="time"],
+.app-shell input[type="search"],
+.app-shell input[type="email"],
+.app-shell input[type="datetime-local"],
+.app-shell select,
+.app-shell textarea {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border-strong);
+    color: var(--p-text);
+    border-radius: var(--p-radius);
+    padding: 0.45em 0.7em;
+    font-family: inherit;
+    font-size: 0.9em;
+}
+.app-shell input[type="text"]:focus,
+.app-shell input[type="number"]:focus,
+.app-shell input[type="date"]:focus,
+.app-shell input[type="time"]:focus,
+.app-shell input[type="search"]:focus,
+.app-shell input[type="email"]:focus,
+.app-shell input[type="datetime-local"]:focus,
+.app-shell select:focus,
+.app-shell textarea:focus {
+    outline: none;
+    border-color: var(--p-accent);
+    box-shadow: 0 0 0 3px var(--p-accent-ring);
+}
+
+/* The old shell wrapped content in a Pure.css grid + an h1.
+   Inside the new app-shell we hide the legacy h1 so unconverted
+   pages don't render two titles. */
+.app-shell > .pure-g > .pure-u-1 > h1 { display: none; }
+
+/* --- Section headings (h1-h4) inside admin content --- */
+.app-shell .p-content h1 {
+    font-size: 1.75em;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin: 0 0 0.25em;
+    color: var(--p-text);
+}
+.app-shell .p-content h2 {
+    font-size: 1.1em;
+    font-weight: 600;
+    color: var(--p-text);
+    margin: 0 0 0.6em;
+}
+.app-shell .p-content h3 {
+    font-size: 1em;
+    font-weight: 600;
+    color: var(--p-text);
+    margin: 1.2em 0 0.5em;
+}
+/* Older pages decorated section h3s with color:var(--p-accent) inline
+   — promote them to normal heading color so sections don't feel like
+   a neon strip. (Explicit inline styles win; this is just a default.) */
+
+/* --- Pure.css form wrappers --- */
+.app-shell .pure-form input,
+.app-shell .pure-form select,
+.app-shell .pure-form textarea {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border-strong);
+    color: var(--p-text);
+    border-radius: var(--p-radius);
+    padding: 0.5em 0.7em;
+    font-family: inherit;
+    font-size: 0.9em;
+    box-shadow: none;
+}
+.app-shell .pure-form input:focus,
+.app-shell .pure-form select:focus,
+.app-shell .pure-form textarea:focus {
+    outline: none;
+    border-color: var(--p-accent);
+    box-shadow: 0 0 0 3px var(--p-accent-ring);
+}
+.app-shell .pure-form label {
+    color: var(--p-text-muted);
+    font-size: 0.88em;
+}
+
+/* --- Bare tables in admin content --- */
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.93em;
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) thead {
+    background: var(--p-surface-2);
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--p-text-muted);
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.7em 1em;
+    border-bottom: 1px solid var(--p-border);
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) td {
+    padding: 0.75em 1em;
+    border-bottom: 1px solid var(--p-border);
+    color: var(--p-text);
+    vertical-align: middle;
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) tbody tr {
+    transition: background 0.08s var(--p-easing);
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) tbody tr:hover {
+    background: rgba(124,156,255,0.05);
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) tbody tr:last-child td {
+    border-bottom: none;
+}
+
+/* Pure.css 'striped' / 'bordered' variants inherit from the default
+   pure-table style which is a bright-white light-mode affair. Our
+   dark theme needs the cells to match the surface, not shine. */
+.app-shell .pure-table,
+.app-shell .pure-table-striped {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border) !important;
+    border-radius: var(--p-radius-lg);
+    overflow: hidden;
+    color: var(--p-text);
+}
+.app-shell .pure-table thead,
+.app-shell .pure-table-striped thead {
+    background: var(--p-surface-2) !important;
+    color: var(--p-text-muted) !important;
+}
+.app-shell .pure-table thead th,
+.app-shell .pure-table-striped thead th {
+    background: transparent !important;
+    color: var(--p-text-muted) !important;
+    font-weight: 500 !important;
+    font-size: 0.78em !important;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--p-border) !important;
+    padding: 0.7em 1em !important;
+}
+.app-shell .pure-table td,
+.app-shell .pure-table-striped td {
+    border-top: 1px solid var(--p-border) !important;
+    padding: 0.75em 1em !important;
+}
+.app-shell .pure-table-striped tbody tr:nth-child(2n-1) {
+    background: transparent !important;
+}
+.app-shell .pure-table-striped tbody tr:hover,
+.app-shell .pure-table tbody tr:hover {
+    background: rgba(124,156,255,0.05) !important;
+}
+
+/* --- Form row helper (reused by several pages) --- */
+.app-shell .form-row {
+    display: flex;
+    gap: 0.75em;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    margin-bottom: 0.5em;
+}
+
+/* ---------- 7. Accessibility ---------- */
+:focus-visible {
+    outline: 2px solid var(--p-accent);
+    outline-offset: 2px;
+    border-radius: var(--p-radius-sm);
+}
+.p-btn:focus-visible {
+    outline: 2px solid var(--p-accent);
+    outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1100px) {
+    /* Auto-collapse to icons-only on narrow viewports. Collapse-btn
+       hidden here because the user can't widen the viewport from
+       inside the page — the layout reverts when they widen back. */
+    .app-shell { grid-template-columns: var(--p-sidebar-w-collapsed) 1fr; }
+    .app-shell .p-sidebar { padding: 1.2em 0.4em; }
+    .app-shell .p-sidebar .brand-text,
+    .app-shell .p-sidebar .nav-label,
+    .app-shell .p-sidebar .nav-link span:not(.ico),
+    .app-shell .p-sidebar .footer > div,
+    .app-shell .p-sidebar .collapse-btn { display: none; }
+    .app-shell .p-sidebar .nav-link { justify-content: center; padding: 0.6em 0; }
+    .app-shell .p-sidebar .brand { justify-content: center; padding: 0; }
+}
+
+/* Mobile hamburger toggle + drawer backdrop. Default: hidden at any
+   viewport that DOESN'T match the mobile @media block below — so on
+   desktop / tablet they don't affect layout. Restores the hamburger
+   pattern reported as regressed 2026-05-18 (portal v2 was
+   collapsing to icons-only at <=1100px with no true-mobile fallback,
+   leaving phone-width users with an unreadable 60px nav strip). */
+.mobile-nav-toggle { display: none; }
+.mobile-nav-backdrop { display: none; }
+
+@media (max-width: 1024px) {
+    /* Drawer mode: the sidebar leaves the grid flow entirely and
+       slides in from the left when .app-shell.mobile-nav-open is
+       set. Single-column main content fills the viewport. */
+    .app-shell { grid-template-columns: 1fr; }
+    .app-shell .p-sidebar {
+        position: fixed;
+        top: 0; left: 0; bottom: 0;
+        width: 260px; max-width: 80vw;
+        padding: 1.2em 1em;
+        transform: translateX(-100%);
+        transition: transform 0.18s ease;
+        z-index: 1090;
+        overflow-y: auto;
+        box-shadow: 6px 0 24px rgba(0, 0, 0, 0.35);
+        /* The base .p-sidebar uses --p-surface (rgba 4% white GLASS,
+           "only valid layered over --p-bg"). As a position:fixed
+           drawer over the dashboard that 4% reads as transparent —
+           the page content shows through. Switch to --p-popover, the
+           opaque elevated-surface var explicitly intended for
+           floating UI that stacks over arbitrary content. */
+        background: var(--p-popover);
+    }
+    .app-shell.mobile-nav-open .p-sidebar { transform: translateX(0); }
+
+    /* Override the <=1100px icons-only collapse so the drawer shows
+       full nav labels (these selectors match the ones above at equal
+       specificity; later source order wins when both media queries
+       apply). */
+    .app-shell .p-sidebar .brand-text,
+    .app-shell .p-sidebar .nav-label,
+    .app-shell .p-sidebar .nav-link span:not(.ico),
+    .app-shell .p-sidebar .footer > div { display: block; }
+    .app-shell .p-sidebar .nav-link {
+        justify-content: flex-start; padding: 0.6em 0.8em;
+    }
+    .app-shell .p-sidebar .brand {
+        justify-content: flex-start; padding: 0;
+    }
+    /* Desktop click-to-collapse btn has no meaning in a drawer. */
+    .app-shell .p-sidebar .collapse-btn { display: none; }
+
+    /* Hamburger button — lives in .p-header-bar, mobile-only.
+       Fortified visuals so it's unmistakable on any theme: accent
+       border + accent glyph + z-index so it never gets buried under
+       page content. The default rule above hides it on desktop; this
+       block applies only at <=700px. */
+    .mobile-nav-toggle {
+        display: inline-flex !important;
+        align-items: center; justify-content: center;
+        width: 44px; height: 44px; padding: 0;
+        background: var(--p-surface);
+        color: var(--p-accent, #6aa9ff);
+        border: 1px solid var(--p-accent, #6aa9ff);
+        border-radius: 8px;
+        font-size: 24px; line-height: 1; font-weight: 700;
+        cursor: pointer;
+        margin-right: 0.6em;
+        position: relative; z-index: 1100;
+        flex: 0 0 auto;
+    }
+    .mobile-nav-toggle:hover, .mobile-nav-toggle:focus-visible {
+        background: var(--p-surface-2, var(--p-surface));
+        outline: none;
+    }
+    /* Force the header bar visible on mobile regardless of any page-
+       level rule that hides it when the breadcrumb is empty. */
+    .p-header-bar {
+        display: flex !important;
+        gap: 0.6em; align-items: center;
+        min-height: 56px;
+    }
+
+    /* Backdrop appears only while drawer is open. */
+    .app-shell.mobile-nav-open .mobile-nav-backdrop {
+        display: block;
+        position: fixed; inset: 0;
+        background: rgba(0, 0, 0, 0.45);
+        z-index: 1085;
+    }
+}
+
+@media (max-width: 600px) {
+    .p-content { padding: 1em; }
+    .p-header-bar { padding: 0.7em 1em; }
+    .p-page-title { flex-direction: column; gap: 0.6em; }
+}
+
+/* ---------- Persistent toast / banner system (krevon-toast) ----------
+   Top-right stack. Each toast lives until the user clicks its × or
+   navigates away. No auto-hide. Defined in common.js as window.krevonToast. */
+.krevon-toast-host {
+    position: fixed;
+    top: 1em;
+    right: 1em;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6em;
+    max-width: min(420px, calc(100vw - 2em));
+    pointer-events: none;
+}
+.krevon-toast {
+    pointer-events: auto;
+    background: var(--p-popover);
+    color: var(--p-text);
+    border: 1px solid var(--p-border-strong);
+    border-left: 3px solid var(--p-accent, #6aa9ff);
+    border-radius: var(--p-radius, 8px);
+    box-shadow: var(--p-shadow-lg, 0 8px 24px rgba(0,0,0,0.4));
+    padding: 0.8em 2.4em 0.8em 1em;
+    position: relative;
+    font-size: 0.92em;
+    line-height: 1.35;
+    animation: krevon-toast-in 0.15s ease-out;
+}
+.krevon-toast-success { border-left-color: #4ade80; }
+.krevon-toast-error   { border-left-color: #f87171; }
+.krevon-toast-info    { border-left-color: #6aa9ff; }
+.krevon-toast-body    { word-wrap: break-word; }
+.krevon-toast-detail {
+    margin: 0.5em 0 0;
+    padding: 0.5em;
+    background: rgba(0,0,0,0.25);
+    border-radius: 4px;
+    font-size: 0.85em;
+    max-height: 8em;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+.krevon-toast-close {
+    position: absolute;
+    top: 0.3em;
+    right: 0.3em;
+    width: 1.6em;
+    height: 1.6em;
+    background: none;
+    border: none;
+    color: var(--p-text-muted);
+    font-size: 1.3em;
+    line-height: 1;
+    cursor: pointer;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.krevon-toast-close:hover { color: var(--p-text); background: var(--p-surface-2); }
+@keyframes krevon-toast-in {
+    from { opacity: 0; transform: translateY(-6px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------------------------------------------------------------------
+ * Shared macOS-style on/off toggle. Canonical home — pages MUST use
+ * this instead of a bare <input type=checkbox> ("tiny dot"). Markup:
+ *   <label><span class="toggle-switch">
+ *       <input type="checkbox"><span class="toggle-slider"></span>
+ *   </span><span>Label</span></label>
+ * Was copy-pasted into auto_extend / tv_shows / livetv_settings /
+ * ppv_stream_settings; features.html had the markup but no CSS so it
+ * rendered as a dot. Defining it once here fixes it everywhere and
+ * stops the recurring regression. (Per-page copies are now redundant
+ * — safe to delete on next touch of those files.)
+ * ------------------------------------------------------------------ */
+.toggle-switch {
+    position: relative;
+    display: inline-block;
+    width: 42px;
+    height: 22px;
+    flex-shrink: 0;
+}
+.toggle-switch input { display: none; }
+.toggle-slider {
+    position: absolute;
+    cursor: pointer;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: var(--p-border);
+    transition: .2s;
+    border-radius: 22px;
+}
+.toggle-slider:before {
+    position: absolute;
+    content: "";
+    height: 16px;
+    width: 16px;
+    left: 3px;
+    bottom: 3px;
+    background: var(--p-text);
+    transition: .2s;
+    border-radius: 50%;
+}
+.toggle-switch input:checked + .toggle-slider {
+    background: var(--p-accent);
+}
+.toggle-switch input:checked + .toggle-slider:before {
+    transform: translateX(20px);
+    background: #ffffff;
+}

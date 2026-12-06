@@ -1,0 +1,520 @@
+<!--
+  Krevon — Controllers (calibration + emulator admin) page.
+
+  Lives at /static/controllers.html. Served from MASTER like every
+  other portal page, but the JS calls player-local endpoints
+  (/player/emulator/*) — so when a user opens this URL on a player's
+  portal (e.g. http://192.168.1.60:7979/static/controllers.html),
+  the browser hits the page (proxied from master) and the AJAX calls
+  hit the player's own Vapor/FastAPI server at the same origin.
+
+  Replaces the older standalone /emulator HTML page that lived
+  inline in KrevonPlayer's Server.swift. Same feature surface (Reset
+  Game, save-state browser, per-controller calibration wizard) but
+  with portal v2 styling so it feels like part of the rest of the
+  portal instead of a raw admin tool.
+
+  Sidebar entry: Controllers (player-only).
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Controllers - Krevon</title>
+    <script>window.Krevon_NAV = 'controllers';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .ctrl-section { margin: 1em 0 2em; }
+        .ctrl-section h2 {
+            margin: 0 0 0.6em; font-weight: 500; font-size: 1.05em;
+            color: var(--p-text-muted);
+        }
+        .ctrl-card {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 1em 1.2em;
+            margin-bottom: 0.8em;
+        }
+
+        /* Game status / Reset section */
+        .ctrl-game-meta {
+            color: var(--p-text-muted); font-size: 0.9em;
+            margin-bottom: 0.8em;
+        }
+        .ctrl-game-actions { display: flex; gap: 0.6em; flex-wrap: wrap; }
+
+        /* Save states table */
+        table.ctrl-saves {
+            width: 100%; border-collapse: collapse; font-size: 0.88em;
+        }
+        table.ctrl-saves th, table.ctrl-saves td {
+            text-align: left; padding: 0.4em 0.6em;
+            border-bottom: 1px solid var(--p-border);
+        }
+        table.ctrl-saves th {
+            color: var(--p-text-muted); font-weight: 500;
+            font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.04em;
+        }
+        table.ctrl-saves td.key {
+            font-family: ui-monospace, monospace; color: var(--p-text-faint);
+            font-size: 0.8em;
+        }
+        table.ctrl-saves td.actions { text-align: right; }
+        .ctrl-empty {
+            color: var(--p-text-faint); font-style: italic;
+            padding: 0.6em 0;
+        }
+
+        /* Controller list */
+        .ctrl-pad-card { display: flex; gap: 1em; align-items: flex-start; }
+        .ctrl-pad-card .info { flex: 1; min-width: 0; }
+        .ctrl-pad-card h3 {
+            margin: 0 0 0.3em; font-size: 1em; font-weight: 600;
+        }
+        .ctrl-pad-card .meta {
+            color: var(--p-text-muted); font-size: 0.85em;
+            margin-bottom: 0.4em;
+        }
+        .ctrl-pad-card .badge { /* AZURE de-pill: quiet colored text */
+            display: inline-block;
+            color: var(--p-text-muted);
+            font-weight: 600;
+            font-size: 0.75em;
+            margin-left: 0.4em;
+        }
+        .ctrl-pad-card .badge.custom {
+            color: #a7f3d0;
+        }
+        .ctrl-pad-card .actions {
+            display: flex; gap: 0.5em; flex-wrap: wrap;
+            margin-top: 0.5em;
+        }
+
+        /* Calibration wizard modal */
+        #wiz-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.7); z-index: 9999;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto; padding: 3em 1em;
+        }
+        #wiz-modal.visible { display: flex; }
+        #wiz-modal .wiz-card {
+            background: var(--p-popover); color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            border-radius: var(--p-radius-lg);
+            width: 100%; max-width: 560px;
+            padding: 1.4em 1.5em 1.5em;
+            box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+        }
+        #wiz-modal h3 { margin: 0 0 0.4em; font-weight: 600; }
+        .wiz-progress {
+            color: var(--p-text-muted); font-size: 0.85em;
+            margin-bottom: 0.8em;
+        }
+        .wiz-prompt {
+            font-size: 1.4em; text-align: center;
+            padding: 1.5em 1em;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: var(--p-radius);
+            margin: 0.6em 0;
+        }
+        .wiz-skip-row { text-align: center; font-size: 0.85em; }
+        .wiz-skip-row .link {
+            color: var(--p-accent); cursor: pointer;
+            text-decoration: underline; margin: 0 0.6em;
+        }
+        .wiz-captured h4 {
+            margin: 1em 0 0.3em; font-size: 0.85em;
+            color: var(--p-text-muted); font-weight: 500;
+        }
+        .wiz-captured table {
+            width: 100%; border-collapse: collapse; font-size: 0.85em;
+        }
+        .wiz-captured td {
+            padding: 0.25em 0.5em; border-bottom: 1px solid var(--p-border);
+        }
+        .wiz-captured td:first-child { color: var(--p-text-muted); width: 6em; }
+        .wiz-captured td:last-child { font-family: ui-monospace, monospace; color: var(--p-accent); }
+
+        .wiz-actions {
+            display: flex; justify-content: flex-end;
+            gap: 0.6em; margin-top: 1em;
+            padding-top: 0.9em; border-top: 1px solid var(--p-border);
+        }
+
+        /* Toast for success/error feedback */
+        .ctrl-toast {
+            position: fixed; bottom: 24px; left: 50%;
+            transform: translateX(-50%);
+            background: var(--p-popover);
+            border: 1px solid var(--p-border-strong);
+            border-radius: var(--p-radius);
+            color: var(--p-text);
+            padding: 0.7em 1.2em; font-size: 0.9em;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+            display: none; z-index: 10000;
+        }
+        .ctrl-toast.success { border-color: rgba(74,222,128,0.5); }
+        .ctrl-toast.error   { border-color: rgba(248,113,113,0.5); }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script>
+        const BUTTONS = ['A','B','X','Y','START','SELECT','L','R','L2','R2','L3','R3'];
+        const PROMPTS = {
+            A: 'Press the A button (jump in NES games)',
+            B: 'Press the B button (run / pickup)',
+            X: 'Press the X button (top face)',
+            Y: 'Press the Y button (left face)',
+            START: 'Press the START / Plus button',
+            SELECT: 'Press the SELECT / Minus button',
+            L: 'Press the L (left shoulder) button',
+            R: 'Press the R (right shoulder) button',
+            L2: 'Press the L2 (ZL / left trigger) — or click Skip',
+            R2: 'Press the R2 (ZR / right trigger) — or click Skip',
+            L3: 'Press the L3 (left stick click) — or click Skip',
+            R3: 'Press the R3 (right stick click) — or click Skip',
+        };
+
+        let wizState = null;   // {port, step, captured: [[name, usage], ...]}
+        let wizPollTimer = null;
+
+        document.addEventListener('DOMContentLoaded', initPage);
+
+        async function initPage() {
+            const content = `
+                <div class="p-page-title">
+                    <div>
+                        <h1>Controllers</h1>
+                        <p class="desc">Manage emulator controllers + game state on this player.
+                        Per-controller mappings are saved locally and stick across launches.</p>
+                    </div>
+                </div>
+
+                <div class="ctrl-section" id="game-section"></div>
+                <div class="ctrl-section" id="saves-section"></div>
+                <div class="ctrl-section" id="pads-section"></div>
+
+                <!-- Calibration wizard modal -->
+                <div id="wiz-modal" role="dialog" aria-modal="true">
+                    <div class="wiz-card">
+                        <h3 id="wiz-title">Calibrating port 1</h3>
+                        <div class="wiz-progress" id="wiz-progress">Button 1 of 12</div>
+                        <div class="wiz-prompt" id="wiz-prompt">Press a button…</div>
+                        <div class="wiz-skip-row">
+                            <span class="link" id="wiz-skip" style="display:none;">Skip — controller doesn't have this button</span>
+                            <span class="link" id="wiz-cancel">Cancel</span>
+                        </div>
+                        <div class="wiz-captured">
+                            <h4>Captured so far</h4>
+                            <table id="wiz-captured-tbl"></table>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="ctrl-toast" class="ctrl-toast"></div>
+            `;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout('Controllers', content);
+            } else {
+                document.body.innerHTML = content;
+            }
+
+            document.getElementById('wiz-cancel').addEventListener('click', cancelWizard);
+            document.getElementById('wiz-skip').addEventListener('click', skipButton);
+
+            await refresh();
+        }
+
+        async function refresh() {
+            await Promise.all([
+                renderGameSection(),
+                renderSavesSection(),
+                renderPadsSection(),
+            ]);
+        }
+
+        // ----- Game / Reset section -----
+        // Resetting a game is something only the Mac TV app can do.
+        // Linux and Windows TVs answer /player/info with their platform;
+        // on those the button would only fail, so say so instead.
+        async function resetAvailableHere() {
+            try {
+                const r = await fetch('/player/info', {cache: 'no-store'});
+                if (!r.ok) return true;
+                const j = await r.json();
+                const plat = String((j && j.system && j.system.platform) || '').toLowerCase();
+                return !(plat === 'linux' || plat === 'windows');
+            } catch (_) { return true; }
+        }
+        const RESET_UNAVAILABLE = 'Resetting a game is not available on this TV.';
+
+        async function renderGameSection() {
+            const sec = document.getElementById('game-section');
+            if (!(await resetAvailableHere())) {
+                sec.innerHTML = `
+                    <h2>Game</h2>
+                    <div class="ctrl-card ctrl-empty">${RESET_UNAVAILABLE}</div>`;
+                return;
+            }
+            sec.innerHTML = `
+                <h2>Game</h2>
+                <div class="ctrl-card">
+                    <div class="ctrl-game-meta">
+                        Soft-reset the currently-tuned emulator channel: wipes save state on disk
+                        and re-loads the ROM from scratch. No-op if nothing's tuned.
+                    </div>
+                    <div class="ctrl-game-actions">
+                        <button class="pure-button" id="btn-reset-game">⟲ Reset current game</button>
+                    </div>
+                </div>
+            `;
+            document.getElementById('btn-reset-game').addEventListener('click', async () => {
+                if (!confirm('Discard the save state and restart this game?')) return;
+                try {
+                    const r = await fetch('/player/emulator/reset', {method:'POST'});
+                    if (r.status === 404 || r.status === 405 || r.status === 501) {
+                        toast(RESET_UNAVAILABLE, 'error');
+                        return;
+                    }
+                    const j = await r.json();
+                    toast(j.ok ? 'Game reset.' : 'No emulator channel currently tuned.', j.ok ? 'success' : 'error');
+                    if (j.ok) await renderSavesSection();
+                } catch (e) { toast(`Reset failed: ${e.message || e}`, 'error'); }
+            });
+        }
+
+        // ----- Save states section -----
+        async function renderSavesSection() {
+            const sec = document.getElementById('saves-section');
+            let saves = [];
+            try {
+                saves = await window.krevonApi.get('player/emulator/savestates');
+            } catch (e) {
+                sec.innerHTML = `<h2>Save states</h2><div class="ctrl-card ctrl-empty">Could not load: ${escapeHtml(String(e))}</div>`;
+                return;
+            }
+            if (!saves.length) {
+                sec.innerHTML = `
+                    <h2>Save states</h2>
+                    <div class="ctrl-card ctrl-empty">No save states on disk yet — these are written automatically when you tune away from an emulator channel.</div>
+                `;
+                return;
+            }
+            sec.innerHTML = `
+                <h2>Save states <span style="color:var(--p-text-muted); font-weight:400; font-size:0.78em;">(${saves.length})</span></h2>
+                <div class="ctrl-card">
+                    <table class="ctrl-saves">
+                        <thead>
+                            <tr><th>Last modified</th><th>Size</th><th>SHA-1</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            ${saves.map(s => `
+                                <tr>
+                                    <td>${escapeHtml((s.mtimeISO8601 || '').replace('T',' ').replace(/\..+/, ''))}</td>
+                                    <td>${(s.bytes / 1024).toFixed(1)} KB</td>
+                                    <td class="key">${escapeHtml(s.key.slice(0,12))}…</td>
+                                    <td class="actions">
+                                        <button class="pure-button" data-key="${escapeHtml(s.key)}">Delete</button>
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+            sec.querySelectorAll('button[data-key]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const key = btn.getAttribute('data-key');
+                    if (!confirm('Delete this save state? This cannot be undone.')) return;
+                    try {
+                        const r = await fetch(`/player/emulator/savestate/${encodeURIComponent(key)}`, {method:'DELETE'});
+                        const j = await r.json();
+                        toast(j.ok ? 'Save state deleted.' : 'Delete failed.', j.ok ? 'success' : 'error');
+                        if (j.ok) await renderSavesSection();
+                    } catch (e) { toast(`Delete failed: ${e.message || e}`, 'error'); }
+                });
+            });
+        }
+
+        // ----- Controllers section -----
+        async function renderPadsSection() {
+            const sec = document.getElementById('pads-section');
+            let pads = [];
+            try {
+                pads = await window.krevonApi.get('player/emulator/controllers');
+            } catch (e) {
+                sec.innerHTML = `<h2>Controllers</h2><div class="ctrl-card ctrl-empty">Could not load: ${escapeHtml(String(e))}</div>`;
+                return;
+            }
+            if (!pads.length) {
+                sec.innerHTML = `
+                    <h2>Controllers</h2>
+                    <div class="ctrl-card ctrl-empty">No controllers detected. Plug one in, give the OS a few seconds, then click <span class="link" onclick="renderPadsSection()" style="text-decoration:underline; cursor:pointer; color:var(--p-accent);">Refresh</span>.</div>
+                `;
+                return;
+            }
+            sec.innerHTML = `
+                <h2>Controllers <span style="color:var(--p-text-muted); font-weight:400; font-size:0.78em;">(${pads.length})</span></h2>
+                ${pads.map(p => `
+                    <div class="ctrl-card ctrl-pad-card">
+                        <div class="info">
+                            <h3>Port ${p.port}: ${escapeHtml(p.productName)}
+                                <span class="badge ${p.hasCustomProfile ? 'custom' : ''}">
+                                    ${p.hasCustomProfile ? 'custom mapping' : 'default mapping'}
+                                </span>
+                            </h3>
+                            <div class="meta">
+                                Vendor 0x${p.vendorID.toString(16).padStart(4,'0').toUpperCase()}
+                                · Product 0x${p.productID.toString(16).padStart(4,'0').toUpperCase()}
+                                · USB location 0x${p.locationID.toString(16).padStart(8,'0').toUpperCase()}
+                            </div>
+                            <div class="actions">
+                                <button class="pure-button pure-button-primary" data-port="${p.port}" data-action="calibrate">Calibrate</button>
+                                ${p.hasCustomProfile
+                                    ? `<button class="pure-button" data-port="${p.port}" data-action="reset">Reset to defaults</button>`
+                                    : ''}
+                            </div>
+                        </div>
+                    </div>
+                `).join('')}
+            `;
+            sec.querySelectorAll('button[data-action]').forEach(btn => {
+                const port = parseInt(btn.getAttribute('data-port'), 10);
+                const action = btn.getAttribute('data-action');
+                btn.addEventListener('click', () => {
+                    if (action === 'calibrate') startWizard(port);
+                    else if (action === 'reset') resetMapping(port);
+                });
+            });
+        }
+
+        async function resetMapping(port) {
+            if (!confirm(`Reset the mapping for port ${port} to defaults?`)) return;
+            try {
+                const r = await fetch(`/player/emulator/controllers/${port}/mapping`, {method:'DELETE'});
+                const j = await r.json();
+                toast(j.ok ? `Port ${port} mapping reset.` : 'Reset failed.', j.ok ? 'success' : 'error');
+                await renderPadsSection();
+            } catch (e) { toast(`Reset failed: ${e.message || e}`, 'error'); }
+        }
+
+        // ----- Calibration wizard -----
+        async function startWizard(port) {
+            wizState = { port, step: 0, captured: [] };
+            await fetch(`/player/emulator/controllers/${port}/calibrate`, {
+                method: 'POST', headers: {'content-type':'application/json'},
+                body: JSON.stringify({active: true}),
+            });
+            await fetch(`/player/emulator/controllers/${port}/consume`, {method:'POST'});
+            renderWizard();
+            document.getElementById('wiz-modal').classList.add('visible');
+            pollWizard();
+        }
+
+        function renderWizard() {
+            if (!wizState) return;
+            const idx = wizState.step;
+            const btn = BUTTONS[idx];
+            document.getElementById('wiz-title').textContent = `Calibrating port ${wizState.port}`;
+            document.getElementById('wiz-progress').textContent =
+                `Button ${idx+1} of ${BUTTONS.length} · ${wizState.captured.length} captured`;
+            document.getElementById('wiz-prompt').textContent = PROMPTS[btn] || `Press the ${btn} button`;
+            document.getElementById('wiz-skip').style.display = idx >= 8 ? '' : 'none';
+            const tbl = document.getElementById('wiz-captured-tbl');
+            tbl.innerHTML = wizState.captured.map(([n,u]) =>
+                `<tr><td>${escapeHtml(n)}</td><td>HID usage ${u}</td></tr>`
+            ).join('');
+        }
+
+        async function pollWizard() {
+            if (!wizState) return;
+            try {
+                const r = await fetch(`/player/emulator/controllers/${wizState.port}/last-press`);
+                const j = await r.json();
+                if (j.usage != null && j.ageMs != null && j.ageMs < 3000) {
+                    const btn = BUTTONS[wizState.step];
+                    const dup = wizState.captured.find(([n,u]) => u === j.usage);
+                    if (!dup) {
+                        wizState.captured.push([btn, j.usage]);
+                        wizState.step += 1;
+                        await fetch(`/player/emulator/controllers/${wizState.port}/consume`, {method:'POST'});
+                        if (wizState.step >= BUTTONS.length) { await finishWizard(); return; }
+                        renderWizard();
+                    } else {
+                        await fetch(`/player/emulator/controllers/${wizState.port}/consume`, {method:'POST'});
+                    }
+                }
+            } catch (e) {}
+            wizPollTimer = setTimeout(pollWizard, 200);
+        }
+
+        async function skipButton() {
+            if (!wizState) return;
+            // Clear any stale press sitting in the player's last-press
+            // buffer. Without this, an unconsumed press from before the
+            // user clicked Skip leaks forward and gets captured against
+            // the next prompt's role (surfaced 2026-05-05 by an Xbox
+            // calibration where skipping R2 caused L3 to capture the
+            // right-trigger usage that R2 should have taken).
+            try {
+                await fetch(`/player/emulator/controllers/${wizState.port}/consume`, {method:'POST'});
+            } catch (_) {}
+            wizState.step += 1;
+            if (wizState.step >= BUTTONS.length) { finishWizard(); return; }
+            renderWizard();
+        }
+
+        async function cancelWizard() {
+            if (wizPollTimer) clearTimeout(wizPollTimer);
+            if (wizState) {
+                await fetch(`/player/emulator/controllers/${wizState.port}/calibrate`, {
+                    method: 'POST', headers: {'content-type':'application/json'},
+                    body: JSON.stringify({active: false}),
+                });
+            }
+            wizState = null;
+            document.getElementById('wiz-modal').classList.remove('visible');
+            await renderPadsSection();
+        }
+
+        async function finishWizard() {
+            if (wizPollTimer) clearTimeout(wizPollTimer);
+            if (!wizState) return;
+            const port = wizState.port;
+            const mapping = Object.fromEntries(wizState.captured);
+            try {
+                const r = await fetch(`/player/emulator/controllers/${port}/mapping`, {
+                    method: 'PUT', headers: {'content-type':'application/json'},
+                    body: JSON.stringify({mapping}),
+                });
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok || j.ok === false) {
+                    const why = (typeof j.detail === 'string' && j.detail) || j.error || j.message || `HTTP ${r.status}`;
+                    toast(`Save failed: ${why}`, 'error');
+                } else {
+                    toast(`Mapping saved for port ${port}.`, 'success');
+                }
+            } catch (e) {
+                toast(`Save failed: ${e.message || e}`, 'error');
+            }
+            wizState = null;
+            document.getElementById('wiz-modal').classList.remove('visible');
+            await renderPadsSection();
+        }
+
+        // ----- Helpers -----
+        // Delegates to the portal-wide persistent toast in common.js.
+        // Banners stay until the user X's them or navigates — no auto-hide.
+        function toast(msg, kind) {
+            return window.krevonToast(msg, kind || 'success');
+        }
+        // Expose for onclick handlers in dynamically-rendered HTML.
+        window.renderPadsSection = renderPadsSection;
+    </script>
+</body>
+</html>

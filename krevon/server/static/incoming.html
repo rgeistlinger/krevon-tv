@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<!--
+  Incoming — uploads waiting in media/incoming and what Krevon thinks
+  each one is (krevon/incoming.py; docs/Krevon-Library-Import-Kickoff.md).
+
+  M-IN-1: read-only. Every settled file shows the episode it was
+  identified as, why, and what filing would do (add / replace / skip).
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Incoming - Krevon</title>
+  <script>window.Krevon_NAV = 'incoming';</script>
+  <link rel="stylesheet" href="/static/vendor/pure-min.css">
+  <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+  <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+  <style>
+    .in-summary { display: flex; gap: 1.1em; flex-wrap: wrap; align-items: center; margin: 0.2em 0 1em; }
+    .in-summary .pill { font-size: 0.9em; font-weight: 600; color: var(--p-text-muted); }
+    .in-summary .pill strong { font-variant-numeric: tabular-nums; }
+    .in-summary .pill.review strong { color: #ffc978; }
+    .in-summary .pill.proposed strong { color: var(--p-success); }
+    .in-summary .pill.damaged strong, .in-summary .pill.error strong { color: var(--p-danger); }
+
+    .in-group {
+      background: var(--p-surface); border: 1px solid var(--p-border);
+      border-radius: 6px; margin-bottom: 1em; max-width: 1200px; overflow: hidden;
+    }
+    .in-group > header {
+      display: flex; gap: 0.8em; align-items: baseline; flex-wrap: wrap;
+      padding: 0.7em 1.1em; border-bottom: 1px solid var(--p-border);
+    }
+    .in-group > header h2 { font-size: 1.02em; margin: 0; }
+    .in-group > header .meta { color: var(--p-text-muted); font-size: 0.85em; }
+
+    table.in-items { width: 100%; border-collapse: collapse; }
+    table.in-items th, table.in-items td {
+      text-align: left; vertical-align: top; padding: 0.6em 0.8em;
+      border-bottom: 1px solid var(--p-border); font-size: 0.88em;
+    }
+    table.in-items tr:last-child td { border-bottom: none; }
+    table.in-items th { color: var(--p-text-muted); font-weight: 500; font-size: 0.76em;
+      text-transform: uppercase; letter-spacing: 0.04em; }
+    td.file { max-width: 330px; word-break: break-word; }
+    td.file .tech { color: var(--p-text-muted); font-size: 0.85em; margin-top: 0.25em; }
+    td.proposal { min-width: 220px; }
+    td.proposal .target { font-weight: 600; }
+    td.proposal .path { color: var(--p-text-muted); font-family: ui-monospace, Menlo, monospace;
+      font-size: 0.78em; margin-top: 0.3em; word-break: break-all; }
+    td.why ul { margin: 0; padding-left: 1.1em; }
+    td.why li { margin: 0.1em 0; }
+
+    .in-state { display: inline-flex; align-items: center; gap: 0.45em;
+      font-size: 0.8em; font-weight: 600; white-space: nowrap; margin-bottom: 0.3em; }
+    .in-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .in-state.proposed     { color: var(--p-success); }
+    .in-state.needs_review { color: #ffc978; }
+    .in-state.settling, .in-state.new, .in-state.identifying { color: var(--p-accent); }
+    .in-state.damaged, .in-state.error { color: var(--p-danger); }
+    .conf { font-size: 0.75em; color: var(--p-text-muted); margin-left: 0.4em; }
+
+    .in-actions { display: flex; gap: 0.4em; flex-wrap: wrap; margin-top: 0.55em; }
+    .in-actions .pure-button { font-size: 0.8em; padding: 0.35em 0.8em; }
+    .in-actions .pure-button.primary { background: var(--p-accent); color: #fff; }
+    .in-pick { display: flex; gap: 0.4em; align-items: center; margin-top: 0.5em; flex-wrap: wrap; }
+    .in-pick select { max-width: 320px; font-size: 0.85em; }
+    .in-err { color: var(--p-danger); font-size: 0.85em; margin-top: 0.35em; }
+    .in-state.approved, .in-state.filing, .in-state.undoing { color: var(--p-accent); }
+    .in-state.filed { color: var(--p-success); }
+    .in-state.skipped { color: var(--p-text-muted); }
+    .in-group > header .grow { flex: 1; }
+    .in-empty { padding: 1.6em; color: var(--p-text-muted); text-align: center; max-width: 1200px;
+      background: var(--p-surface); border: 1px dashed var(--p-border); border-radius: 6px; }
+    .in-help { max-width: 1200px; background: var(--p-bg-tint); border: 1px solid var(--p-border);
+      border-radius: 6px; padding: 0.8em 1.1em; margin-bottom: 1em; font-size: 0.88em;
+      color: var(--p-text-muted); line-height: 1.5; }
+    .in-help strong { color: var(--p-text); }
+    .in-section-title { max-width: 1200px; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.05em;
+      color: var(--p-text-muted); margin: 1.4em 0 0.5em; }
+    .in-more { padding: 0.55em 1.1em; font-size: 0.85em; }
+    .in-more button { font-size: 0.85em; padding: 0.3em 0.8em; }
+    .in-busy { max-width: 1200px; background: var(--p-surface); border: 1px solid var(--p-border); border-radius: 6px;
+      margin-bottom: 1em; }
+    .in-busy div { display: flex; gap: 0.8em; padding: 0.5em 1.1em; font-size: 0.88em; border-top: 1px solid var(--p-border);
+      flex-wrap: wrap; }
+    .in-busy div:first-child { border-top: none; }
+    .in-busy .name { font-weight: 600; min-width: 12em; }
+    .in-busy .what { color: var(--p-text-muted); }
+    details.in-done { max-width: 1200px; background: var(--p-surface); border: 1px solid var(--p-border);
+      border-radius: 6px; margin-bottom: 0.6em; }
+    details.in-done > summary { cursor: pointer; padding: 0.6em 1.1em; display: flex; gap: 0.8em; flex-wrap: wrap;
+      align-items: baseline; list-style: none; }
+    details.in-done > summary::-webkit-details-marker { display: none; }
+    details.in-done > summary::before { content: '▸'; color: var(--p-text-muted); }
+    details.in-done[open] > summary::before { content: '▾'; }
+    details.in-done > summary .name { font-weight: 600; }
+    details.in-done > summary .meta { color: var(--p-text-muted); font-size: 0.85em; }
+    ul.in-lines { list-style: none; margin: 0; padding: 0 1.1em 0.6em; }
+    ul.in-lines li { display: flex; gap: 0.8em; align-items: center; padding: 0.35em 0; font-size: 0.85em;
+      border-top: 1px solid var(--p-border); flex-wrap: wrap; }
+    ul.in-lines li .ep { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 5.5em; }
+    ul.in-lines li .t { flex: 1; min-width: 12em; }
+    ul.in-lines li .src { color: var(--p-text-muted); font-size: 0.9em; word-break: break-all; flex-basis: 100%; }
+    ul.in-lines li .pure-button { font-size: 0.8em; padding: 0.25em 0.7em; }
+    /* Set show: the operator says which show a folder is. */
+    .in-showset { font-size: 0.85em; color: var(--p-text-muted); }
+    .in-showset strong { color: var(--p-text); }
+    .in-showset a { cursor: pointer; text-decoration: underline dotted; margin-left: 0.4em; }
+    .in-showpick { padding: 0.7em 1.1em; border-bottom: 1px solid var(--p-border); background: var(--p-bg-tint); }
+    .in-showpick input { width: 100%; max-width: 420px; font-size: 0.95em; padding: 0.4em 0.6em; }
+    .in-showpick .sec { font-size: 0.72em; text-transform: uppercase; letter-spacing: 0.05em;
+      color: var(--p-text-muted); margin: 0.8em 0 0.3em; }
+    .in-showpick ul { list-style: none; margin: 0; padding: 0; }
+    .in-showpick li { display: flex; gap: 0.8em; align-items: baseline; padding: 0.45em 0.5em; border-radius: 4px;
+      cursor: pointer; font-size: 0.88em; flex-wrap: wrap; }
+    .in-showpick li:hover { background: var(--p-surface-2, rgba(255,255,255,0.05)); }
+    .in-showpick li .t { font-weight: 600; }
+    .in-showpick li .y { color: var(--p-text-muted); font-variant-numeric: tabular-nums; }
+    .in-showpick li .o { color: var(--p-text-muted); flex-basis: 100%; font-size: 0.92em; }
+    .in-showpick .none { color: var(--p-text-muted); font-size: 0.88em; padding: 0.3em 0; }
+  </style>
+</head>
+<body>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+  const content = `
+    <nav class="p-subnav" aria-label="Library sections">
+      <a href="/static/library.html" class="p-subnav-link">Library</a>
+      <a href="/static/incoming.html" class="p-subnav-link active">Incoming</a>
+      <a href="/static/library_health.html" class="p-subnav-link">Health</a>
+      <a href="/static/transcode.html" class="p-subnav-link">Convert</a>
+      <a href="/static/commercials.html" class="p-subnav-link">Commercials</a>
+    </nav>
+    <div class="p-page-title">
+      <div>
+        <h1>Incoming</h1>
+        <p class="desc">Uploads waiting in <code id="in-root">media/incoming</code>. Once a file has finished copying, Krevon works out which episode it is — by its title, its number, and by comparing its soundtrack with what's already in the library — and what filing it would do.</p>
+      </div>
+      <div>
+        <button id="in-refresh" class="pure-button" type="button" title="Look at the folder now instead of waiting for the next pass (every 5 minutes).">Check now</button>
+      </div>
+    </div>
+    <div class="in-help" id="in-folder-box" hidden>
+      <strong>Uploads folder.</strong> Choose the folder you copy new episodes into; Krevon files them from there into your
+      library. It must be outside your library folders. Until you choose one, nothing is filed.
+      <div style="display:flex; gap:0.5em; margin-top:0.5em; flex-wrap:wrap;">
+        <input type="text" id="in-folder" class="p-input" style="min-width:22em;" placeholder="Full path of the folder on the server's computer">
+        <button type="button" class="pure-button" id="in-folder-save">Save</button>
+        <span id="in-folder-note"></span>
+      </div>
+    </div>
+    <div class="in-help">
+      <strong>Uploading:</strong> put each show in its own folder (<code>incoming/Psych/…</code>); season folders are optional.
+      Files that are still copying are left alone. <strong>Ready to file</strong> means the title, number and soundtrack all agree
+      and the episode is missing from the library. Anything that would replace or duplicate a library file, or that doesn't add up,
+      waits for you here. Filing moves the file into the show's folder under TMDB numbering and adds it to the show's sequences;
+      <strong>Discard</strong> moves an upload to <code>.Trash</code>. Everything filed or discarded can be undone for a week.
+    </div>
+    <div class="in-summary" id="in-summary"></div>
+    <div id="in-groups"></div>
+  `;
+  if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+    document.body.innerHTML = await window.krevonCommon.createPageLayout('Incoming', content);
+  } else {
+    document.body.innerHTML = content;
+  }
+  document.getElementById('in-refresh').addEventListener('click', checkNow);
+  refresh();
+});
+
+const STATE_LABEL = {
+  proposed: 'Ready to file', needs_review: 'Needs you', settling: 'Still copying',
+  new: 'Waiting', identifying: 'Identifying…', damaged: 'Damaged', error: 'Error',
+  approved: 'Filing soon', filing: 'Filing…', undoing: 'Undoing…',
+  filed: 'Filed', skipped: 'Discarded',
+};
+const ORDER = ['needs_review', 'damaged', 'error', 'proposed', 'approved', 'filing', 'undoing',
+               'identifying', 'new', 'settling', 'filed', 'skipped'];
+const BUSY = ['settling', 'new', 'identifying', 'approved', 'filing', 'undoing'];
+let _poll = null;
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function se(s, e) {
+  return `S${String(s).padStart(2, '0')}E${String(e).padStart(2, '0')}`;
+}
+function countsOf(items) { const c = {}; for (const i of items) c[i.status] = (c[i.status] || 0) + 1; return c; }
+function errText(e) { return (e && (e.detail || e.message)) || String(e); }
+function mins(sec) { return sec ? `${Math.round(sec / 60)} min` : ''; }
+function gb(bytes) {
+  if (!bytes) return '';
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
+}
+
+async function checkNow() {
+  const b = document.getElementById('in-refresh');
+  b.disabled = true; b.textContent = 'Checking…';
+  try { await window.krevonApi.post('incoming/refresh', {}); } catch (e) { console.error(e); }
+  schedulePoll(3000);
+}
+
+function schedulePoll(ms) {
+  clearTimeout(_poll);
+  _poll = setTimeout(refresh, ms);
+}
+
+let _picking = 0;   // an episode picker is open: don't re-render under it
+let _folderShows = {};   // folder -> the show the operator set for it
+
+document.getElementById('in-folder')?.addEventListener('input', (e) => { e.target.dataset.dirty = '1'; });
+document.getElementById('in-folder-save')?.addEventListener('click', async () => {
+  const fin = document.getElementById('in-folder');
+  const note = document.getElementById('in-folder-note');
+  note.textContent = 'Saving…';
+  try {
+    await window.krevonApi.put('incoming/folder', { path: fin.value.trim() });
+    delete fin.dataset.dirty;
+    note.textContent = fin.value.trim() ? 'Saved. Uploads there are filed from the next pass.' : 'Cleared.';
+    refresh();
+  } catch (e) {
+    note.textContent = `Not saved: ${e.message || e}`;
+  }
+});
+
+async function refresh() {
+  if (_picking) { schedulePoll(5000); return; }
+  let r;
+  try {
+    r = await window.krevonApi.get('incoming');
+  } catch (e) {
+    document.getElementById('in-groups').innerHTML =
+      `<div class="in-empty">Couldn't load the queue: ${esc(e.message || e)}</div>`;
+    // Don't leave the button stuck on "Checking…": let the operator
+    // try again, and keep trying on our own.
+    const rb = document.getElementById('in-refresh');
+    if (rb) { rb.disabled = false; rb.textContent = 'Check now'; }
+    schedulePoll(15000);
+    return;
+  }
+  const b = document.getElementById('in-refresh');
+  b.disabled = !!r.refreshing; b.textContent = r.refreshing ? 'Checking…' : 'Check now';
+  document.getElementById('in-root').textContent = r.root || (r.choose_folder ? 'no folder yet' : 'media/incoming');
+  const fbox = document.getElementById('in-folder-box');
+  if (fbox) {
+    fbox.hidden = !r.choose_folder;
+    const fin = document.getElementById('in-folder');
+    if (fin && document.activeElement !== fin && !fin.dataset.dirty) fin.value = r.root || '';
+  }
+  _folderShows = r.folder_shows || {};
+  render(r.items || [], r.counts || {});
+  const busy = r.refreshing || (r.items || []).some(i => BUSY.includes(i.status));
+  schedulePoll(busy ? 5000 : 60000);
+}
+
+// Hundreds of files a day: only what needs a decision is shown in
+// full. Work in progress is one line per folder, and the last week of
+// filing folds into a per-show summary that's built when opened.
+const NEEDS = ['needs_review', 'damaged', 'error', 'proposed'];
+const ROWS_SHOWN = 8;
+const _open = new Set();      // folders whose full list is shown / filed shows opened
+let _last = [];
+
+function folder(it) { return it.folder || (it.relpath || '').split('/')[0] || '(top level)'; }
+function isNewShowOnly(it) {
+  return it.status === 'needs_review' && it.action === 'add' && it.target_realpath &&
+         it.signals && it.signals.show && it.signals.show.new;
+}
+
+function render(items, counts) {
+  _last = items;
+  const sum = document.getElementById('in-summary');
+  const pill = (k, cls) => counts[k] ? `<span class="pill ${cls}"><strong>${counts[k]}</strong> ${STATE_LABEL[k].toLowerCase()}</span>` : '';
+  sum.innerHTML = [pill('needs_review', 'review'), pill('proposed', 'proposed'), pill('damaged', 'damaged'),
+    pill('error', 'error'), pill('approved', ''), pill('filing', ''), pill('identifying', ''), pill('new', ''),
+    pill('settling', ''), pill('filed', ''), pill('skipped', '')].join('');
+
+  const box = document.getElementById('in-groups');
+  if (!items.length) {
+    box.innerHTML = `<div class="in-empty">Nothing waiting. Drop files into the incoming folder and they'll show up here.</div>`;
+    return;
+  }
+  const byFolder = (list) => {
+    const m = new Map();
+    for (const it of list) { const g = folder(it); if (!m.has(g)) m.set(g, []); m.get(g).push(it); }
+    return m;
+  };
+  const needs = items.filter(i => NEEDS.includes(i.status));
+  const busy = items.filter(i => BUSY.includes(i.status));
+  const done = items.filter(i => i.status === 'filed' || i.status === 'skipped');
+  let html = '';
+
+  if (needs.length) {
+    html += `<div class="in-section-title">Needs you</div>`;
+    html += [...byFolder(needs).entries()].map(([name, list]) => needsGroup(name, list)).join('');
+  }
+  if (busy.length) {
+    html += `<div class="in-section-title">Working</div><div class="in-busy">` +
+      [...byFolder(busy).entries()].map(([name, list]) => {
+        const c = {};
+        for (const it of list) c[it.status] = (c[it.status] || 0) + 1;
+        const what = BUSY.filter(k => c[k]).map(k => `${c[k]} ${STATE_LABEL[k].toLowerCase().replace('…', '')}`).join(' · ');
+        return `<div><span class="name">${esc(name)}</span><span class="what">${esc(what)}</span></div>`;
+      }).join('') + `</div>`;
+  }
+  if (done.length) {
+    html += `<div class="in-section-title">Filed in the last week</div>`;
+    const byShow = new Map();
+    for (const it of done) {
+      const k = it.status === 'skipped' ? 'Discarded' : (it.show_tag || folder(it));
+      if (!byShow.has(k)) byShow.set(k, []);
+      byShow.get(k).push(it);
+    }
+    html += [...byShow.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([name, list]) => {
+      const seasons = new Map();
+      for (const it of list) {
+        const t = it.target_episodes && it.target_episodes[0];
+        const s = t ? `S${String(t[0]).padStart(2, '0')}` : '';
+        if (s) seasons.set(s, (seasons.get(s) || 0) + 1);
+      }
+      const latest = Math.max(...list.map(i => i.filed_at || 0));
+      const meta = [...seasons.entries()].sort().map(([s, n]) => `${s}: ${n}`).join(' · ');
+      const key = 'done:' + name;
+      return `<details class="in-done" data-key="${esc(key)}" ${_open.has(key) ? 'open' : ''}>
+          <summary><span class="name">${esc(name.replace(/_/g, ' '))}</span>
+            <span class="meta">${list.length} file${list.length === 1 ? '' : 's'}${meta ? ' — ' + esc(meta) : ''}</span>
+            <span class="meta">last ${esc(ago(latest))}</span></summary>
+          <ul class="in-lines">${_open.has(key) ? doneLines(list) : ''}</ul>
+        </details>`;
+    }).join('');
+  }
+  box.innerHTML = html;
+}
+
+function ago(ts) {
+  if (!ts) return '';
+  const m = Math.round((Date.now() / 1000 - ts) / 60);
+  if (m < 60) return `${m} min ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+  return `${Math.round(m / 1440)} days ago`;
+}
+
+function doneLines(list) {
+  const key = it => { const t = it.target_episodes && it.target_episodes[0]; return t ? t[0] * 10000 + t[1] : 1e9; };
+  return [...list].sort((a, b) => key(a) - key(b) || a.relpath.localeCompare(b.relpath)).map(it => {
+    const t = it.target_episodes || [];
+    const ep = t.length ? t.map(x => se(x[0], x[1])).join('+') : '';
+    const what = it.status === 'skipped' ? 'moved to .Trash'
+      : it.action === 'replace' ? `${it.target_title || ''} — replaced the library copy` : (it.target_title || '');
+    return `<li><span class="ep">${esc(ep)}</span><span class="t">${esc(what)}</span>
+        ${btn('Undo', `data-id="${it.id}" data-undo="1"`, false, 'Put the files back where they were')}
+        <span class="src">${esc(it.relpath)}</span></li>`;
+  }).join('');
+}
+
+function needsGroup(name, list) {
+  list.sort((a, b) => (ORDER.indexOf(a.status) - ORDER.indexOf(b.status)) || a.relpath.localeCompare(b.relpath));
+  const tags = [...new Set(list.map(i => i.show_tag).filter(Boolean))];
+  const ready = list.filter(i => i.status === 'proposed').map(i => i.id);
+  // A new show waits only for one confirmation; its episodes are the
+  // same question asked N times.
+  const fresh = list.filter(isNewShowOnly);
+  const nw = fresh.length && fresh[0].signals.show.new;
+  const confirm = fresh.length
+    ? `<button class="pure-button primary" type="button" data-accept="${fresh.map(i => i.id).join(',')}"
+         title="Files every episode below as this show">Confirm “${esc(nw.title)}” and file ${fresh.length}</button>` : '';
+  const key = 'needs:' + name;
+  const all = _open.has(key) || list.length <= ROWS_SHOWN + 2;
+  const shown = all ? list : list.slice(0, ROWS_SHOWN);
+  const fs = _folderShows[name];
+  const setShow = fs
+    ? `<span class="in-showset">show: <strong>${esc(fs.title)}</strong>${fs.first_air_date ? ` (${esc(fs.first_air_date.slice(0, 4))})` : ''} — set by you
+         <a data-setshow="${esc(name)}">change</a><a data-clearshow="${esc(name)}">clear</a></span>`
+    : `<button class="pure-button" type="button" data-setshow="${esc(name)}"
+         title="Tell Incoming which show the files in this folder are">Set show…</button>`;
+  return `
+    <section class="in-group" data-folder="${esc(name)}">
+      <header><h2>${esc(name)}</h2>
+        <span class="meta grow">${list.length} file${list.length === 1 ? '' : 's'}${tags.length ? ' → ' + tags.map(esc).join(', ') : ''}
+          ${nw ? ` · new show: TMDB “${esc(nw.title)}” (${esc((nw.first_air_date || '').slice(0, 4))})` : ''}</span>
+        ${setShow}
+        ${confirm}
+        ${ready.length ? `<button class="pure-button" type="button" data-accept="${ready.join(',')}">File all ready (${ready.length})</button>` : ''}
+      </header>
+      <div class="in-showpick" hidden></div>
+      <table class="in-items">
+        <thead><tr><th>File</th><th>What it is</th><th>Why</th></tr></thead>
+        <tbody>${shown.map(row).join('')}</tbody>
+      </table>
+      ${all ? '' : `<div class="in-more"><button class="pure-button" type="button" data-more="${esc(key)}">Show all ${list.length}</button></div>`}
+    </section>`;
+}
+
+document.addEventListener('toggle', ev => {
+  const d = ev.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.dataset.key) return;
+  if (d.open) {
+    _open.add(d.dataset.key);
+    const name = d.dataset.key.slice(5);
+    const list = _last.filter(i => (i.status === 'filed' || i.status === 'skipped') &&
+      (i.status === 'skipped' ? 'Discarded' : (i.show_tag || folder(i))) === name);
+    d.querySelector('ul').innerHTML = doneLines(list);
+  } else {
+    _open.delete(d.dataset.key);
+  }
+}, true);
+
+function proposal(it) {
+  const s = it.signals || {};
+  const t = (it.target_episodes && it.target_episodes.length) ? it.target_episodes : null;
+  const ep = t ? t.map(x => se(x[0], x[1])).join(' + ') : null;
+  const title = it.target_title ? ` “${esc(it.target_title)}”` : '';
+  const base = (p) => p ? `<div class="path">${esc(p.replace(/^.*\/TV Shows\//, ''))}</div>` : '';
+  if (it.status === 'skipped') return `<div class="target">Upload moved to .Trash</div>`;
+  if (it.status === 'filed' && it.action === 'add')
+    return `<div class="target">Filed as ${ep}${title}</div>${base(it.target_realpath)}`;
+  if (it.status === 'filed' && it.action === 'replace')
+    return `<div class="target">${ep}${title} — replaced the library copy</div>${base(it.target_realpath)}`;
+  switch (it.action) {
+    case 'add':
+      return `<div class="target">Add as ${ep}${title}</div>${base(it.target_realpath)}`;
+    case 'replace':
+      return `<div class="target">${ep}${title} — replace the library copy</div>${base(it.replaces_realpath)}`;
+    case 'skip':
+      return `<div class="target">${ep}${title} — keep the library copy</div>${base(it.replaces_realpath)}`;
+    case 'multi':
+      return `<div class="target">${it.status === 'filed' ? 'Filed as' : 'Add as'} ${ep}${title}</div>${base(it.target_realpath)}`;
+    default:
+      if (it.replaces_realpath) return `<div class="target">${ep}${title} — pick which copy to keep</div>${base(it.replaces_realpath)}`;
+      if (ep) return `<div class="target">${ep}${title}?</div>`;
+      if (it.status === 'settling') return `<span style="color:var(--p-text-muted)">waiting for the copy to finish</span>`;
+      if (it.status === 'new' || it.status === 'identifying') return `<span style="color:var(--p-text-muted)">not looked at yet</span>`;
+      return (s.identify && s.identify.candidates && s.identify.candidates.length)
+        ? 'Candidates: ' + s.identify.candidates.slice(0, 3).map(c => `${se(c.season, c.episode)} “${esc(c.name)}”`).join(', ')
+        : '—';
+  }
+}
+
+function btn(label, attrs, primary, title) {
+  return `<button class="pure-button${primary ? ' primary' : ''}" type="button" ${attrs}${title ? ` title="${esc(title)}"` : ''}>${label}</button>`;
+}
+
+function actions(it) {
+  const id = it.id;
+  const d = (choice, label, primary, title) => btn(label, `data-id="${id}" data-choice="${choice}"`, primary, title);
+  const change = btn('Change episode', `data-id="${id}" data-pick="1"`, false, 'Pick the episode yourself');
+  const discard = d('discard', 'Discard', false, 'Move this upload to .Trash (it can be undone)');
+  if (it.status === 'filed' || it.status === 'skipped')
+    return btn('Undo', `data-id="${id}" data-undo="1"`, false, 'Put the files back where they were');
+  if (it.status === 'damaged') return discard;
+  if (!['proposed', 'needs_review'].includes(it.status)) return '';
+  if (it.replaces_realpath) {
+    const newer = it.action === 'replace';
+    return d('use_new', 'Use this copy', newer, 'Swap it in for the library copy (the old one goes to .Trash)') +
+           d('keep_existing', 'Keep library copy', it.action === 'skip', 'Discard this upload');
+  }
+  if (it.action === 'add') return d('accept', 'File it', true) + change + discard;
+  if (it.action === 'multi')
+    return (it.target_realpath ? d('accept', 'File it', true, 'Filed once, listed as all of its episodes') : '') + change + discard;
+  return (it.show_tag && it.tmdb_show_id ? change : '') + discard;
+}
+
+async function decide(id, choice, extra) {
+  try {
+    await window.krevonApi.post(`incoming/${id}/decide`, Object.assign({ choice }, extra || {}));
+  } catch (e) { alert(errText(e)); }
+  refresh();
+}
+
+// The picker's second list: "just this episode", or through one of the
+// next few of the same season — a file holding both parts of a
+// two-parter is filed once and listed as each (Outer Limits' 93-min
+// "Final Appeal", 2026-10-04).
+const _pickEps = new Map();
+function throughOptions(box) {
+  const first = box.querySelector('select[data-first]');
+  const last = box.querySelector('select[data-last]');
+  const eps = _pickEps.get(box.id.replace(/^pick-/, '')) || [];
+  const [season, episode] = (first.value || '').split(':').map(Number);
+  const next = eps.filter(e => e.season === season && e.episode > episode && e.episode <= episode + 5);
+  last.innerHTML = '<option value="">just this episode</option>' + next.map(e =>
+    `<option value="${e.episode}" ${e.in_library ? 'disabled' : ''}>through ${se(e.season, e.episode)} ${esc(e.name)}${e.in_library ? ' (in library)' : ''}</option>`).join('');
+  last.hidden = !next.length;
+}
+
+document.addEventListener('change', ev => {
+  const first = ev.target.closest('select[data-first]');
+  if (first) throughOptions(first.closest('[id^="pick-"]'));
+});
+
+async function openPicker(id) {
+  const box = document.getElementById(`pick-${id}`);
+  if (!box.hidden) { box.hidden = true; _picking = Math.max(0, _picking - 1); return; }
+  box.hidden = false;
+  _picking += 1;
+  box.innerHTML = 'Loading episodes…';
+  try {
+    const r = await window.krevonApi.get(`incoming/${id}/episodes`);
+    const eps = r.episodes || [];
+    const opt = e => `<option value="${e.season}:${e.episode}" ${e.in_library ? 'disabled' : ''}>${se(e.season, e.episode)} ${esc(e.name)}${e.in_library ? ' (in library)' : ''}</option>`;
+    const missing = eps.filter(e => !e.in_library), have = eps.filter(e => e.in_library);
+    box.innerHTML = `<select class="p-select" data-first="1">
+        <optgroup label="Missing from the library">${missing.map(opt).join('')}</optgroup>
+        <optgroup label="Already in the library">${have.map(opt).join('')}</optgroup>
+      </select>
+      <select class="p-select" data-last="1" title="A file holding more than one episode (both parts of a two-parter): the last one it holds"></select>` +
+      btn('File it', `data-id="${id}" data-pickgo="1"`, true);
+    _pickEps.set(String(id), eps);
+    throughOptions(box);
+  } catch (e) {
+    box.innerHTML = `<span class="in-err">${esc(errText(e))}</span>`;
+  }
+}
+
+document.addEventListener('click', async ev => {
+  const a = ev.target.closest('[data-setshow], [data-clearshow], li[data-pickshow]');
+  if (a && a.dataset.setshow !== undefined) return openShowPicker(a.dataset.setshow, a);
+  if (a && a.dataset.clearshow !== undefined) return clearShow(a.dataset.clearshow);
+  if (a && a.dataset.pickshow) return pickShow(a);
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (b.dataset.choice) { b.disabled = true; return decide(b.dataset.id, b.dataset.choice); }
+  if (b.dataset.pick) return openPicker(b.dataset.id);
+  if (b.dataset.more) { _open.add(b.dataset.more); return render(_last, countsOf(_last)); }
+  if (b.dataset.pickgo) {
+    const sel = document.querySelector(`#pick-${b.dataset.id} select[data-first]`);
+    const through = document.querySelector(`#pick-${b.dataset.id} select[data-last]`);
+    const [season, episode] = (sel.value || '').split(':').map(Number);
+    if (!sel.value) return;
+    b.disabled = true;
+    _picking = 0;
+    const extra = { season, episode };
+    if (through && through.value) extra.last_episode = Number(through.value);
+    return decide(b.dataset.id, 'episode', extra);
+  }
+  if (b.dataset.undo) {
+    if (!confirm('Put this file back where it was?')) return;
+    b.disabled = true;
+    try { await window.krevonApi.post(`incoming/${b.dataset.id}/undo`, {}); }
+    catch (e) { alert(errText(e)); }
+    return refresh();
+  }
+  if (b.dataset.accept) {
+    b.disabled = true;
+    try { await window.krevonApi.post('incoming/accept', { ids: b.dataset.accept.split(',').map(Number) }); }
+    catch (e) { alert(errText(e)); }
+    return refresh();
+  }
+});
+
+// ---------- Set show ----------
+// The folder name is the starting search, minus words TMDB never has
+// in a title ('classic series', 'complete', a year in brackets).
+function guessQuery(folder) {
+  return folder.replace(/[._]+/g, ' ')
+    .replace(/\b(classic|original|complete|the complete|series|season|seasons|collection|remastered|hd|dvd|uncut)\b/gi, ' ')
+    .replace(/[\(\[]\d{4}[\)\]]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+async function openShowPicker(folder, el) {
+  const sec = el.closest('section.in-group');
+  const box = sec.querySelector('.in-showpick');
+  if (!box.hidden) { box.hidden = true; _picking = Math.max(0, _picking - 1); return; }
+  box.hidden = false;
+  _picking += 1;
+  box.innerHTML = `<input type="search" placeholder="Show name…" value="${esc(guessQuery(folder))}">
+    <div class="results"></div>`;
+  const input = box.querySelector('input');
+  let t = null;
+  const go = () => { clearTimeout(t); t = setTimeout(() => searchShows(input.value, box, folder), 350); };
+  input.addEventListener('input', go);
+  input.focus(); input.select();
+  searchShows(input.value, box, folder);
+}
+
+async function searchShows(q, box, folder) {
+  const out = box.querySelector('.results');
+  if ((q || '').trim().length < 2) { out.innerHTML = ''; return; }
+  out.innerHTML = '<div class="none">Searching…</div>';
+  let r;
+  try { r = await window.krevonApi.get(`incoming/show-search?q=${encodeURIComponent(q)}`); }
+  catch (e) { out.innerHTML = `<div class="in-err">${esc(errText(e))}</div>`; return; }
+  const li = (x, kind) => `<li data-pickshow="1" data-folder="${esc(folder)}" data-id="${x.tmdb_show_id || ''}"
+        data-title="${esc(x.title)}" data-date="${esc(x.first_air_date || '')}">
+      <span class="t">${esc(x.title)}</span>
+      ${kind === 'lib' ? `<span class="y">${x.files} file${x.files === 1 ? '' : 's'} in your library</span>`
+        : `<span class="y">${esc(x.year || '—')}</span>${x.in_library ? '<span class="y">· in your library</span>' : ''}
+           ${x.overview ? `<span class="o">${esc(x.overview)}</span>` : ''}`}
+    </li>`;
+  const lib = (r.library || []).filter(x => x.tmdb_show_id);
+  out.innerHTML =
+    (lib.length ? `<div class="sec">In your library</div><ul>${lib.map(x => li(x, 'lib')).join('')}</ul>` : '') +
+    `<div class="sec">From TMDB</div>` +
+    ((r.tmdb || []).length ? `<ul>${r.tmdb.map(x => li(x, 'tmdb')).join('')}</ul>`
+      : `<div class="none">${esc(r.error || 'Nothing on TMDB for that — try fewer words.')}</div>`);
+}
+
+async function pickShow(el) {
+  const folder = el.dataset.folder;
+  try {
+    await window.krevonApi.post('incoming/folder-show', {
+      folder, tmdb_show_id: Number(el.dataset.id), title: el.dataset.title,
+      first_air_date: el.dataset.date || null });
+  } catch (e) { alert(errText(e)); return; }
+  _picking = 0;
+  schedulePoll(1500);
+}
+
+async function clearShow(folder) {
+  if (!confirm(`Stop treating “${folder}” as that show? Its waiting files are identified again from their names.`)) return;
+  try { await window.krevonApi.delete(`incoming/folder-show?folder=${encodeURIComponent(folder)}`); }
+  catch (e) { alert(errText(e)); return; }
+  schedulePoll(1500);
+}
+
+function row(it) {
+  const p = (it.signals && it.signals.probe) || {};
+  const tech = [p.width ? `${p.width}×${p.height}` : '', mins(p.duration), gb(p.size || it.size)].filter(Boolean).join(' · ');
+  const why = (it.summary || '').split('\n').filter(Boolean);
+  const conf = it.confidence ? `<span class="conf">${esc(it.confidence)} confidence</span>` : '';
+  return `
+    <tr>
+      <td class="file">${esc((it.relpath || '').split('/').slice(1).join('/') || it.relpath)}
+        <div class="tech">${esc(tech)}</div></td>
+      <td class="proposal"><div class="in-state ${esc(it.status)}">${esc(STATE_LABEL[it.status] || it.status)}</div>${conf}
+        ${proposal(it)}
+        ${it.error ? `<div class="in-err">${esc(it.error)}</div>` : ''}
+        <div class="in-actions">${actions(it)}</div>
+        <div class="in-pick" id="pick-${it.id}" hidden></div></td>
+      <td class="why">${why.length ? '<ul>' + why.map(w => `<li>${esc(w)}</li>`).join('') + '</ul>' : ''}</td>
+    </tr>`;
+}
+</script>
+</body>
+</html>

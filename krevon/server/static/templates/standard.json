@@ -1,0 +1,12 @@
+{
+  "station_conf": {
+    "network_name": "New Standard Channel", "channel_number": 10, "network_type": "standard",
+    "scheduler_version": "v2", "uses_library": true, "schedule_increment": 30,
+    "media_filter": "video",
+    "commercial_free": false, "break_strategy": "standard", "break_duration": 120,
+    "standby_image": "runtime/standby.png", "be_right_back_media": "runtime/brb.png",
+    "sign_off_video": "runtime/signoff.mp4", "off_air_video": "runtime/off_air_pattern.mp4",
+    "monday": {}, "tuesday": {}, "wednesday": {}, "thursday": {},
+    "friday": {}, "saturday": {}, "sunday": {}
+  }
+}

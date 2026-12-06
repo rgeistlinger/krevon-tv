@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Welcome</title>
+<style>
+:root { color-scheme: light dark; }
+body {
+    font-family: -apple-system, system-ui, sans-serif;
+    padding: 1em 1.4em;
+    color: CanvasText;
+    background: Canvas;
+    line-height: 1.5;
+}
+h1 { font-size: 1.4em; margin-bottom: 0.2em; }
+h2 { font-size: 1.05em; margin-top: 1.4em; margin-bottom: 0.3em; }
+p { margin: 0.5em 0; }
+ul { margin: 0.4em 0; padding-left: 1.4em; }
+li { margin: 0.2em 0; }
+.muted { opacity: 0.65; font-size: 0.95em; }
+code {
+    font-family: ui-monospace, monospace;
+    background: color-mix(in srgb, CanvasText 12%, transparent);
+    padding: 1px 4px;
+    border-radius: 3px;
+}
+</style></head>
+<body>
+<h1>Welcome to Krevon Player</h1>
+<p class="muted">A retro-TV experience for your Mac mini, controlled by your phone or a TV remote.</p>
+
+<p><strong>Heads up:</strong> Krevon Player is the <em>player</em> half of a two-piece system &mdash; it streams from a <strong>Krevon master server</strong> running on your network. If you don't already have a Krevon master set up, install and configure that first; the player will ask you to point it at the master URL during setup and won't show any channels until it can reach one.</p>
+
+<h2>What this installer does</h2>
+<ul>
+  <li>Copies <strong>Krevon Player</strong> to <code>/Applications</code></li>
+</ul>
+
+<h2>What happens next</h2>
+<p>After the install completes, open <strong>Krevon Player</strong> from your Applications folder. On first launch it'll show a short setup wizard that walks you through:</p>
+<ul>
+  <li>Granting macOS permissions (Local Network, Bluetooth, etc.)</li>
+  <li>Optional: using a TV remote that pairs over Bluetooth</li>
+  <li>Optional: emulator cores for game rentals</li>
+  <li>Pointing the player at your Krevon master server</li>
+</ul>
+<p class="muted">Have a keyboard and trackpad/mouse ready while you go through the wizard. Once you finish, the player runs the rest of its life on a remote.</p>
+</body>
+</html>

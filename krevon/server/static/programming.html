@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Overrides - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .prog-card {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 10px;
+            padding: 1.25em;
+            margin-bottom: 1.25em;
+        }
+        .prog-card h2 {
+            margin-top: 0;
+            margin-bottom: 0.75em;
+            font-size: 1.15em;
+        }
+        .prog-pane { display: none; }
+        .prog-pane.active { display: block; }
+        /* Nested segmented tabs are slightly smaller than the outer strip. */
+        .p-tabs.p-tabs-inner { margin-bottom: 1em; }
+        .p-tabs.p-tabs-inner .p-tab {
+            padding: 0.35em 0.9em;
+            font-size: 0.86em;
+        }
+
+        .prog-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.92em;
+        }
+        .prog-table th, .prog-table td {
+            text-align: left;
+            padding: 0.65em 0.8em;
+            border-bottom: 1px solid var(--p-border);
+            vertical-align: middle;
+            color: var(--p-text);
+        }
+        .prog-table thead tr th {
+            color: var(--p-text-muted);
+            font-weight: 500;
+            font-size: 0.78em;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            background: var(--p-surface-2);
+        }
+        .prog-table tbody tr { transition: background 0.08s ease; }
+        .prog-table tbody tr:hover { background: rgba(124,156,255,0.05); }
+        .prog-table tbody tr:last-child td { border-bottom: none; }
+
+        .tag-chip {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 0.78em;
+            background: var(--p-border);
+            color: var(--p-text);
+            margin-right: 4px;
+            margin-bottom: 2px;
+        }
+        .tag-chip.with-x {
+            cursor: pointer;
+            user-select: none;
+        }
+        .tag-chip.with-x:hover { background: rgba(248,113,113,0.2); color: var(--p-danger); }
+        .color-swatch {
+            display: inline-block;
+            width: 14px; height: 14px;
+            border-radius: 3px;
+            border: 1px solid var(--p-border);
+            vertical-align: middle;
+            margin-right: 6px;
+        }
+
+        .form-row {
+            display: flex; gap: 0.75em;
+            align-items: flex-end;
+            flex-wrap: wrap;
+            margin-bottom: 0.5em;
+        }
+        .form-row > div { display: flex; flex-direction: column; }
+        .form-row label { color: var(--p-text-muted); font-size: 0.82em; margin-bottom: 0.3em; }
+        .form-row .narrow { width: 7em; }
+        .form-row .medium { width: 13em; }
+        .form-row .wide { flex: 1; min-width: 16em; }
+        .form-row .p-btn { margin-top: 1.35em; }
+
+        .truncate {
+            max-width: 360px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .outer-pane { display: none; }
+        .outer-pane.active { display: block; }
+
+        /* ----- Commercial/Bump Calendar (lifted from pool_calendar.html
+                 when this consolidated under Overrides 2026-04-23) ----- */
+        .pc-card {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 10px; padding: 1.1em 1.25em; margin-bottom: 1em;
+        }
+        .pc-card h2 { margin-top: 0; margin-bottom: 0.6em; font-size: 1.1em; }
+        .pc-list { display: grid; gap: 0.5em; }
+        .pc-row {
+            display: grid;
+            grid-template-columns: auto 1.4fr 0.7fr 0.6fr 1.3fr 1.4fr auto;
+            align-items: center; gap: 0.7em;
+            padding: 0.55em 0.8em;
+            background: var(--p-bg); border: 1px solid var(--p-border); border-radius: 5px;
+        }
+        .pc-row.disabled { opacity: 0.55; }
+        .pc-row .name { font-weight: 600; color: var(--p-text); }
+        .pc-row .name .active-badge {
+            /* AZURE de-pill: dot+word */
+            display: inline-flex; align-items: center; gap: 0.5em;
+            margin-left: 0.5em;
+            font-size: 0.7em; font-weight: 600; padding: 0;
+            color: var(--p-success);
+            vertical-align: middle;
+        }
+        .pc-row .name .active-badge::before {
+            content: ''; width: 7px; height: 7px; border-radius: 50%;
+            background: currentColor; flex-shrink: 0;
+        }
+        .pc-row .mode {
+            /* AZURE de-pill: quiet colored text */
+            font-size: 0.78em;
+            color: var(--p-text-muted); text-transform: uppercase;
+            text-align: center; letter-spacing: 0.04em;
+        }
+        .pc-row .mode.annual { color: var(--p-accent); }
+        .pc-row .mode.range  { color: #c4b5fd; }
+        .pc-row .pool-type {
+            /* AZURE de-pill: quiet colored text */
+            font-size: 0.8em;
+            color: var(--p-text-muted);
+            text-align: center; letter-spacing: 0.04em;
+        }
+        .pc-row .pool-type.commercial { color: var(--p-success); }
+        .pc-row .pool-type.bump       { color: var(--p-warning); }
+        .pc-row .behavior-tag {
+            /* AZURE de-pill: quiet colored text */
+            font-size: 0.78em;
+            color: var(--p-danger); margin-left: 0.4em;
+        }
+        .pc-row .window {
+            color: var(--p-text); font-size: 0.92em; font-family: var(--p-font-mono, ui-monospace, monospace);
+        }
+        .pc-row .pools {
+            color: var(--p-text); font-size: 0.88em;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .pc-row .pools .chip {
+            display: inline-block; padding: 1px 8px; margin-right: 4px;
+            background: var(--p-accent-soft); color: var(--p-accent); border-radius: 4px;
+            font-size: 0.85em;
+        }
+        .pc-row .pools .chip.dead { background: var(--p-warning-soft); color: var(--p-warning); }  /* AZURE: no yellow — orange tint */
+        .pc-actions { display: flex; gap: 0.4em; flex-shrink: 0; }
+        .pc-toggle {
+            cursor: pointer; padding: 4px 9px;
+            background: var(--p-surface-2); color: var(--p-text-muted); border: 1px solid var(--p-border-strong);
+            border-radius: 4px; font-size: 0.82em;
+        }
+        .pc-toggle.on {
+            background: rgba(74,222,128,0.12);
+            color: var(--p-success);
+            border-color: rgba(74,222,128,0.45);
+        }
+        .pc-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.65); z-index: 1000;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto; padding: 4em 1em;
+        }
+        .pc-modal.visible { display: flex; }
+        .pc-modal-card {
+            background: var(--p-popover); border: 1px solid var(--p-border);
+            border-radius: 6px; max-width: 580px; width: 100%;
+            padding: 1.4em 1.5em;
+        }
+        .pc-modal-card h3 { margin-top: 0; }
+        .field { margin-bottom: 0.9em; }
+        .field label {
+            display: block; color: var(--p-text-muted); font-size: 0.82em; margin-bottom: 4px;
+        }
+        .field input[type="text"], .field input[type="date"], .field select, .field textarea {
+            background: var(--p-bg); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.5em 0.65em; font-size: 0.95em;
+            box-sizing: border-box; width: 100%; font-family: inherit;
+        }
+        .field textarea { min-height: 60px; resize: vertical; }
+        /* house toggle switch (same pattern as Features / Adult) */
+        .pg-toggle{flex:0 0 auto;position:relative;display:inline-block;width:48px;height:26px;vertical-align:middle}
+        .pg-toggle input{display:none}
+        .pg-toggle .slider{position:absolute;cursor:pointer;inset:0;background:var(--p-border);border-radius:26px;transition:background .15s}
+        .pg-toggle .slider::before{content:"";position:absolute;height:20px;width:20px;left:3px;bottom:3px;background:#fff;border-radius:50%;transition:transform .15s}
+        .pg-toggle input:checked + .slider{background:var(--p-accent,#4a90e2)}
+        .pg-toggle input:checked + .slider::before{transform:translateX(22px)}
+        .mode-radios { display: flex; gap: 1.5em; align-items: center; }
+        .mode-radios label {
+            display: inline-flex; align-items: center; gap: 0.55em;
+            color: var(--p-text); font-size: 0.95em; cursor: pointer; margin: 0;
+            line-height: 1;
+        }
+        .mode-radios input[type="radio"] {
+            appearance: auto !important; -webkit-appearance: auto !important;
+            accent-color: var(--p-accent);
+            margin: 0; flex-shrink: 0;
+            transform: scale(1.15);
+            transform-origin: center;
+        }
+        .annual-fields, .range-fields { display: none; }
+        .annual-fields.visible, .range-fields.visible { display: block; }
+        .md-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7em; }
+        .md-pair { display: grid; grid-template-columns: 2fr 1fr; gap: 0.4em; }
+        .pool-checks {
+            display: grid; gap: 0.3em; padding: 0.6em 0.7em;
+            background: var(--p-bg); border: 1px solid var(--p-border); border-radius: 4px;
+            max-height: 200px; overflow-y: auto;
+        }
+        .pool-checks label {
+            display: flex; align-items: center; gap: 0.6em;
+            color: var(--p-text); font-size: 0.92em; cursor: pointer; margin-bottom: 0;
+            padding: 0.2em 0;
+        }
+        .pool-checks input[type="checkbox"] {
+            appearance: auto !important; -webkit-appearance: auto !important;
+            width: 16px; height: 16px; accent-color: var(--p-accent); margin: 0;
+            flex-shrink: 0;
+        }
+        .pool-checks .count { color: var(--p-text-muted); font-size: 0.85em; }
+        .modal-error { display: none; color: var(--p-danger); margin-top: 0.5em; font-size: 0.9em; }
+        .modal-actions {
+            display: flex; justify-content: space-between;
+            align-items: center; margin-top: 1em;
+        }
+        .modal-actions .left, .modal-actions .right { display: flex; gap: 0.5em; }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/pool_calendar.js"></script>
+    <script>
+    // The server answers at most 200 shows a request: page through.
+    async function fetchAllShows() {
+        const PAGE = 200;
+        let all = [];
+        for (let offset = 0, i = 0; i < 500; i++, offset += PAGE) {
+            const r = await fetch(`/library/tv-shows?offset=${offset}&limit=${PAGE}`);
+            if (!r.ok) { if (i === 0) throw new Error(`HTTP ${r.status}`); break; }
+            const page = ((await r.json()).shows) || [];
+            all = all.concat(page);
+            if (page.length < PAGE) break;
+        }
+        return all;
+    }
+        let STATIONS = [];
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const content = `
+                <nav class="p-subnav" aria-label="Schedule sections">
+                    <a href="/static/lineup.html" class="p-subnav-link">Lineup</a>
+                    <a href="/static/schedule.html" class="p-subnav-link">Grid (legacy)</a>
+                    <a href="/static/programming.html" class="p-subnav-link active">Overrides</a>
+                    <a href="/static/sequences.html" class="p-subnav-link">Sequences</a>
+                    <a href="/static/auto_extend.html" class="p-subnav-link">Auto-Extend</a>
+                    <a href="/static/scheduling_audit.html" class="p-subnav-link">Audit</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>Overrides</h1>
+                        <p class="desc">One-time changes — "this date, this instead" — with instant schedule regen, plus the calendar of seasonal commercial / bump pools. Anything recurring or seasonal is a rule: Lineup tab.</p>
+                    </div>
+                </div>
+
+
+                <!-- Outer-tab strip: Slot Overrides editor vs. the
+                     commercial / bump pool calendar. Tag-pool authoring
+                     (the legacy "Tags" + "Tag Assignments" tabs) was
+                     removed in Phase 3.5 — all override source_refs are
+                     now global_tag UUIDs sourced from /static/tags.html. -->
+                <div class="p-tabs" role="tablist" aria-label="Overrides section">
+                    <button class="p-tab active" data-outer="programming"
+                            onclick="switchOuterTab('programming')">Slot Overrides</button>
+                    <button class="p-tab" data-outer="calendar"
+                            onclick="switchOuterTab('calendar')">Pool Calendar</button>
+                </div>
+
+                <!-- Outer pane: Programming -->
+                <div id="outer-programming" class="outer-pane active">
+                <div id="banner" class="banner" style="display:none;"></div>
+
+                <!-- OVERRIDES PANE -->
+                <div id="tab-overrides" class="prog-pane active">
+                    <div class="p-card" style="margin-bottom: 1em;">
+                        <div class="p-card-header"><h2 class="p-card-title">One-time change</h2></div>
+                        <div class="form-row">
+                            <div>
+                                <label>Station</label>
+                                <select id="ovrStation" class="p-select medium"></select>
+                            </div>
+                            <div>
+                                <label>Date</label>
+                                <input id="ovrDate" type="date" class="p-input medium">
+                            </div>
+                            <div>
+                                <label>Start time</label>
+                                <select id="ovrStart" class="p-select narrow"></select>
+                            </div>
+                            <div>
+                                <label>Duration (min)</label>
+                                <select id="ovrDuration" class="p-select narrow">
+                                    <option value="30">30</option>
+                                    <option value="60" selected>60</option>
+                                    <option value="90">90</option>
+                                    <option value="120">120</option>
+                                    <option value="180">180</option>
+                                    <option value="240">240</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label>What airs</label>
+                                <select id="ovrSrcType" class="p-select narrow" onchange="updateOverrideForm()">
+                                    <option value="show">TV show</option>
+                                    <option value="specific_item">Movie</option>
+                                    <option value="tag_pool">Tag pool</option>
+                                </select>
+                            </div>
+                            <div id="ovrShowWrap">
+                                <label>Show</label>
+                                <select id="ovrShowRef" class="p-select medium"></select>
+                            </div>
+                            <div id="ovrMovieWrap" style="display:none">
+                                <label>Movie</label>
+                                <select id="ovrMovieRef" class="p-select medium" onchange="autoMovieDuration()"></select>
+                            </div>
+                            <div id="ovrTagWrap" style="display:none">
+                                <label>Tag</label>
+                                <select id="ovrTagRef" class="p-select medium"></select>
+                            </div>
+                            <div>
+                                <label>Label (optional)</label>
+                                <input id="ovrLabel" class="p-input wide" placeholder="e.g. Birthday Movie Night">
+                            </div>
+                            <button id="ovrCreateBtn" class="p-btn p-btn-default" onclick="createOverride()">Create</button>
+                        </div>
+                        <p class="help" style="margin-top:0.5em">Airs once on that date in place of the regular schedule, even during sign-off hours: background programming gives way to it. A show already scheduled across that time keeps its slot — you're told before saving, and the list below shows whether each change airs. The window regenerates immediately, and afterwards everything goes back to normal. Recurring, seasonal or annual programming belongs on the <b>Lineup</b> tab as a rule.</p>
+                    </div>
+
+                    <div class="p-card">
+                        <div class="p-card-header"><h2 class="p-card-title">One-time changes</h2></div>
+                        <div class="form-row">
+                            <div>
+                                <label>Filter by station</label>
+                                <select id="ovrStationFilter" class="p-select medium" onchange="loadOverrides()">
+                                    <option value="">(all stations)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label>&nbsp;</label>
+                                <div style="display:flex;align-items:center;gap:0.6em;white-space:nowrap">
+                                    <label class="pg-toggle">
+                                        <input type="checkbox" id="ovrEnabledOnly" onchange="loadOverrides()">
+                                        <span class="slider"></span></label>
+                                    <span style="color:var(--p-text);font-size:0.92em">Enabled only</span>
+                                    <label class="pg-toggle" style="margin-left:1.2em">
+                                        <input type="checkbox" id="ovrShowPast" onchange="loadOverrides()">
+                                        <span class="slider"></span></label>
+                                    <span style="color:var(--p-text);font-size:0.92em">Show past one-timers</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div id="overridesTableWrap"><div class="empty">Loading…</div></div>
+                    </div>
+                </div>
+                </div><!-- end #outer-programming -->
+
+                <!-- Outer pane: Commercial/Bump Calendar.
+                     Mounted on first activation by switchOuterTab(). -->
+                <div id="outer-calendar" class="outer-pane">
+                    <div id="pc-mount-root">
+                        <div class="empty">Loading…</div>
+                    </div>
+                </div>
+            `;
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('Overrides', content);
+
+            // Populate the Start-time dropdown with the 48 valid
+            // 30-min slots in 12-hour format. Default to 20:00 to
+            // match the previous default value of the native input.
+            populateOvrStartOptions();
+
+            // Modals must be appended AFTER createPageLayout because that
+            // replaces document.body.innerHTML, wiping any markup that
+            // lived in the static HTML below the script tags. Inject
+            // the override-warning confirm modal here so the rest of the
+            // page can find it via getElementById.
+            document.body.insertAdjacentHTML('beforeend', `
+                <div id="ovrConfirmModal" class="pc-modal" role="dialog" aria-modal="true">
+                    <div class="pc-modal-card">
+                        <h3 id="ovrConfirmTitle">Confirm override</h3>
+                        <div id="ovrConfirmBody" style="line-height: 1.55;"></div>
+                        <div class="modal-actions">
+                            <div class="left"></div>
+                            <div class="right">
+                                <button id="ovrConfirmCancel" class="p-btn p-btn-outline">Cancel</button>
+                                <button id="ovrConfirmAccept" class="p-btn p-btn-default">Accept</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `);
+
+            // Initial loads. populateOverrideTagSelect() pulls the
+            // override picker dropdown from /tags (global_tags) — the
+            // canonical tag-pool source after Phase 3.5.
+            await loadStations();
+            await populateOverrideTagSelect();
+            await populateOverrideShowSelect();
+            await populateOverrideMovieSelect();
+            // Tomorrow in LOCAL time. toISOString() is UTC: after 8 PM
+            // Eastern it named the day after tomorrow (2026-10-03).
+            document.getElementById('ovrDate').value = localDateISO(1);
+            updateOverrideForm();
+            await loadOverrides();
+        });
+
+        // Outer-tab switcher. The Calendar UI is mounted lazily on first
+        // activation so the page paint isn't blocked by its data fetches.
+        async function switchOuterTab(name) {
+            // The tab buttons are .p-tab[data-outer] — no .outer-tab
+            // element exists, so the highlight never moved off "Slot
+            // Overrides" even while viewing Pool Calendar.
+            document.querySelectorAll('.p-tab[data-outer]').forEach(b => {
+                b.classList.toggle('active', b.dataset.outer === name);
+            });
+            document.querySelectorAll('.outer-pane').forEach(p => {
+                p.classList.toggle('active', p.id === 'outer-' + name);
+            });
+            if (name === 'calendar' && window.krevonPoolCalendar) {
+                try {
+                    await window.krevonPoolCalendar.mount('pc-mount-root');
+                } catch (e) {
+                    console.error('Pool calendar mount failed:', e);
+                }
+            }
+        }
+        window.switchOuterTab = switchOuterTab;
+
+        async function populateOverrideShowSelect() {
+            const sel = document.getElementById('ovrShowRef');
+            try {
+                const shows = (await fetchAllShows())
+                    .filter(x => x.derived_tag)
+                    .sort((a, b) => (a.show_title || '').localeCompare(b.show_title || ''));
+                sel.innerHTML = '<option value="">(pick a show)</option>' + shows.map(x =>
+                    `<option value="${escapeHtml(x.derived_tag)}">${escapeHtml(x.show_title || x.derived_tag)}</option>`).join('');
+            } catch (e) {
+                sel.innerHTML = '<option value="">(failed to load shows)</option>';
+            }
+        }
+
+        // ---------- Stations (used in Override forms) ----------
+        async function loadStations() {
+            try {
+                const res = await fetch('/stations');
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const body = await res.json();
+                // /stations returns {count, stations: [{station_conf:{...}}, ...]}
+                const raw = Array.isArray(body) ? body : (body.stations || []);
+                // Unwrap station_conf when present
+                STATIONS = raw.map(s => s.station_conf || s);
+            } catch (e) {
+                STATIONS = [];
+            }
+            if (!Array.isArray(STATIONS)) STATIONS = [];
+            populateStationSelects();
+        }
+        function populateStationSelects() {
+            // Only STANDARD stations host one-time changes — the same
+            // whitelist Studio and the rules system use. Guide, web,
+            // streaming, music and game-rental (emulator) channels have
+            // no fluid schedule to override.
+            const schedulable = STATIONS.filter(s =>
+                s._has_schedule !== false
+                && (s.network_type || "").toLowerCase() === "standard"
+            );
+            // Sort by channel number ascending so the dropdown matches
+            // the order users see when scrolling channels on the TV.
+            // Stations missing channel_number sort to the end.
+            schedulable.sort((a, b) => {
+                const ax = (a.channel_number ?? Number.POSITIVE_INFINITY);
+                const bx = (b.channel_number ?? Number.POSITIVE_INFINITY);
+                return ax - bx;
+            });
+            const opts = schedulable.map(s => {
+                const name = s.network_name || s.name || s;
+                const ch = s.channel_number;
+                // Show "Ch 7  GoldenGirls" so the user can pick by
+                // channel number as easily as by name. Use a wide gap
+                // so eyes can scan the channel column cleanly.
+                const label = (typeof ch === 'number')
+                    ? `Ch ${ch}  \u2014  ${name}`
+                    : name;
+                return `<option value="${escapeHtml(name)}">${escapeHtml(label)}</option>`;
+            }).join('');
+            document.getElementById('ovrStation').innerHTML = opts;
+            document.getElementById('ovrStationFilter').innerHTML =
+                `<option value="">(all stations)</option>` + opts;
+        }
+
+        // ---------- Override picker (sources from /tags = global_tags) ----------
+        async function populateOverrideTagSelect() {
+            const sel = document.getElementById('ovrTagRef');
+            if (!sel) return;
+            try {
+                // Pull custom + genres only by default; auto-gen tags
+                // are technically pickable but flooding the dropdown
+                // with 95+ system tags makes it unusable. Custom +
+                // genre coverage hits the operator's intent for
+                // overrides (Friday Night Movie, etc.).
+                const [customRes, genreRes] = await Promise.all([
+                    fetch('/tags?is_genre=false&is_system=false'),
+                    fetch('/tags?is_genre=true'),
+                ]);
+                const custom = customRes.ok ? (await customRes.json()).tags || [] : [];
+                const genres = genreRes.ok ? (await genreRes.json()).tags || [] : [];
+                let html = '<option value="">(pick a tag)</option>';
+                if (custom.length) {
+                    html += '<optgroup label="Custom tags">';
+                    for (const t of custom) {
+                        html += `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`;
+                    }
+                    html += '</optgroup>';
+                }
+                if (genres.length) {
+                    html += '<optgroup label="Genres">';
+                    for (const t of genres) {
+                        html += `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)}</option>`;
+                    }
+                    html += '</optgroup>';
+                }
+                sel.innerHTML = html;
+            } catch (e) {
+                console.error('Failed to load tags for override picker:', e);
+                sel.innerHTML = '<option value="">(failed to load tags)</option>';
+            }
+        }
+
+        // ---------- Overrides ----------
+        function updateOverrideForm() {
+            const t = document.getElementById('ovrSrcType').value;
+            document.getElementById('ovrShowWrap').style.display = t === 'show' ? '' : 'none';
+            document.getElementById('ovrMovieWrap').style.display = t === 'specific_item' ? '' : 'none';
+            document.getElementById('ovrTagWrap').style.display = t === 'tag_pool' ? '' : 'none';
+        }
+        let OVR_MOVIES = {};
+        async function populateOverrideMovieSelect() {
+            const sel = document.getElementById('ovrMovieRef');
+            try {
+                const res = await fetch('/library/entries?category=movies&limit=0');
+                const rows = ((await res.json()).entries || [])
+                    .filter(m => m.realpath)
+                    .sort((a, b) => (a.title || '').localeCompare(b.title || ''));
+                OVR_MOVIES = {};
+                sel.innerHTML = '<option value="">(pick a movie)</option>' + rows.map(m => {
+                    OVR_MOVIES[m.id] = m.title;
+                    const mins = m.duration ? Math.round(m.duration / 60) : null;
+                    return `<option value="${m.id}" data-mins="${mins || ''}">${escapeHtml(m.title || ('#' + m.id))}${mins ? ` (${mins} min)` : ''}</option>`;
+                }).join('');
+            } catch (e) {
+                sel.innerHTML = '<option value="">(failed to load movies)</option>';
+            }
+        }
+        function autoMovieDuration() {
+            // claim the smallest slot the movie fits in; the block
+            // extends content-driven anyway, this just sizes the claim
+            const opt = document.getElementById('ovrMovieRef').selectedOptions[0];
+            const mins = opt && parseInt(opt.dataset.mins || '0', 10);
+            if (!mins) return;
+            const fit = [30, 60, 90, 120, 180, 240].find(v => v >= mins) || 240;
+            document.getElementById('ovrDuration').value = String(fit);
+        }
+        // Build the 48 valid 30-min slots for the Start-time dropdown.
+        // Display in 12-hour AM/PM (matches what users see on the
+        // station guide); submit value stays the canonical HH:MM
+        // 24-hour string the API expects.
+        function populateOvrStartOptions() {
+            const sel = document.getElementById('ovrStart');
+            if (!sel) return;
+            const opts = [];
+            for (let h = 0; h < 24; h++) {
+                for (const m of [0, 30]) {
+                    const hh = String(h).padStart(2, '0');
+                    const mm = String(m).padStart(2, '0');
+                    const value = `${hh}:${mm}`;
+                    const ampm = h < 12 ? 'AM' : 'PM';
+                    let h12 = h % 12;
+                    if (h12 === 0) h12 = 12;
+                    const label = `${h12}:${mm} ${ampm}`;
+                    opts.push(`<option value="${value}">${label}</option>`);
+                }
+            }
+            sel.innerHTML = opts.join('');
+            sel.value = '20:00';  // matches old default
+        }
+
+        // "Will it air" for a one-time change, read by the server from
+        // the schedule itself (air_status); a bare check mark said
+        // nothing about a change an earlier show had displaced.
+        function airStatusCell(o) {
+            if (!o.enabled) return '<span class="help">disabled</span>';
+            const st = o.air_status;
+            if (!st) return '✓';
+            const bad = st.state === 'wont_air' || st.state === 'missed';
+            const style = bad ? ' style="color: var(--p-danger, #ff6b6b); font-weight: 600;"'
+                              : (st.state === 'pending' ? ' class="help"' : '');
+            return `<span${style}>${escapeHtml(st.text)}</span>`;
+        }
+
+        // Local calendar date as YYYY-MM-DD, `addDays` from today.
+        function localDateISO(addDays) {
+            const d = new Date();
+            d.setDate(d.getDate() + (addDays || 0));
+            const p = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+        }
+
+        // Show what the scheduler will do with this change before it
+        // is saved. Returns a Promise that resolves to true (create)
+        // or false (cancel). Falls back to native confirm() if the
+        // modal markup isn't in the DOM.
+        //
+        // Nothing here refuses a save any more (2026-10-03): the old
+        // "would leave blank space" block described behavior the
+        // scheduler dropped in May — it pads or lets a rule fill those
+        // cells — and refused valid changes. Notes (severity "info")
+        // say what will happen; warnings say the change will not air.
+        function confirmOverrideWarnings(warnings) {
+            const wontAir = warnings.some(w => w.severity === 'warning');
+            const tail = wontAir
+                ? 'Create it anyway, or cancel and pick another time.'
+                : 'Create this change?';
+            return new Promise(resolve => {
+                const modal = document.getElementById('ovrConfirmModal');
+                const body = document.getElementById('ovrConfirmBody');
+                const cancelBtn = document.getElementById('ovrConfirmCancel');
+                const acceptBtn = document.getElementById('ovrConfirmAccept');
+                if (!modal || !body || !cancelBtn || !acceptBtn) {
+                    resolve(window.confirm(
+                        warnings.map(w => w.message).join('\n\n') + '\n\n' + tail));
+                    return;
+                }
+                body.innerHTML = warnings.map(
+                    w => `<p>${escapeHtml(w.message)}</p>`).join('') +
+                    '<p style="color: var(--p-text-muted); font-size: 0.9em;">' +
+                    escapeHtml(tail) + '</p>';
+                cancelBtn.style.display = '';
+                acceptBtn.textContent = wontAir ? 'Create anyway' : 'Create';
+                const close = (result) => {
+                    modal.classList.remove('visible');
+                    cancelBtn.removeEventListener('click', onCancel);
+                    acceptBtn.removeEventListener('click', onAccept);
+                    acceptBtn.textContent = 'Accept';
+                    resolve(result);
+                };
+                const onCancel = () => close(false);
+                const onAccept = () => close(true);
+                cancelBtn.addEventListener('click', onCancel);
+                acceptBtn.addEventListener('click', onAccept);
+                modal.classList.add('visible');
+            });
+        }
+
+        async function createOverride() {
+            const btn = document.getElementById('ovrCreateBtn');
+            if (btn && btn.disabled) return;  // already in flight, ignore double-click
+            const srcType = document.getElementById('ovrSrcType').value;
+            const station = document.getElementById('ovrStation').value;
+            const start = document.getElementById('ovrStart').value;
+            const duration = parseInt(document.getElementById('ovrDuration').value, 10);
+            const tag = srcType === 'show' ? document.getElementById('ovrShowRef').value
+                : srcType === 'specific_item' ? document.getElementById('ovrMovieRef').value
+                : document.getElementById('ovrTagRef').value;
+            const label = document.getElementById('ovrLabel').value.trim();
+
+            if (!station) { showBanner('Pick a station.', 'error'); return; }
+            if (!tag) { showBanner(srcType === 'show' ? 'Pick a show.' : srcType === 'specific_item' ? 'Pick a movie.' : 'Pick a tag.', 'error'); return; }
+            if (!start || !duration) { showBanner('Start time and duration are required.', 'error'); return; }
+            // Grid-alignment guard for the start time. The native
+            // time picker is constrained to step=1800 (30-min buckets)
+            // but a hand-typed value would bypass that — catch any
+            // off-grid time here before POST. (Duration is a fixed-
+            // option <select> so no JS check needed.)
+            const startMin = parseInt(start.split(':')[1] || '0', 10);
+            if (startMin !== 0 && startMin !== 30) {
+                showBanner('Start time must align to the 30-min grid (00 or 30).', 'error');
+                return;
+            }
+
+            const payload = {
+                station_name: station,
+                start_time: start,
+                duration_minutes: duration,
+                source_type: srcType,
+                source_ref: tag,
+            };
+            if (label) payload.label = label;
+            const date = document.getElementById('ovrDate').value;
+            if (!date) { showBanner('Pick the date.', 'error'); return; }
+            payload.active_from = date;
+            payload.active_to = date;
+
+            const origLabel = btn ? btn.textContent : 'Create';
+            // Preflight: ask the backend what would happen, before
+            // committing. If anything would orphan continued cells or
+            // shadow the override, surface a confirmation modal so the
+            // operator can either accept the consequences or cancel.
+            try {
+                if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+                const previewRes = await fetch('/programming/overrides/preview', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                const previewBody = await previewRes.json().catch(() => ({}));
+                if (!previewRes.ok) {
+                    throw new Error(previewBody.detail || `Preflight HTTP ${previewRes.status}`);
+                }
+                const previewWarnings = (previewBody && previewBody.warnings) || [];
+                if (previewWarnings.length) {
+                    if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+                    const accepted = await confirmOverrideWarnings(previewWarnings);
+                    if (!accepted) {
+                        return;  // user clicked Cancel — no banner change
+                    }
+                }
+            } catch (e) {
+                showBanner('Preflight check failed: ' + e.message, 'error');
+                if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+                return;
+            }
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Creating…';
+            }
+            try {
+                const res = await fetch('/programming/overrides', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    throw new Error(body.detail || `HTTP ${res.status}`);
+                }
+                const r = body.regen || {};
+                const extra = '';
+                const warns = (body && body.warnings) || [];
+                if (warns.length) {
+                    showBanner(
+                        `Created override on ${station}. ` +
+                        warns.map(w => w.message).join(' '),
+                        'warning',
+                    );
+                } else {
+                    showBanner(
+                        `Created override on ${station}. ${r.reason || ''} — ${r.blocks_in_window ?? 0} block(s) in regen window.${extra}`,
+                        'success',
+                    );
+                }
+                await loadOverrides();
+            } catch (e) { showBanner('Create failed: ' + e.message, 'error'); }
+            finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.textContent = origLabel;
+                }
+            }
+        }
+        async function loadOverrides() {
+            const filter = document.getElementById('ovrStationFilter').value;
+            const enabledOnly = document.getElementById('ovrEnabledOnly').checked;
+            const wrap = document.getElementById('overridesTableWrap');
+            const qs = new URLSearchParams();
+            if (filter) qs.set('station', filter);
+            if (enabledOnly) qs.set('enabled_only', 'true');
+            try {
+                const res = await fetch('/programming/overrides?' + qs.toString());
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                let rows = await res.json();
+                const showPast = document.getElementById('ovrShowPast')
+                    && document.getElementById('ovrShowPast').checked;
+                if (!showPast) {
+                    // LOCAL today — in UTC, tonight's changes dropped off
+                    // the list from 8 PM Eastern.
+                    const today = localDateISO(0);
+                    rows = rows.filter(o => o.annual
+                        || !o.active_to || o.active_to >= today);
+                }
+                if (!rows.length) {
+                    wrap.innerHTML = '<div class="empty">No one-time changes on the books.</div>';
+                    return;
+                }
+                // Phase 3.5: source_ref values may be either legacy
+                // tag NAMES or global_tags UUIDs. Build a UUID→name
+                // lookup so the table shows friendly names with the
+                // UUID in a tooltip rather than raw UUIDs.
+                let uuidToName = {};
+                try {
+                    const tagsRes = await fetch('/tags');
+                    if (tagsRes.ok) {
+                        const tagsBody = await tagsRes.json();
+                        for (const t of (tagsBody.tags || [])) {
+                            uuidToName[t.id] = t.name;
+                        }
+                    }
+                } catch (_) { /* best-effort; raw UUID is acceptable */ }
+                const isUuid = s => typeof s === 'string'
+                    && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+                const html = rows.map(o => {
+                    let when;
+                    if (o.annual) {
+                        // Strip the year part since it's ignored
+                        const fromMd = (o.active_from || '').slice(5) || '?';
+                        const toMd   = (o.active_to   || '').slice(5) || '?';
+                        const dayPart = o.day_of_week ? `${o.day_of_week}s ` : 'daily ';
+                        when = `Every year, ${dayPart}${o.start_time} (${fromMd} → ${toMd})`;
+                    } else if (o.day_of_week) {
+                        when = (o.active_from && o.active_to)
+                            ? `Every ${o.day_of_week} ${o.start_time} (${o.active_from} → ${o.active_to})`
+                            : `Every ${o.day_of_week} ${o.start_time}`;
+                    } else {
+                        when = (o.active_from === o.active_to)
+                            ? `${o.active_from} ${o.start_time}`
+                            : `${o.start_time} (${o.active_from}…${o.active_to})`;
+                    }
+                    // Render source_ref as a friendly name when it
+                    // resolves to a global_tag; otherwise fall back
+                    // to the raw value (legacy tag name or unknown).
+                    let displayRef;
+                    if (o.source_type === 'specific_item') {
+                        displayRef = escapeHtml(OVR_MOVIES[o.source_ref] || ('#' + o.source_ref));
+                    } else if (isUuid(o.source_ref) && uuidToName[o.source_ref]) {
+                        displayRef = `<span title="${escapeHtml(o.source_ref)}">${escapeHtml(uuidToName[o.source_ref])}</span>`;
+                    } else {
+                        displayRef = `<code>${escapeHtml(o.source_ref)}</code>`;
+                    }
+                    return `
+                        <tr>
+                            <td><b>${escapeHtml(o.station_name)}</b></td>
+                            <td>${escapeHtml(when)}</td>
+                            <td>${o.duration_minutes} min</td>
+                            <td>${displayRef} <span class="help">(${o.source_type === 'specific_item' ? 'movie' : o.source_type === 'tag_pool' ? 'tag' : escapeHtml(o.source_type)})</span></td>
+                            <td>${escapeHtml(o.label || '')}</td>
+                            <td>${airStatusCell(o)}</td>
+                            <td style="text-align:right">
+                                <button class="p-btn p-btn-outline p-btn-sm" onclick="toggleOverride(this, ${o.id}, ${!o.enabled})">${o.enabled ? 'Disable' : 'Enable'}</button>
+                                <button class="p-btn p-btn-danger p-btn-sm" onclick="deleteOverride(this, ${o.id})">Delete</button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+                wrap.innerHTML = `<table class="prog-table">
+                    <thead><tr><th>Station</th><th>When</th><th>Duration</th><th>Source</th><th>Label</th><th>Status</th><th></th></tr></thead>
+                    <tbody>${html}</tbody>
+                </table>`;
+            } catch (e) {
+                wrap.innerHTML = `<div class="empty">Failed: ${escapeHtml(e.message)}</div>`;
+            }
+        }
+        async function toggleOverride(btn, id, enable) {
+            if (btn && btn.disabled) return;
+            const orig = btn ? btn.textContent : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = enable ? 'Enabling…' : 'Disabling…';
+            }
+            try {
+                const res = await fetch(`/programming/overrides/${id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ enabled: enable }),
+                });
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+                const warns = (body && body.warnings) || [];
+                if (warns.length) {
+                    showBanner(`${enable ? 'Enabled' : 'Disabled'} override. ` + warns.map(w => w.message).join(' '), 'warning');
+                } else {
+                    showBanner(`${enable ? 'Enabled' : 'Disabled'} override.`, 'success');
+                }
+                await loadOverrides();
+            } catch (e) {
+                showBanner('Update failed: ' + e.message, 'error');
+                if (btn) { btn.disabled = false; btn.textContent = orig; }
+            }
+            // Note: on success we don't restore — loadOverrides() rerenders the table.
+        }
+        async function deleteOverride(btn, id) {
+            if (btn && btn.disabled) return;
+            if (!confirm(`Delete override ${id}? Schedule will regenerate without it.`)) return;
+            const orig = btn ? btn.textContent : '';
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'Deleting…';
+            }
+            try {
+                const res = await fetch(`/programming/overrides/${id}`, { method: 'DELETE' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                showBanner(`Deleted override.`, 'success');
+                await loadOverrides();
+            } catch (e) {
+                showBanner('Delete failed: ' + e.message, 'error');
+                if (btn) { btn.disabled = false; btn.textContent = orig; }
+            }
+        }
+    </script>
+</body>
+</html>

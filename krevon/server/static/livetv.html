@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live TV - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <script src="/static/vendor/hls.min.js"></script>
+    <link rel="stylesheet" href="/static/krevon-web-player.css?v=portal73">
+    <script src="/static/krevon-web-player.js?v=portal77"></script>
+    <style>
+        /* Live TV — wide canvas (player + channel picker). Drop the
+           default .p-content max-width cap so the layout uses the full
+           remaining viewport after the sidebar. */
+        .app-shell .p-content { max-width: none; padding: 1.5em 1.5em; }
+
+        /* Two-column: player on the left, channel picker on the right.
+           At narrow viewports the picker drops below the player. */
+        .lt-layout {
+            display: flex;
+            gap: 1em;
+            align-items: flex-start;
+            margin-bottom: 1em;
+        }
+        .lt-player-col { flex: 1; min-width: 0; }
+        .lt-picker-col {
+            flex: 0 0 280px;
+            align-self: flex-start;
+        }
+        @media (max-width: 1100px) {
+            .lt-layout { flex-direction: column; }
+            .lt-picker-col { flex: 0 0 auto; width: 100%; max-width: 600px; }
+        }
+
+        #player-container {
+            position: relative;
+            background: #000;
+            border-radius: var(--p-radius-lg);
+            overflow: hidden;
+            aspect-ratio: 16/9;
+            width: 100%;
+            margin-bottom: 1em;
+            border: 1px solid var(--p-border);
+        }
+        /* MTV-style music-video info strap. Rendered server-side at the
+           video's content aspect (4:3 → pillarboxed, 16:9 → full); object-
+           fit:contain in the 16:9 player centers it exactly where the
+           broadcast frame puts the picture, so the lower-third lines up. */
+        #mv-strap {
+            position: absolute; inset: 0;
+            width: 100%; height: 100%;
+            object-fit: contain; object-position: center;
+            pointer-events: none; z-index: 2;
+            opacity: 0; transition: opacity 0.5s ease;
+        }
+        #mv-strap.show { opacity: 1; }
+        #stream-overlay {
+            position: absolute;
+            inset: 0;
+            z-index: 3;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0,0,0,0.75);
+            gap: 0.8em;
+        }
+        #stream-overlay.hidden { display: none; }
+        #overlay-icon { font-size: 3em; }
+        #overlay-msg  { color: var(--p-text-muted); font-size: 0.95em; text-align: center; max-width: 24em; white-space: pre-line; }
+
+        #now-playing {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: var(--p-radius-lg);
+            padding: 0.85em 1.1em;
+            margin-bottom: 1em;
+            display: flex;
+            gap: 1em;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        #now-playing .channel-pill { /* AZURE de-pill: quiet colored text */
+            color: var(--p-accent);
+            font-weight: 600;
+            padding: 0;
+            font-size: 0.92em;
+        }
+        #now-playing .channel-name { font-weight: 600; }
+        #now-playing .status-dot {
+            width: 10px; height: 10px;
+            border-radius: 50%;
+            background: var(--p-border-strong);
+            flex-shrink: 0;
+        }
+        #now-playing .status-dot.live    { background: var(--p-success); box-shadow: 0 0 6px rgba(74,222,128,0.55); }
+        #now-playing .status-dot.loading { background: var(--p-warning); }
+        #now-playing .status-dot.off     { background: var(--p-border-strong); }
+        #now-playing .status-text { color: var(--p-text-muted); font-size: 0.9em; }
+
+        /* Channel picker. Vertical list, scrollable when long.
+           Each row clickable, shows channel number + name, current
+           channel highlighted. */
+        #channel-picker {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: var(--p-radius-lg);
+            overflow: hidden;
+            max-height: calc(100vh - 200px);
+            display: flex;
+            flex-direction: column;
+        }
+        #channel-picker .picker-header {
+            padding: 0.7em 1em;
+            border-bottom: 1px solid var(--p-border);
+            font-weight: 600;
+            color: var(--p-text);
+            font-size: 0.95em;
+        }
+        #channel-picker .picker-list {
+            overflow-y: auto;
+            flex: 1;
+        }
+        #channel-picker .ch-row {
+            display: flex;
+            align-items: center;
+            gap: 0.6em;
+            padding: 0.55em 1em;
+            border: none;
+            background: transparent;
+            color: var(--p-text);
+            font: inherit;
+            cursor: pointer;
+            width: 100%;
+            text-align: left;
+        }
+        #channel-picker .ch-row:hover { background: var(--p-surface-2); }
+        #channel-picker .ch-row.active {
+            background: var(--p-accent-soft);
+            color: var(--p-accent);
+            font-weight: 600;
+        }
+        #channel-picker .ch-num {
+            font-family: 'Geist Mono', ui-monospace, monospace;
+            font-size: 0.85em;
+            min-width: 2.5em;
+            color: var(--p-text-muted);
+        }
+        #channel-picker .ch-row.active .ch-num { color: var(--p-accent); }
+        #channel-picker .ch-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #picker-empty {
+            padding: 1.2em 1em;
+            color: var(--p-text-muted);
+            font-size: 0.9em;
+            text-align: center;
+        }
+
+        #latency-note {
+            color: var(--p-text-faint);
+            font-size: 0.82em;
+            margin-top: 0.3em;
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', async function startLiveTv() {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <div class="p-page-title">
+                    <div>
+                        <h1>Live TV</h1>
+                        <p class="desc">Watch any channel in your browser. Pick one on the right — the stream starts automatically.</p>
+                    </div>
+                </div>
+
+                <div id="now-playing">
+                    <div class="status-dot off" id="status-dot"></div>
+                    <span class="status-text" id="status-text">Pick a channel</span>
+                    <span class="channel-pill" id="np-pill" style="display:none;">—</span>
+                    <span class="channel-name" id="np-name"></span>
+                </div>
+
+                <div class="lt-layout">
+                    <div class="lt-player-col">
+                        <!-- KrevonWebPlayer mounts inline here (live mode).
+                             The strap (z2) + tuning overlay (z3) sit above
+                             the player shell (z1). -->
+                        <div id="player-container">
+                            <img id="mv-strap" alt="">
+                            <div id="stream-overlay">
+                                <div id="overlay-icon">📺</div>
+                                <div id="overlay-msg">Pick a channel from the list to start watching.</div>
+                            </div>
+                        </div>
+                        <p id="latency-note">Streams have ~5–15 seconds of latency. The server transcodes on demand — the encoder shuts down when you stop watching.</p>
+                    </div>
+                    <div class="lt-picker-col">
+                        <div id="channel-picker">
+                            <div class="picker-header">Channels</div>
+                            <div class="picker-list" id="picker-list">
+                                <div id="picker-empty">Loading…</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('Live TV', content);
+
+            const playerBox  = document.getElementById('player-container');
+            const overlay    = document.getElementById('stream-overlay');
+            const overlayIcon= document.getElementById('overlay-icon');
+            const overlayMsg = document.getElementById('overlay-msg');
+            const dot        = document.getElementById('status-dot');
+            const statusTxt  = document.getElementById('status-text');
+            const npPill     = document.getElementById('np-pill');
+            const npName     = document.getElementById('np-name');
+            const pickerList = document.getElementById('picker-list');
+
+            let kwpSession = null;   // KrevonWebPlayer live session
+            let currentChannel = null;
+            let channels = [];
+            const REMEMBER_KEY = 'krevon-livetv-last-channel';
+
+            // LIVETV_BASE — empty when this box hosts the broadcaster
+            // (master/standalone), or the absolute master URL when this
+            // is a player. Set from /stations/server-info before any
+            // /livetv/* fetch fires. Players keep their own portal
+            // chrome (URL bar, sidebar, role-gated nav) while the HLS
+            // manifest + .ts segments + /livetv/channels list flow
+            // direct to master via CORS — no proxy bandwidth on the
+            // player. Eventually the master portal will be locked
+            // down to admins; this lets non-admins keep watching from
+            // their player portal without ever leaving it.
+            let LIVETV_BASE = '';
+            try {
+                const cached = JSON.parse(sessionStorage.getItem('krevon-server-info') || '{}');
+                if (cached && cached.role === 'player' && cached.master_url) {
+                    LIVETV_BASE = String(cached.master_url).replace(/\/$/, '');
+                }
+            } catch (_) { /* private mode etc. */ }
+            // Always reconcile with a fresh server-info before the
+            // first network call, in case sessionStorage was empty
+            // (first navigation after a hard reload).
+            async function ensureLivetvBase() {
+                try {
+                    const info = await window.krevonApi.get('stations/server-info');
+                    if (info && info.role === 'player' && info.master_url) {
+                        LIVETV_BASE = String(info.master_url).replace(/\/$/, '');
+                    } else {
+                        LIVETV_BASE = '';
+                    }
+                } catch (_) { /* leave whatever we cached */ }
+            }
+            // Expand a /livetv/... path to an absolute URL when on a
+            // player. Master/standalone returns the path unchanged so
+            // relative fetches stay same-origin.
+            function ltvUrl(path) {
+                if (!LIVETV_BASE) return path;
+                return LIVETV_BASE + path;
+            }
+
+            // ---- Music-video info strap overlay ----
+            // Krevon is a broadcast model, so the server tells us (per the
+            // schedule clock) when the current channel is in the first/last
+            // 15s of a classified music video. We poll it and fade the
+            // server-rendered strap PNG in/out over the video. Works on
+            // master + player (the /system endpoint proxies to master; the
+            // PNG is loaded from master via ltvUrl on a player box).
+            const strapImg = document.getElementById('mv-strap');
+            let strapTimer = null;
+            let strapShownUrl = null;
+
+            function currentNetworkName() {
+                const ch = channels.find(c => c.channel_number === currentChannel);
+                return ch ? ch.network_name : null;
+            }
+            async function pollStrap() {
+                const net = currentNetworkName();
+                if (!net) { hideStrap(); return; }
+                // HLS plays behind the live edge; tell the server how far so
+                // it evaluates the strap window against what we're actually
+                // seeing (else the intro bleeds onto the previous clip).
+                let lag = 0;
+                try {
+                    const h = kwpSession && kwpSession.hls;
+                    if (h && Number.isFinite(h.latency)) lag = Math.max(0, h.latency);
+                } catch (_) {}
+                let st;
+                try {
+                    st = await window.krevonApi.get(
+                        `system/now-showing/strap?network_name=${encodeURIComponent(net)}`
+                        + `&lag=${lag.toFixed(1)}`);
+                } catch (_) { return; }   // transient; keep last state
+                if (st && st.show && st.strap_url) {
+                    const url = ltvUrl(st.strap_url);
+                    if (strapShownUrl !== url) { strapImg.src = url; strapShownUrl = url; }
+                    strapImg.classList.add('show');
+                } else {
+                    hideStrap();
+                }
+            }
+            function hideStrap() { strapImg.classList.remove('show'); }
+            function startStrapPolling() {
+                stopStrapPolling();
+                pollStrap();
+                strapTimer = setInterval(pollStrap, 1500);
+            }
+            function stopStrapPolling() {
+                if (strapTimer) { clearInterval(strapTimer); strapTimer = null; }
+                hideStrap();
+                strapShownUrl = null;
+                strapImg.removeAttribute('src');
+            }
+
+            // ---- Player attach / detach — KrevonWebPlayer live mode ----
+            // The shared player shell (same one Shows / Movies / PPV
+            // use) mounts inline into #player-container with the live
+            // chrome: Krevon controls, LIVE chip, no scrubber. Safari's
+            // native-HLS path, hls.js live tuning (encoder spin-up
+            // patience), and fatal-error recovery all live inside the
+            // shell; this page just drives status chrome via hooks.
+            function detachHls() {
+                if (kwpSession) {
+                    try { KrevonWebPlayer.close(); } catch (_) {}
+                    kwpSession = null;
+                }
+                stopStrapPolling();
+            }
+
+            function attachHls(channelNumber) {
+                detachHls();
+                const url = ltvUrl(`/livetv/channel/${channelNumber}/stream.m3u8`);
+                setStatus('loading', 'Tuning…');
+                showOverlay('⏳', `Tuning to channel ${channelNumber}…`);
+                const ch = channels.find(c => c.channel_number === channelNumber);
+                kwpSession = KrevonWebPlayer.open({
+                    live: true,
+                    src: url,
+                    mount: playerBox,
+                    showTitle: ch ? ch.network_name : '',
+                    title: `CH ${channelNumber}`,
+                    onPlaying: () => setLive(),
+                    onHlsFatal: (data) => {
+                        console.warn('[livetv] hls fatal:', data && data.type, data && data.details);
+                        setStatus('loading', 'Buffering…');
+                        // 503 from manifest = encoder still spinning up
+                        // OR concurrency cap hit — the shell keeps
+                        // retrying; surface a clearer overlay meanwhile.
+                        if (data && data.response && data.response.code === 503) {
+                            showOverlay('⏳', 'Server is starting the stream — this takes a few seconds…');
+                        }
+                    },
+                    onClose: () => {},
+                });
+            }
+
+            // ---- UI state helpers ----
+            function setStatus(cls, txt) {
+                dot.className = 'status-dot ' + cls;
+                statusTxt.textContent = txt;
+            }
+            function setLive() {
+                setStatus('live', 'LIVE');
+                overlay.classList.add('hidden');
+                if (!strapTimer) startStrapPolling();
+            }
+            function showOverlay(icon, msg) {
+                overlayIcon.textContent = icon;
+                overlayMsg.textContent = msg;
+                overlay.classList.remove('hidden');
+            }
+
+            // ---- Channel picker ----
+            function renderPicker() {
+                if (!channels.length) {
+                    pickerList.innerHTML = '<div id="picker-empty">No live-broadcast channels available.</div>';
+                    return;
+                }
+                pickerList.innerHTML = '';
+                for (const ch of channels) {
+                    const btn = document.createElement('button');
+                    btn.className = 'ch-row';
+                    btn.dataset.channel = ch.channel_number;
+                    if (currentChannel === ch.channel_number) btn.classList.add('active');
+                    btn.innerHTML = `
+                        <span class="ch-num">${ch.channel_number}</span>
+                        <span class="ch-name"></span>
+
+                    `;
+                    btn.querySelector('.ch-name').textContent = ch.network_name;
+                    btn.addEventListener('click', () => switchChannel(ch.channel_number));
+                    pickerList.appendChild(btn);
+                }
+            }
+
+            function releaseChannel(channelNumber) {
+                // Tell master we're leaving this channel so its
+                // broadcaster can be reaped within seconds instead
+                // of waiting the full 60s idle timeout. sendBeacon
+                // survives page navigation / close where fetch
+                // gets cancelled — critical for the close-tab case.
+                if (channelNumber == null) return;
+                const releaseUrl = ltvUrl(`/livetv/channel/${channelNumber}/release`);
+                try {
+                    if (navigator.sendBeacon) {
+                        navigator.sendBeacon(
+                            releaseUrl,
+                            new Blob([], { type: 'text/plain' })
+                        );
+                    } else {
+                        // Fallback for browsers without sendBeacon
+                        // (very old). keepalive flag asks the
+                        // browser to allow this fetch to outlive
+                        // the page lifetime.
+                        fetch(releaseUrl, {
+                            method: 'POST',
+                            keepalive: true,
+                        }).catch(() => {});
+                    }
+                } catch (_) { /* best-effort */ }
+            }
+
+            function switchChannel(channelNumber) {
+                if (channelNumber === currentChannel) return;
+                // Beacon out the OLD channel before switching so its
+                // broadcaster begins releasing immediately.
+                if (currentChannel !== null) {
+                    releaseChannel(currentChannel);
+                }
+                currentChannel = channelNumber;
+                try { localStorage.setItem(REMEMBER_KEY, String(channelNumber)); } catch (_) {}
+                const ch = channels.find(c => c.channel_number === channelNumber);
+                if (ch) {
+                    npPill.textContent = `CH ${ch.channel_number}`;
+                    npPill.style.display = '';
+                    npName.textContent = ch.network_name;
+                }
+                renderPicker();
+                attachHls(channelNumber);
+            }
+
+            // Beacon out the current channel when the page is
+            // closed/refreshed/navigated away. pagehide is more
+            // reliable than beforeunload for sendBeacon (Safari
+            // doesn't fire beforeunload consistently; pagehide
+            // fires on every page-out event).
+            window.addEventListener('pagehide', () => {
+                if (currentChannel !== null) {
+                    releaseChannel(currentChannel);
+                }
+            });
+
+            // ---- Init ----
+            async function loadChannels() {
+                try {
+                    // Hit master directly when this is a player —
+                    // window.krevonApi.get is same-origin only, which
+                    // would land on the player's own (broadcaster-less)
+                    // /livetv/channels and 404. ltvUrl resolves to
+                    // master's absolute URL on player, plain '/livetv/
+                    // channels' on master/standalone.
+                    const r = await fetch(ltvUrl('/livetv/channels'), { credentials: 'omit' });
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    const resp = await r.json();
+                    if (!resp.enabled) {
+                        pickerList.innerHTML = '<div id="picker-empty">Live TV is disabled on this server.</div>';
+                        showOverlay('🚫', 'Live TV is disabled in this server\'s configuration.');
+                        return;
+                    }
+                    channels = resp.channels || [];
+                    // Page enters in clean "no channel selected" state.
+                    // Refreshing or returning to /livetv must NOT auto-
+                    // spawn a broadcaster — that wastes master CPU on
+                    // a navigation the user didn't ask for. The user
+                    // explicitly picks a channel from the right side
+                    // to start a stream.
+                    renderPicker();
+                } catch (e) {
+                    console.warn('[livetv] /livetv/channels failed:', e);
+                    pickerList.innerHTML = '<div id="picker-empty">Could not reach server.</div>';
+                }
+            }
+
+            await ensureLivetvBase();
+            await loadChannels();
+        });
+    </script>
+</body>
+</html>

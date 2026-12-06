@@ -1,0 +1,24 @@
+[Unit]
+Description=Sofabaton U2 → Krevon Linux player bridge
+# Wait for the player's HTTP API to be reachable. The bridge no-ops
+# safely if the player is down (calls just timeout), so this is
+# best-effort ordering rather than a hard requirement.
+After=krevon.service
+Wants=krevon.service
+# Bluetooth has to be up before evdev nodes appear.
+After=bluetooth.target
+
+[Service]
+Type=simple
+# Use the player's venv so python-evdev / requests are already
+# installed — saves us maintaining a parallel virtualenv.
+ExecStart=%h/Krevon/env/bin/python3 %h/Krevon/linux/sofabaton_u2_bridge/bridge.py
+Restart=on-failure
+RestartSec=5
+# Don't crash-loop if the U2 isn't paired yet — exit code 1 from the
+# bridge means "no device found", which is recoverable once the user
+# pairs the remote. on-failure restarts both abnormal exits + clean
+# exit-1, so the bridge will retry every 5s until the U2 appears.
+
+[Install]
+WantedBy=default.target

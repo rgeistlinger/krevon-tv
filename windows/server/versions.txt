@@ -1,0 +1,76 @@
+# Krevon Server for Windows: what goes into it besides Krevon's own code,
+# pinned (2026-11-30). Read by windows/server/stage.sh.
+#   <name> <sha256> <url>
+#
+# Python: python-build-standalone's CPython (the Mac app's version; the
+# checksum is the release's SHA256SUMS). FFmpeg: our own build of BtbN's
+# GPL 9.1 recipe, shared (ffmpeg, ffprobe and their DLLs; x264, Chromaprint,
+# AMF, NVENC, Media Foundation), without the DVD libraries: made by
+# windows/server/ffmpeg-build.sh (2026-12-03, on the server), not downloaded, so
+# the entry is "built:<file>" and the file goes in KREVON_WIN_SOURCES. mpv, for the
+# Live TV broadcast: our own build of mpv 0.42.0 against that FFmpeg
+# (windows/server/mpv-build.sh, 2026-12-03); the player's libmpv-2.dll comes
+# from the same zip.
+python  8152ff5b6c6c044ddbbaa3531dda59cb9ce5bd6cb670d4c9ac2e3ab91afa8778  https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16%2B20261124-x86_64-pc-windows-msvc-install_only.tar.gz
+ffmpeg  3a5c788e22221b52196c000d7590af97216c92c01e1287a8759a7593a48dabe4  built:ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1-krevon.zip
+mpv     434b4ed7838e3dfa1d9698737dd1f5bd5c4e8010c3a428e60bd3a623bbcf53ae  built:mpv-0.42.0-win64-krevon.zip
+#
+# Pango and what it loads, for WeasyPrint (the printed Guide PDF): MSYS2's
+# ucrt64 builds (the checksums are MSYS2's package database). Only the
+# DLLs pango-1.0, pangoft2-1.0, gobject-2.0, harfbuzz, harfbuzz-subset and
+# fontconfig need are kept (stage.sh's PANGO_DLLS), with each package's
+# licence files.
+pango:pango            8d86e4a018ff139b010bf357fa1c9f9030fa32ee195c54ed7e89d8ea701851c8  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-pango-1.58.2-1-any.pkg.tar.zst
+pango:glib2            51720bfc2261b28e0a1477f679ffdf10fb3791cc06ba6198ab2dcc4bc2d2ff24  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-glib2-2.90.2-1-any.pkg.tar.zst
+pango:harfbuzz         29ca84c7445d2a485fe46b3c1bae0b1d26edbcb989da637ed5584b757bc6ab01  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-harfbuzz-15.2.0-1-any.pkg.tar.zst
+pango:fribidi          4837d3626349c617aaa2db3d116f9b7ea208b11644f507a6a83eab36bb3ac920  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-fribidi-1.0.18-1-any.pkg.tar.zst
+pango:fontconfig       27e97626d0c9198f4967a8256c98f3ed4f46ec82956dc671cbc2c1de631e45de  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-fontconfig-2.18.4-1-any.pkg.tar.zst
+pango:freetype         a9a691f71d1a553099c54ca666e611abfb2b4ff08dae24f2a5af72e22a7e5feb  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-freetype-2.15.0-1-any.pkg.tar.zst
+pango:libthai          c90ebbca3e7b4c34f4b3ffa501ba8d00cdaf6340cff7db3c46d79d5e01ef207c  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libthai-0.1.30-1-any.pkg.tar.zst
+pango:libdatrie        ea92777801ad325278193a362967540752ae37035016df2f6bcee2d89928a195  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libdatrie-0.2.14-1-any.pkg.tar.zst
+pango:gettext-runtime  ba693dda4ac375af76ce481ff3a6e7481286546cc7dc6d56c7021dae34084157  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gettext-runtime-1.0-1-any.pkg.tar.zst
+pango:libiconv         8a45dc317a285a036bddd79e01505d67b79e44ff49fc3f6e7177a5ea98d098cf  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libiconv-1.19.1-1-any.pkg.tar.zst
+pango:libffi           98ed8f3a3b94bae0cd011bb8fbc640dc0549e5d3f42091c153850b218f4e1e96  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libffi-3.8.2-1-any.pkg.tar.zst
+pango:pcre2            44ca7a873b71f1e6ce2b7b671d60bc067249009bd6c732733caa822153ebc4f9  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-pcre2-10.49-2-any.pkg.tar.zst
+pango:zlib             172541cf5e2391a402f092104988699b0163129d22be1d6b4b201bfb84af6fcf  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-zlib-1.4-2-any.pkg.tar.zst
+pango:brotli           e3257d4303fc0aca4c64f702d4c8cd766a321351c5e61927631c30bfdf2e7536  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-brotli-1.2.1-1-any.pkg.tar.zst
+pango:bzip2            f03a2174034ddd2d96cecd34f617c5f8e2ef86c812b8d2bb3b8875257f2c8bfa  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-bzip2-1.0.8-4-any.pkg.tar.zst
+pango:libpng           6cc296f5029220e1a226c4bc50294212b20ab8fcabeb00b5a002667f4a882edc  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libpng-1.6.59-2-any.pkg.tar.zst
+pango:graphite2        34ca1f88bff10ef182a6b1c8e5622d5029f13b05748e361af13b552b422ea849  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-graphite2-1.3.15-1-any.pkg.tar.zst
+pango:expat            7bdbb4069fa5540252e03dd91e4914278d1f3735514da7adf45396fba071e7a7  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-expat-2.11.0-1-any.pkg.tar.zst
+pango:libgcc           bc0ae31c582e0847964b4c8c4b55bb2404a9b7ddce7ebf0b176b6693b76e0c62  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libgcc-16.2.0-7-any.pkg.tar.zst
+pango:libstdc++        4dd4b216b0e92ffa160127dd50620372609e98cb219ff1c5dcb9b3fbfe153253  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libstdc++-16.2.0-7-any.pkg.tar.zst
+pango:libwinpthread    98b2130ef54b1ea4bddabd28e8764ae46f2f60b34997152c21ef88711bc191f4  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r757.g7dceb7d77-1-any.pkg.tar.zst
+
+# Tesseract (with Leptonica) for reading picture subtitles into text
+# (krevon/subtitle_ocr.py, through pgsrip): MSYS2's ucrt64 packages, the
+# ones its DLLs load that the Pango packages above don't already bring (the
+# DLL list is in stage.sh, worked out from the import tables, 2026-12-02);
+# the checksums are MSYS2's. Plus Tesseract's fast English model.
+
+ocr:tesseract-ocr   154046dd8196e0ce437d946d27d2b428f2edd87c5fcaca53dd5ce9fb6dde0927  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-tesseract-ocr-5.5.5-1-any.pkg.tar.zst
+ocr:leptonica       2bdd380afc8d0eadb510224b470f1d7655990d34de67dffd3f1d85298008c16d  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-leptonica-1.87.0-2-any.pkg.tar.zst
+ocr:libarchive      36b448b5129fa5555092c9bf2b98da9cd53be810019218ec4f370ab3c578b59a  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libarchive-3.8.11-3-any.pkg.tar.zst
+ocr:curl            b7fbd278e496ee6e796c632d7a1b895b2bdbbd212970f58a6d3f8bc00d76f29c  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-curl-8.23.0-3-any.pkg.tar.zst
+ocr:openssl         e4b35719e68c9d27ec0c36b6f38a16970dd875554401ef35e14c6d35ad2a9429  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-openssl-4.1.0-1-any.pkg.tar.zst
+ocr:giflib          9e7ac8feb0e2af6e0fce3c8ead1bd7bcaf018661d08033858c1e2657a04f6f1a  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-giflib-6.1.3-1-any.pkg.tar.zst
+ocr:jbigkit         9e237d1041350e7436294cfa13d4bd3d1606d1f2a32ade2eb2958b4d4e79b7ad  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-jbigkit-2.1-6-any.pkg.tar.zst
+ocr:lerc            c0afbf4832488d67030c6f313349cd814946c9a7bc3ae9fd54524825c9ca055d  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-lerc-4.1.1-1-any.pkg.tar.zst
+ocr:libb2           dfb554635119d3c46adb00c9d0c589bb38d1cb0781b10ecf31de07ce388bd0c0  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libb2-0.98.1-3-any.pkg.tar.zst
+ocr:libdeflate      17720c77bd01641a3554801cafd71d96fb7fff7427f4cc20ac9f36efb8cb3da0  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libdeflate-1.26-1-any.pkg.tar.zst
+ocr:libgomp         ca3c10421830f19247c701bec9a2ac8f3d6514685c8c9d1733fd5c89fa2da3ef  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libgomp-16.2.0-7-any.pkg.tar.zst
+ocr:libidn2         64d0be239a20c841919f5f3d085c77cb9c631e4ecbfcfb14ba7ca668b5026ebc  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libidn2-2.3.8-5-any.pkg.tar.zst
+ocr:libjpeg-turbo   8eed77c1e0d6de7f8822687f7b1dfa32cda09394806ef67b23399e63de1a92a6  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libjpeg-turbo-3.2.1-1-any.pkg.tar.zst
+ocr:libpsl          d96e0bb50ac3f8b6e44a39ea8de8d186f7b08f6938b0676eb69a7ba1f127bcf4  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libpsl-0.21.5-3-any.pkg.tar.zst
+ocr:libssh2         ee2cff90a12579e42cc3fd1362097f46b32b1f61b19a9137c70d4afe0251f3a9  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libssh2-1.11.1-4-any.pkg.tar.zst
+ocr:libtiff         258e08a91e6b1703d41730ffe6080c2a40968fe90896b45716c1b41042775076  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libtiff-4.7.2-2-any.pkg.tar.zst
+ocr:libunistring    4e95c884bba699a77973645ea39a106708c68011e40d793088a72e58ebbc25f5  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libunistring-1.5-1-any.pkg.tar.zst
+ocr:libwebp         34ff8396c403d484c8777ad49ad0fc06dfb94fadf6f14bcf84d50c45bc6fd17e  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libwebp-1.6.0-1-any.pkg.tar.zst
+ocr:lz4             b8cbe52b573a301cc03770d1521b0ba0ee554f276683c2f2cb61ca9ebecf09fb  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-lz4-1.11.1-2-any.pkg.tar.zst
+ocr:nghttp2         ce394855ca96785b75ec9b8bf03de29cded23770228131c1dc459f96a2ff087e  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-nghttp2-1.71.0-1-any.pkg.tar.zst
+ocr:nghttp3         d2917a08bea179c0de58023d57fe8572f905b90f5d2f8d8798789bedfbbe5634  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-nghttp3-1.19.0-1-any.pkg.tar.zst
+ocr:ngtcp2          76e9803547b986f386d61b4dd2d6efd25ab51801a23e159b1f80d41f4157f9fc  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-ngtcp2-1.26.0-3-any.pkg.tar.zst
+ocr:openjpeg2       2a4c148052b6f8e47abe5e98b29fd8942e2e3c17722ff00f172b1630897a10b9  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-openjpeg2-2.5.4-2-any.pkg.tar.zst
+ocr:xz              a9d771f816d8c0c5bde152ffb27a687ede91079b8e77e5b8297efa3b5a835934  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-xz-5.8.4-1-any.pkg.tar.zst
+ocr:zstd            d3595d9ea9f2f8dc40c497c7386a4a666479833d9b46cc3a4ea8b70cf524e0e5  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-zstd-1.6.0-1-any.pkg.tar.zst
+tessdata-eng          7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata

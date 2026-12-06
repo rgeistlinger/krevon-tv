@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign in - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/themes/default.css?v=portal7">
+    <style>
+        body {
+            min-height: 100vh;
+            margin: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--krevon-bg, #0d0d0d);
+            color: var(--krevon-fg, #eee);
+            font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        }
+        .login-card {
+            background: var(--krevon-card-bg, #181818);
+            border: 1px solid var(--krevon-border, #2a2a2a);
+            border-radius: 12px;
+            padding: 32px 36px;
+            width: 360px;
+            box-shadow: 0 12px 48px rgba(0,0,0,0.45);
+        }
+        .login-card h1 {
+            margin: 0 0 4px 0;
+            font-size: 24px;
+            letter-spacing: 0.5px;
+        }
+        .login-card .sub {
+            color: var(--krevon-muted, #888);
+            font-size: 13px;
+            margin-bottom: 22px;
+        }
+        .login-card label {
+            display: block;
+            font-size: 12px;
+            color: var(--krevon-muted, #aaa);
+            margin: 14px 0 4px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .login-card input[type=text],
+        .login-card input[type=password] {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 10px 12px;
+            background: #0f0f0f;
+            border: 1px solid var(--krevon-border, #2a2a2a);
+            border-radius: 6px;
+            color: var(--krevon-fg, #eee);
+            font-size: 15px;
+        }
+        .login-card input:focus {
+            outline: 2px solid #5b8def;
+            outline-offset: -1px;
+            border-color: transparent;
+        }
+        .login-card .p-btn-primary {
+            width: 100%;
+            margin-top: 22px;
+            padding: 11px 14px;
+            font-size: 15px;
+            background: #5b8def;
+            border: 0;
+            border-radius: 6px;
+            color: #fff;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .login-card .p-btn-primary:disabled { opacity: 0.5; cursor: wait; }
+        .login-msg {
+            margin-top: 12px;
+            min-height: 18px;
+            font-size: 13px;
+        }
+        .login-msg.err { color: #e58a8a; }
+        .login-msg.ok  { color: #8ae5a0; }
+        .setup-banner {
+            background: #2a3b5c;
+            border: 1px solid #466;
+            color: #cfe;
+            padding: 10px 12px;
+            border-radius: 6px;
+            font-size: 13px;
+            margin-bottom: 16px;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <form class="login-card" id="login-form" autocomplete="on">
+        <h1 id="login-title">Sign in</h1>
+        <div class="sub" id="login-sub">Enter your Krevon portal credentials.</div>
+        <div class="setup-banner" id="setup-banner">
+            No accounts yet. Create the first <strong>admin</strong>:
+        </div>
+        <div id="claim-row" style="display:none">
+            <label for="claim-code">Claim code</label>
+            <input id="claim-code" name="claim-code" type="text" autocapitalize="characters"
+                   spellcheck="false" maxlength="20" autocomplete="off" placeholder="XXXX-XXXX-XXXX">
+            <div class="sub" style="margin:-6px 0 14px 0;">
+                Printed in the server's log when it starts — search the log
+                for <code>claim code</code>. Mac and Windows: <b>Show Log</b>
+                in the Krevon Server menu. Docker:
+                <code>docker logs krevon-master</code>.
+            </div>
+        </div>
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit" class="p-btn p-btn-primary" id="submit-btn">Sign in</button>
+        <div class="login-msg" id="login-msg"></div>
+    </form>
+
+    <script>
+    (function () {
+        const form = document.getElementById('login-form');
+        const userEl = document.getElementById('username');
+        const passEl = document.getElementById('password');
+        const btn = document.getElementById('submit-btn');
+        const msg = document.getElementById('login-msg');
+        const banner = document.getElementById('setup-banner');
+        const title = document.getElementById('login-title');
+        const sub = document.getElementById('login-sub');
+        let mode = 'login';   // or 'setup'
+
+        function setMsg(text, kind) {
+            msg.textContent = text || '';
+            msg.className = 'login-msg ' + (kind || '');
+        }
+
+        function nextURL() {
+            const params = new URLSearchParams(location.search);
+            const next = params.get('next') || '/';
+            // Same-origin only. Let the browser resolve it the way a
+            // redirect would, so tricks like ?next=/\evil.example or
+            // /%09/evil (which browsers read as //evil) can't send a
+            // fresh login off-site.
+            if (!next.startsWith('/')) return '/';
+            let u;
+            try { u = new URL(next, location.origin); } catch (_) { return '/'; }
+            if (u.origin !== location.origin || !u.pathname.startsWith('/')) return '/';
+            return u.pathname + u.search + u.hash;
+        }
+
+        // FastAPI answers a bad form with detail = [{loc, msg}, ...];
+        // other errors with a plain string. Show words, never
+        // "[object Object]".
+        function errorText(detail, status) {
+            if (typeof detail === 'string' && detail) return detail;
+            if (Array.isArray(detail) && detail.length) {
+                return detail.map(d => {
+                    const field = Array.isArray(d && d.loc) ? d.loc[d.loc.length - 1] : '';
+                    if (field === 'password' && d.type === 'string_too_short') {
+                        const n = d.ctx && d.ctx.min_length;
+                        return `Password must be at least ${n || 8} characters.`;
+                    }
+                    return (d && d.msg) ? (field ? `${field}: ${d.msg}` : d.msg) : '';
+                }).filter(Boolean).join(' ') || `Failed (${status})`;
+            }
+            if (detail && typeof detail === 'object' && detail.message) return String(detail.message);
+            return `Failed (${status})`;
+        }
+
+        // Probe needs_setup so a fresh install lands on the bootstrap form.
+        fetch('/auth/needs_setup', { cache: 'no-store' })
+            .then(r => r.json())
+            .then(j => {
+                if (j && j.needs_setup) {
+                    mode = 'setup';
+                    title.textContent = 'Set up your Krevon admin';
+                    sub.textContent = 'This is the first time signing in. Pick a username + password.';
+                    banner.style.display = 'block';
+                    btn.textContent = 'Create admin & sign in';
+                    passEl.setAttribute('autocomplete', 'new-password');
+                    document.getElementById('claim-row').style.display = 'block';
+                }
+            })
+            .catch(() => { /* ignore — fallback to login mode */ });
+
+        form.addEventListener('submit', async (ev) => {
+            ev.preventDefault();
+            setMsg('', '');
+            btn.disabled = true;
+            const body = {
+                username: userEl.value.trim(),
+                password: passEl.value,
+            };
+            if (mode === 'setup') {
+                body.claim_code = (document.getElementById('claim-code').value || '').trim();
+            }
+            const url = (mode === 'setup') ? '/auth/setup' : '/auth/login';
+            try {
+                const r = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok) {
+                    setMsg(errorText(j.detail, r.status), 'err');
+                    btn.disabled = false;
+                    return;
+                }
+                setMsg('Signed in. Redirecting…', 'ok');
+                location.href = nextURL();
+            } catch (e) {
+                setMsg('Network error: ' + e.message, 'err');
+                btn.disabled = false;
+            }
+        });
+    })();
+    </script>
+</body>
+</html>

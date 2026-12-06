@@ -1,0 +1,265 @@
+/* themes/default.css: the base sheet under portal.css.
+ *
+ * common.js points every page's <link id="theme-css"> here and then
+ * appends themes/portal.css, which owns the portal's look (inside
+ * .app-shell it restyles tables, buttons and fields). What stays here:
+ *
+ *   1. role gating of server-only / player-only elements
+ *   2. page basics for pages and parts outside the portal shell
+ *   3. tables, buttons and form fields for the older pages
+ *   4. the shared dialogs common.js adds to every page
+ *
+ * remote.html carries its own styles.
+ *
+ * Colours are named once below; nothing outside this file reads them.
+ */
+:root {
+    --kb-page: #0d1117;
+    --kb-panel: #161b22;
+    --kb-well: #1a1a1a;
+    --kb-field: #1f242c;
+    --kb-raised: #2c313a;
+    --kb-line: #30363d;
+    --kb-text: #e6e6e6;
+    --kb-text-soft: #c9d1d9;
+    --kb-accent: #61afef;
+    --kb-accent-deep: #4b8cc7;
+    --kb-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+
+/* ---- 1. Role gating ---------------------------------------------------
+ * common.js puts krevon-role-master / -player / -standalone on <body> as
+ * soon as it knows (from a per-tab cache before the first paint, then
+ * from /stations/server-info). Rules here rather than per-element
+ * scripting so content rendered later is covered too; !important so no
+ * page style can show an element its role must not see.
+ * A standalone box counts as a server here: it hides player-only items.
+ * Live TV capture needs a display, which the server has not got. */
+body.krevon-role-player .krevon-master-only { display: none !important; }
+body:not(.krevon-role-player) .krevon-player-only { display: none !important; }
+body.krevon-role-master .krevon-livetv-nav { display: none !important; }
+
+
+/* ---- 2. Page basics --------------------------------------------------- */
+body {
+    min-height: 100vh;
+    background: var(--kb-page);
+    color: var(--kb-text);
+    font-family: var(--kb-sans);
+}
+h3, h4, h5, h6, p, a, li { color: var(--kb-text); }
+h1, h2 {
+    margin-top: 0;
+    color: var(--kb-accent);
+    font-weight: 500;
+}
+
+/* The content card of pages laid out on Pure's grid. */
+.pure-g {
+    max-width: 1000px;
+    margin: 2em auto;
+    padding: 2em;
+    border-radius: 8px;
+    background: var(--kb-panel);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+#station-summary { margin-bottom: 2em; }
+
+
+/* ---- 3. Tables, buttons, form fields --------------------------------- */
+.pure-table {
+    width: 100%;
+    overflow: hidden;
+    border-collapse: collapse;
+    border-radius: 4px;
+    background: var(--kb-well);
+    color: var(--kb-text);
+    font-size: 0.95em;
+}
+.pure-table th {
+    padding: 0.8em 0.5em;
+    border-bottom: 1px solid var(--kb-line);
+    background: var(--kb-panel);
+    color: var(--kb-accent);
+    font-weight: 500;
+    text-align: left;
+}
+.pure-table td {
+    padding: 0.7em 0.5em;
+    border-bottom: 1px solid var(--kb-line);
+    text-align: left;
+    word-break: break-word;
+}
+.pure-table tr:last-child td { border-bottom: none; }
+
+.pure-button {
+    padding: 0.5em 1em;
+    border: 1px solid var(--kb-line);
+    border-radius: 4px;
+    background: var(--kb-field);
+    color: var(--kb-accent);
+    font-size: 0.9em;
+    transition: all 0.2s;
+}
+.pure-button:hover {
+    border-color: var(--kb-accent);
+    background: var(--kb-raised);
+}
+.pure-button-primary,
+.pure-button-primary:hover { border: none; }
+.pure-button-primary { background: var(--kb-accent); color: var(--kb-page); }
+.pure-button-primary:hover { background: var(--kb-accent-deep); }
+
+/* Fields: the background is !important so page styles cannot leave a
+ * light field on the dark page. */
+select, input, textarea {
+    background: var(--kb-field) !important;
+    color: var(--kb-text) !important;
+    border: 1px solid var(--kb-line);
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 0.95em;
+    /* no native field chrome, in any engine the portal runs in */
+    -webkit-appearance: none;
+    appearance: none;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+input, textarea { padding: 0.7em; }
+select { padding: 0.7em 2.5em 0.7em 0.7em; }
+select option { background: var(--kb-field); color: var(--kb-text); }
+select:focus, input:focus, textarea:focus {
+    outline: none;
+    border-color: var(--kb-accent);
+    box-shadow: 0 0 0 3px rgba(97, 175, 239, 0.1);
+}
+textarea {
+    min-height: 80px;
+    line-height: 1.4;
+    resize: vertical;
+}
+
+label {
+    display: block;
+    margin-top: 1em;
+    margin-bottom: 0.5em;
+    color: var(--kb-accent);
+    font-size: 0.9em;
+    font-weight: 500;
+}
+label:first-child { margin-top: 0; }
+
+fieldset { margin: 0; padding: 0; border: none; }
+.pure-form fieldset {
+    margin-bottom: 1em;
+    padding: 1.5em;
+    border: 1px solid var(--kb-line);
+    border-radius: 6px;
+    background: var(--kb-panel);
+}
+
+
+/* ---- 4. Shared dialogs ------------------------------------------------
+ * Sync from Server and the station backup clean-up, added to every page
+ * by createPageLayout. The overlay is hidden until it gets .visible. */
+.krevon-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 3100;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.65);
+}
+.krevon-modal-overlay.visible { display: flex; }
+.krevon-modal-card {
+    min-width: 320px;
+    max-width: 600px;
+    padding: 1.5em;
+    border: 1px solid var(--kb-line);
+    border-radius: 6px;
+    background: var(--kb-panel);
+    color: var(--kb-text);
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+}
+.krevon-modal-card h3 { margin-top: 0; color: var(--kb-text-soft); }
+.krevon-modal-card p { margin: 0.5em 0; color: var(--kb-text-soft); }
+.krevon-modal-card code {
+    padding: 0.05em 0.4em;
+    border-radius: 3px;
+    background: var(--kb-page);
+    font-size: 0.9em;
+}
+.krevon-modal-card .krevon-modal-error {
+    min-height: 1.2em;
+    margin-bottom: 0.75em;
+    color: #ffa198;
+    font-size: 0.9em;
+}
+.krevon-modal-card .krevon-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5em;
+}
+.krevon-modal-card .krevon-modal-actions button {
+    padding: 0.5em 1.2em;
+    border: 1px solid var(--kb-line);
+    border-radius: 4px;
+    background: var(--kb-line);
+    color: var(--kb-text);
+    font-family: inherit;
+    font-size: 0.95em;
+    cursor: pointer;
+}
+.krevon-modal-card .krevon-modal-actions button:hover:not(:disabled) { background: #3e444d; }
+.krevon-modal-card .krevon-modal-actions button.danger {
+    border-color: #da3633;
+    background: #da3633;
+    color: #ffffff;
+}
+.krevon-modal-card .krevon-modal-actions button.danger:hover:not(:disabled) { background: #f0423f; }
+.krevon-modal-card .krevon-modal-actions button.primary {
+    border-color: #2563eb;
+    background: #2563eb;
+    color: #ffffff;
+}
+.krevon-modal-card .krevon-modal-actions button.primary:hover:not(:disabled) { background: #3b82f6; }
+.krevon-modal-card .krevon-modal-actions button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+
+/* ---- Narrow screens: tables become cards, cards lose their margin ---- */
+@media (max-width: 600px) {
+    .pure-table,
+    .pure-table tbody { display: block; width: 100%; }
+    .pure-table thead { display: none; }
+    .pure-table tr {
+        display: block;
+        margin-bottom: 1em;
+        border: 1px solid var(--kb-line);
+        border-radius: 4px;
+        background: var(--kb-field);
+    }
+    .pure-table td {
+        display: block;
+        padding: 0.6em;
+        border: none;
+        border-bottom: 1px solid var(--kb-line);
+    }
+    .pure-table td:last-child { border-bottom: none; }
+    /* With the header row hidden, each cell shows its column name. */
+    .pure-table td:before {
+        content: attr(data-label);
+        display: block;
+        margin-bottom: 0.3em;
+        color: var(--kb-accent);
+        font-size: 0.85em;
+    }
+    #schedule-table .pure-table td { white-space: normal; font-size: 0.9em; }
+
+    .pure-g { margin: 1em; padding: 1em; }
+    .pure-button { margin: 0.5em 0; }
+}

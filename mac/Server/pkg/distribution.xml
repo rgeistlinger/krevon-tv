@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  productbuild distribution for the Krevon Server .pkg (2026-12-02: the Mac
+  server ships as an installer package, not a disk image, so the app it
+  installs opens without macOS's "downloaded from the Internet" question,
+  and never runs from a translocated copy).
+
+  release-server-app.sh fills in @ARCH@ (arm64 or x86_64), @VERSION@ and
+  @BUILD@. Both packages declare both host architectures, so Installer
+  evaluates this file natively on Apple silicon (an x86_64-only file there
+  would ask to install Rosetta first); the installation check below then
+  refuses the wrong package with a message that names the right one.
+-->
+<installer-gui-script minSpecVersion="2">
+    <title>Krevon Server</title>
+    <options hostArchitectures="arm64,x86_64" customize="never" require-scripts="false" rootVolumeOnly="true"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="15.0"/>
+        </allowed-os-versions>
+    </volume-check>
+
+    <installation-check script="krevon_arch_check()"/>
+    <script><![CDATA[
+function krevon_arch_check() {
+    var appleSilicon = (system.sysctl('hw.optional.arm64') == 1);
+    var want = '@ARCH@';
+    if (want == 'x86_64' && appleSilicon) {
+        my.result.type = 'Fatal';
+        my.result.title = 'This is the Intel version';
+        my.result.message = 'This Mac has Apple silicon. Download Krevon Server for Apple silicon instead.';
+        return false;
+    }
+    if (want == 'arm64' && !appleSilicon) {
+        my.result.type = 'Fatal';
+        my.result.title = 'This is the Apple silicon version';
+        my.result.message = 'This Mac has an Intel processor. Download Krevon Server for Intel instead.';
+        return false;
+    }
+    return true;
+}
+    ]]></script>
+
+    <choices-outline>
+        <line choice="default"/>
+    </choices-outline>
+    <choice id="default" title="Krevon Server">
+        <pkg-ref id="tv.krevon.server.pkg"/>
+    </choice>
+    <pkg-ref id="tv.krevon.server.pkg" version="@VERSION@.@BUILD@" onConclusion="none">KrevonServerComponent.pkg</pkg-ref>
+
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+</installer-gui-script>

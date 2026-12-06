@@ -1,0 +1,12 @@
+# Test tools for the SERVER's packages only (with constraints-headless.txt:
+# the server image, the Mac/Windows server apps). Starlette 1.x's test
+# client wants httpx2 and warns on every test run when it only finds httpx
+# (StarletteDeprecationWarning, 2026-12-04). The player's own list
+# (requirements.txt, Starlette 0.46) keeps plain httpx from
+# requirements-dev.txt; httpx2 needs newer anyio and idna than that list
+# pins. Each at one exact version; not part of an install.
+httpx2==2.17.2
+httpcore2==2.17.2
+    # via httpx2
+truststore==0.10.5
+    # via httpx2, httpcore2

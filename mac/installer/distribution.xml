@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  productbuild distribution descriptor for the KrevonPlayer .pkg.
+
+  Wraps the pkgbuild-produced component package with installer chrome
+  (welcome / readme / license screens, install destination, system
+  requirements). The install action references KrevonPlayerComponent.pkg
+  which carries the actual app payload + post-install script.
+-->
+<installer-gui-script minSpecVersion="2">
+    <title>Krevon Player</title>
+    <!-- Explicit host arch declaration. Required when shipping a
+         hand-authored Distribution file: per `man productbuild`,
+         "On Apple Silicon, the macOS Installer will evaluate the
+         product's distribution under Rosetta 2 unless the arch key
+         includes the arm64 architecture specifier." Without this,
+         a clean Apple Silicon install with no Rosetta cache prompts
+         the user to install Rosetta before the .pkg payload even
+         unpacks — which is the bug we hit on the UTM clean-VM
+         verification pass.
+
+         Krevon Player ships as two packages, Apple silicon and Intel
+         (2026-12-02): build-pkg.sh writes this file with the one
+         architecture each is for (arm64, or x86_64) and checks it, so
+         Installer refuses the Intel package on Apple silicon instead of
+         installing an app that won't start there. -->
+    <options hostArchitectures="arm64,x86_64"/>
+
+    <!-- hostArchitectures alone does not stop the Intel package on Apple
+         silicon: with Rosetta installed, Installer evaluates it under
+         Rosetta and goes ahead. This check asks the hardware itself
+         (hw.optional.arm64 is 1 on Apple silicon, Rosetta or not, and
+         missing on Intel) and refuses the package built for the other
+         kind of Mac, saying which one to download. build-pkg.sh writes
+         the package's architecture into packageArch and checks it. -->
+    <installation-check script="krevonArchCheck()"/>
+    <script><![CDATA[
+    var packageArch = "arm64";
+    function krevonArchCheck() {
+        var appleSilicon = (system.sysctl('hw.optional.arm64') == 1);
+        if (packageArch == "x86_64" && appleSilicon) {
+            my.result.type = 'Fatal';
+            my.result.title = 'This package is for Intel Macs';
+            my.result.message = 'This Mac has Apple silicon. Download the Apple silicon (arm64) Krevon Player package instead.';
+            return false;
+        }
+        if (packageArch == "arm64" && !appleSilicon) {
+            my.result.type = 'Fatal';
+            my.result.title = 'This package is for Apple silicon Macs';
+            my.result.message = 'This Mac has an Intel processor. Download the Intel Krevon Player package instead.';
+            return false;
+        }
+        return true;
+    }
+    ]]></script>
+
+    <!-- Hosting OS gate: macOS 15 (Sequoia) and up, the app's
+         deployment target. The video engine (tools/build-engine.sh) is
+         built for macOS 15.0 too, and every bundled library says so
+         (minos 15.0). -->
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="15.0"/>
+        </allowed-os-versions>
+    </volume-check>
+
+    <!-- Single-component install (no per-feature toggle). -->
+    <choices-outline>
+        <line choice="default"/>
+    </choices-outline>
+    <choice id="default" title="Krevon Player">
+        <pkg-ref id="tv.krevon.player.pkg"/>
+    </choice>
+    <pkg-ref id="tv.krevon.player.pkg">KrevonPlayerComponent.pkg</pkg-ref>
+
+    <!-- Optional resources rendered by Installer.app: welcome page,
+         readme. We point at HTML files in installer/resources/. Lets
+         us tell the user what's about to happen + what to expect
+         (wizard will appear, ask for permissions, etc). -->
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <readme file="readme.html" mime-type="text/html"/>
+</installer-gui-script>

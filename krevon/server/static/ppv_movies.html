@@ -1,0 +1,1969 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PPV Movies - Krevon</title>
+    <script>window.Krevon_NAV = 'ppv';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <link rel="stylesheet" href="/static/krevon-web-player.css?v=portal67">
+    <style>
+        .pure-g { max-width: 1600px !important; }
+
+        #ppv-controls {
+            display: flex;
+            flex-wrap: wrap;
+            /* flex-end aligns each field group's bottom edge (input /
+               select / bare button) so the Refresh button lines up
+               with the inputs rather than floating above them. */
+            align-items: flex-end;
+            gap: 0.8em 1.2em;
+            margin-bottom: 1em;
+        }
+        #ppv-controls > div {
+            display: flex;
+            flex-direction: column;
+        }
+        #ppv-controls label {
+            color: #bbb; font-size: 0.9em;
+            margin: 0 0 0.3em 0;
+        }
+        #ppv-controls select,
+        #ppv-controls input[type="text"] {
+            background: var(--p-bg);
+            color: #eee;
+            border: 1px solid var(--p-border);
+            padding: 0.45em 0.7em;
+            border-radius: 3px;
+            font-family: inherit;
+        }
+        #ppv-controls input[type="text"] { min-width: 260px; }
+
+        #ppv-summary {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 0.8em 1em;
+            margin-bottom: 1em;
+            font-size: 0.9em;
+            color: #bbb;
+            display: flex;
+            gap: 1.6em;
+            flex-wrap: wrap;
+        }
+        /* AZURE de-pill: counts as plain mono numbers, color = meaning */
+        #ppv-summary .count-badge {
+            display: inline-block;
+            font-weight: 700;
+            font-family: monospace;
+            margin-right: 0.4em;
+        }
+        .badge-manual  { color: var(--p-accent); }
+        .badge-tmdb    { color: #6fdb6f; }
+        .badge-unmatched { color: #ff9357; }
+
+        .movie-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+            gap: 1em;
+        }
+        /* AZURE (Plex-style): posters float free — no boxed card. */
+        .movie-card {
+            background: none;
+            border: none;
+            display: flex;
+            flex-direction: column;
+        }
+        .movie-poster {
+            width: 100%;
+            aspect-ratio: 2 / 3;
+            background: var(--p-surface);
+            background-size: cover;
+            background-position: center;
+            position: relative;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .movie-rented-pill {
+            position: absolute;
+            top: 0.5em;
+            left: 0.5em;
+            background: color-mix(in srgb, var(--p-success, #2ea043) 85%, black);
+            color: #fff;
+            font-size: 0.7em;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            padding: 0.2em 0.55em;
+            border-radius: 3px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.5);
+            pointer-events: none;
+        }
+        .movie-poster.no-image {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #666;
+            font-size: 0.8em;
+            text-align: center;
+            padding: 1em;
+        }
+        .movie-meta { padding: 0.5em 0.15em 0; flex: 1; display: flex; flex-direction: column; }
+        .movie-title { color: var(--p-text); font-size: 0.92em; font-weight: 700; margin: 0 0 0.25em; line-height: 1.25; transition: color 0.12s; }
+        .movie-info-row { display: flex; justify-content: space-between; align-items: center; color: var(--p-text-muted); font-size: 0.8em; margin-bottom: 0.6em; }
+        .movie-channel { font-family: monospace; color: #61afef; }
+        .status-badge {
+            display: inline-block;
+            padding: 0.15em 0.5em;
+            border-radius: 3px;
+            font-size: 0.7em;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .movie-edit-btn {
+            margin-top: auto;
+            background: none;
+            color: var(--p-text-muted);
+            border: 1px solid var(--p-border);
+            padding: 0.4em 0.8em;
+            border-radius: 6px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 0.85em;
+            font-weight: 600;
+        }
+        .movie-edit-btn:hover { background: var(--p-surface-2); border-color: var(--p-accent); color: var(--p-accent); }
+
+        /* Movie card is clickable — opens the read-only view modal.
+           On master the explicit Edit button still routes to the
+           edit modal (it stops the click bubbling so this doesn't
+           fire twice). */
+        .movie-card { cursor: pointer; transition: transform 0.12s ease; }
+        .movie-card:hover { transform: translateY(-3px); }
+        .movie-card:hover .movie-title { color: var(--p-accent-hover); }
+
+        /* ---- View / Rent modal (read-only info + 'Rent with credit') ---- */
+        #ppv-view-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.7); z-index: 9998;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto; padding: 3em 1em;
+        }
+        #ppv-view-modal.visible { display: flex; }
+        #ppv-view-modal .modal-card {
+            background: var(--p-popover);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            border-radius: var(--p-radius-lg);
+            width: 100%; max-width: 640px;
+            padding: 1.2em 1.4em 1.4em;
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+        }
+        #ppv-view-modal .view-row {
+            display: grid;
+            grid-template-columns: 180px 1fr;
+            gap: 1.2em;
+        }
+        #ppv-view-modal .view-poster {
+            aspect-ratio: 2 / 3;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: var(--p-radius);
+            background-position: center; background-size: cover;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--p-text-faint);
+            font-size: 0.85em;
+            text-align: center;
+            padding: 0.5em;
+        }
+        #ppv-view-modal h3 {
+            margin: 0 0 0.3em 0; font-size: 1.25em; font-weight: 600;
+            color: var(--p-text);
+        }
+        #ppv-view-modal .view-meta {
+            color: var(--p-text-muted); font-size: 0.88em; margin-bottom: 0.7em;
+            display: flex; gap: 0.8em; flex-wrap: wrap;
+        }
+        #ppv-view-modal .view-meta .channel {
+            color: var(--p-accent); font-family: var(--p-font-mono);
+        }
+        #ppv-view-modal .view-desc {
+            color: var(--p-text); line-height: 1.5; font-size: 0.95em;
+            margin-bottom: 0.9em;
+            max-height: 14em; overflow-y: auto;
+        }
+        #ppv-view-modal .view-desc.empty {
+            color: var(--p-text-faint); font-style: italic;
+        }
+        #ppv-view-modal .view-actions {
+            display: flex; justify-content: space-between;
+            align-items: center; gap: 0.7em;
+            margin-top: 1em; padding-top: 0.9em;
+            border-top: 1px solid var(--p-border);
+            flex-wrap: wrap;
+        }
+        #ppv-view-modal .view-status {
+            flex: 1; color: var(--p-text-muted); font-size: 0.88em;
+        }
+        #ppv-view-modal .view-status.success { color: var(--p-success); }
+        #ppv-view-modal .view-status.error   { color: var(--p-danger); }
+        #ppv-view-modal .view-rent-btn {
+            background: var(--p-accent); color: var(--p-accent-fg);
+            border: 1px solid var(--p-accent);
+            padding: 0.55em 1.3em; border-radius: var(--p-radius);
+            font-family: inherit; font-size: 0.92em; font-weight: 600;
+            cursor: pointer;
+        }
+        #ppv-view-modal .view-rent-btn:hover:not(:disabled) { background: var(--p-accent-hover); }
+        #ppv-view-modal .view-rent-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        #ppv-view-modal .view-refund-btn {
+            background: transparent; color: var(--p-warning);
+            border: 1px solid var(--p-warning);
+            padding: 0.55em 1.3em; border-radius: var(--p-radius);
+            font-family: inherit; font-size: 0.92em; font-weight: 600;
+            cursor: pointer; font-variant-numeric: tabular-nums;
+        }
+        /* Admin-only block inside the view modal — price override +
+           force-refund. Sits between the movie details and the action
+           row. Hidden entirely on player boxes via .krevon-master-only. */
+        #ppv-view-modal .view-admin {
+            margin-top: 1em;
+            padding: 0.8em 1em;
+            background: var(--p-surface-2);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            display: flex; flex-direction: column; gap: 0.5em;
+        }
+        #ppv-view-modal .view-admin-row {
+            display: flex; flex-wrap: wrap; align-items: center;
+            gap: 0.5em;
+        }
+        #ppv-view-modal .view-admin-row label,
+        #ppv-view-modal .view-admin-row .view-admin-label {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+        }
+        #ppv-view-modal .view-admin-row .view-admin-label span {
+            color: var(--p-text);
+            margin-left: 0.3em;
+        }
+        #ppv-view-modal .view-admin-row input[type="number"] {
+            width: 4.5em;
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.3em 0.5em; font-size: 0.92em;
+            font-family: inherit;
+        }
+        #ppv-view-modal .view-admin-row button {
+            background: var(--p-surface); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.3em 0.9em; font-size: 0.85em; cursor: pointer;
+        }
+        #ppv-view-modal .view-admin-row button:hover:not(:disabled) {
+            border-color: var(--p-accent); color: var(--p-accent);
+        }
+        #ppv-view-modal .view-admin-row button:disabled {
+            opacity: 0.45; cursor: not-allowed;
+        }
+        #ppv-view-modal .view-admin-status {
+            font-size: 0.82em; color: var(--p-text-muted);
+            margin-left: auto;
+        }
+        #ppv-view-modal .view-admin-status.ok { color: var(--p-success); }
+        #ppv-view-modal .view-admin-status.err { color: var(--p-danger); }
+
+        #ppv-view-modal .view-refund-btn:hover:not(:disabled) {
+            background: color-mix(in srgb, var(--p-warning) 15%, transparent);
+        }
+        #ppv-view-modal .view-refund-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        #ppv-view-modal .view-close-btn {
+            background: transparent; color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            padding: 0.5em 1em; border-radius: var(--p-radius);
+            font-family: inherit; font-size: 0.9em; cursor: pointer;
+        }
+        #ppv-view-modal .view-close-btn:hover { background: var(--p-surface-2); }
+
+        /* Edit modal */
+        #ppv-edit-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.75);
+            z-index: 9999;
+            align-items: flex-start;
+            justify-content: center;
+            overflow-y: auto;
+            padding: 2em 1em;
+        }
+        #ppv-edit-modal.visible { display: flex; }
+        #ppv-edit-modal .modal-card {
+            background: var(--p-popover);
+            color: #eee;
+            border: 2px solid var(--p-accent);
+            border-radius: 6px;
+            width: 100%;
+            max-width: 900px;
+            padding: 1.2em 1.4em;
+            box-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+        }
+        #ppv-edit-modal h3 { margin: 0 0 0.4em; color: var(--p-accent); }
+        #ppv-edit-modal .filename-label { color: var(--p-text-muted); font-size: 0.85em; margin-bottom: 1em; font-family: monospace; word-break: break-all; }
+        #ppv-edit-modal .edit-layout {
+            display: grid;
+            grid-template-columns: 220px 1fr;
+            gap: 1.4em;
+        }
+        @media (max-width: 700px) {
+            #ppv-edit-modal .edit-layout { grid-template-columns: 1fr; }
+        }
+        #ppv-edit-modal .poster-preview {
+            aspect-ratio: 2 / 3;
+            background: var(--p-bg);
+            background-size: cover;
+            background-position: center;
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #666;
+            font-size: 0.85em;
+            text-align: center;
+            padding: 0.6em;
+        }
+        #ppv-edit-modal .field { margin-bottom: 0.9em; }
+        #ppv-edit-modal label { display: block; color: #bbb; font-size: 0.85em; margin-bottom: 0.2em; }
+        #ppv-edit-modal input[type="text"],
+        #ppv-edit-modal input[type="number"],
+        #ppv-edit-modal textarea {
+            width: 100%;
+            background: var(--p-bg);
+            color: #eee;
+            border: 1px solid var(--p-border);
+            padding: 0.5em 0.7em;
+            border-radius: 3px;
+            font-family: inherit;
+            font-size: 0.95em;
+            box-sizing: border-box;
+        }
+        #ppv-edit-modal textarea { min-height: 80px; resize: vertical; }
+
+        .tmdb-section {
+            margin-top: 0.4em;
+            padding-top: 0.8em;
+            border-top: 1px solid var(--p-border);
+        }
+        .tmdb-row { display: flex; gap: 0.5em; margin-bottom: 0.6em; align-items: stretch; }
+        .tmdb-row input { flex: 1; }
+        .tmdb-row button, #ppv-edit-modal button.primary-action {
+            background: var(--p-border);
+            color: #eee;
+            border: 1px solid #444;
+            padding: 0.45em 0.9em;
+            border-radius: 3px;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .tmdb-row button:hover { background: var(--p-accent); color: var(--p-bg); border-color: var(--p-accent); }
+
+        .tmdb-results {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+            gap: 0.5em;
+            max-height: 300px;
+            overflow-y: auto;
+            padding: 0.2em;
+        }
+        .tmdb-result-card {
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: 3px;
+            padding: 0.3em;
+            cursor: pointer;
+            text-align: center;
+            transition: border-color 0.1s, transform 0.1s;
+        }
+        .tmdb-result-card:hover { border-color: var(--p-accent); transform: translateY(-2px); }
+        .tmdb-result-card.selected { border-color: var(--p-accent); box-shadow: 0 0 0 2px rgba(124,156,255,0.3); }
+        .tmdb-result-poster {
+            width: 100%;
+            aspect-ratio: 2 / 3;
+            background: var(--p-surface);
+            background-size: cover;
+            background-position: center;
+            margin-bottom: 0.2em;
+            border-radius: 2px;
+        }
+        .tmdb-result-title { font-size: 0.7em; color: #eee; line-height: 1.1; word-break: break-word; }
+        .tmdb-result-year { font-size: 0.65em; color: var(--p-text-muted); }
+
+        .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 0.5em;
+            margin-top: 1.2em;
+            padding-top: 1em;
+            border-top: 1px solid var(--p-border);
+        }
+        .modal-actions button { padding: 0.55em 1em; }
+        .modal-actions .danger {
+            background: #4a1010;
+            color: #ff9999;
+            border-color: #7a2020;
+        }
+        .modal-actions .danger:hover { background: #6a1616; color: #ffbbbb; }
+        .modal-actions .primary {
+            background: var(--p-accent);
+            color: var(--p-bg);
+            border-color: var(--p-accent);
+            font-weight: 600;
+        }
+        .modal-actions .primary:hover { background: #ff55dd; }
+
+        #toast-message {
+            position: fixed;
+            bottom: 2em;
+            right: 2em;
+            background: #1a3a1a;
+            border: 1px solid #3a3;
+            border-left: 4px solid #3a3;
+            color: #afa;
+            padding: 0.8em 1.2em;
+            border-radius: 4px;
+            display: none;
+            z-index: 10000;
+        }
+        #toast-message.visible { display: block; }
+        #toast-message.error { background: #3a1a1a; border-color: #a33; color: #faa; }
+
+        /* Credits widget at top of page */
+        #credits-widget {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 1em 1.2em;
+            margin-bottom: 1.2em;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1em;
+            flex-wrap: wrap;
+        }
+        /* When credits are off the widget is just a thin row holding
+           the toggle — drop the framing so it reads as a page-level
+           switch rather than a card. */
+        body.krevon-ppv-credits-off #credits-widget {
+            background: transparent;
+            border-color: transparent;
+            padding: 0.3em 0;
+        }
+        #credits-widget .credits-left { display: flex; flex-direction: column; gap: 0.3em; }
+        #credits-widget .credits-value {
+            font-size: 1.6em;
+            font-weight: 600;
+            color: #eee;
+            font-family: monospace;
+        }
+        #credits-widget .credits-value .remain { color: var(--p-accent); }
+        #credits-widget .credits-value .divider { color: #555; margin: 0 0.4em; }
+        #credits-widget .credits-meta { color: var(--p-text-muted); font-size: 0.85em; }
+        #credits-widget .credits-actions { display: flex; gap: 0.5em; flex-wrap: wrap; align-items: center; }
+
+        /* Credit-related modals */
+        .admin-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.75);
+            z-index: 9999;
+            align-items: flex-start;
+            justify-content: center;
+            overflow-y: auto;
+            padding: 3em 1em;
+        }
+        .admin-modal.visible { display: flex; }
+        .admin-modal .card {
+            background: var(--p-popover);
+            color: #eee;
+            border: 2px solid var(--p-accent);
+            border-radius: 6px;
+            width: 100%;
+            max-width: 520px;
+            padding: 1.4em 1.5em;
+        }
+        .admin-modal h3 { margin: 0 0 0.4em; color: var(--p-accent); }
+        .admin-modal .field { margin-bottom: 0.9em; }
+        .admin-modal label { display: block; color: #bbb; font-size: 0.85em; margin-bottom: 0.2em; }
+        .admin-modal input[type="text"],
+        .admin-modal input[type="password"],
+        .admin-modal input[type="number"],
+        .admin-modal textarea {
+            width: 100%;
+            background: var(--p-bg);
+            color: #eee;
+            border: 1px solid var(--p-border);
+            padding: 0.5em 0.7em;
+            border-radius: 3px;
+            font-family: inherit;
+            font-size: 0.95em;
+            box-sizing: border-box;
+        }
+        .admin-modal input[type="password"],
+        .admin-modal input.pin-input {
+            letter-spacing: 0.4em;
+            font-size: 1.3em;
+            text-align: center;
+        }
+        .admin-modal .error-text { color: #ff6b6b; font-size: 0.85em; min-height: 1.2em; margin-top: 0.3em; }
+        .admin-modal .modal-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 0.5em;
+            margin-top: 0.8em;
+        }
+        .admin-modal .modal-actions button {
+            padding: 0.55em 1em;
+            background: var(--p-border);
+            color: #eee;
+            border: 1px solid #444;
+            border-radius: 3px;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .admin-modal .modal-actions button.primary {
+            background: var(--p-accent);
+            color: var(--p-bg);
+            border-color: var(--p-accent);
+            font-weight: 600;
+        }
+
+        /* History drawer */
+        #history-section {
+            display: none;
+            margin: 1.2em 0;
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 1em 1.2em;
+        }
+        #history-section.visible { display: block; }
+        #history-section h3 { margin: 0 0 0.6em; color: #eee; font-size: 1.05em; }
+        #history-section table { width: 100%; border-collapse: collapse; font-size: 0.85em; }
+        #history-section th { text-align: left; color: var(--p-text-muted); padding: 0.4em 0.6em; border-bottom: 1px solid var(--p-border); }
+        #history-section td { padding: 0.4em 0.6em; border-bottom: 1px solid #222; color: #ddd; }
+        #history-section .history-status { font-weight: 600; }
+        #history-section .history-status.kept { color: #6fdb6f; }
+        #history-section .history-status.refunded { color: #ff9357; }
+        #history-section .history-status.bonus { color: var(--p-accent); }
+        .credits-enable-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.55em;
+            color: var(--p-text);
+            font-size: 0.9em;
+            cursor: pointer;
+            user-select: none;
+        }
+        .credits-enable-toggle input {
+            position: absolute;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .credits-enable-toggle .switch {
+            position: relative;
+            display: inline-block;
+            width: 36px; height: 20px;
+            background: var(--p-surface-3, #2a3142);
+            border: 1px solid var(--p-border-strong);
+            border-radius: 999px;
+            transition: background 0.15s, border-color 0.15s;
+            flex-shrink: 0;
+        }
+        .credits-enable-toggle .switch::after {
+            content: '';
+            position: absolute;
+            top: 1px; left: 1px;
+            width: 16px; height: 16px;
+            background: var(--p-text);
+            border-radius: 50%;
+            transition: transform 0.15s, background 0.15s;
+        }
+        .credits-enable-toggle input:checked + .switch {
+            background: var(--p-accent);
+            border-color: var(--p-accent);
+        }
+        .credits-enable-toggle input:checked + .switch::after {
+            transform: translateX(16px);
+            background: #fff;
+        }
+        .credits-enable-toggle input:focus-visible + .switch {
+            box-shadow: 0 0 0 3px var(--p-accent-ring);
+        }
+        .credits-enable-toggle .label-text {
+            color: var(--p-text-muted);
+        }
+        .credits-enable-toggle input:checked ~ .label-text {
+            color: var(--p-text);
+        }
+        /* When the admin has turned credits off, hide every
+           credit-flavored affordance on the page EXCEPT the toggle
+           itself (admin needs a way to flip it back on). Also hide
+           the View History + Grant Bonus buttons inside the actions
+           row since neither is meaningful when credits are off. */
+        body.krevon-ppv-credits-off #credits-widget .credits-left,
+        body.krevon-ppv-credits-off #credits-widget .credits-actions > button,
+        body.krevon-ppv-credits-off #history-section,
+        body.krevon-ppv-credits-off .movie-rented-pill,
+        body.krevon-ppv-credits-off #view-rent-btn,
+        body.krevon-ppv-credits-off #view-refund-btn {
+            display: none !important;
+        }
+        body.krevon-ppv-credits-off #credits-widget {
+            /* Slim it down to just the toggle when credits are off. */
+            justify-content: flex-end;
+        }
+        /* Detect Chrome's autofill via animation hook: when the field
+           gets :-webkit-autofill applied, this animation fires, and
+           the JS animationstart listener clears the value. Reliable
+           because it runs synchronously with the autofill itself,
+           unlike DOMContentLoaded / setTimeout which Chrome runs
+           autofill AFTER. */
+        @keyframes krevonAutofillTrap { from { } to { } }
+        #search-input:-webkit-autofill {
+            animation-name: krevonAutofillTrap;
+            animation-duration: 1ms;
+        }
+    </style>
+</head>
+
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/krevon-web-player.js?v=portal77"></script>
+
+    <script>
+        // State
+        let allMovies = [];
+        let filteredMovies = [];
+        // Client-side pagination — matches the shape Movies + TV Shows
+        // pages use. Catalog is fetched once via /ppv/movies/all (≤ a
+        // few hundred entries for any realistic home install); we
+        // slice for render rather than refetching per page.
+        const PAGE_SIZE = 25;
+        let pageOffset = 0;
+        // Set of filenames the user has actively rented this week. Used
+        // to overlay a "Rented" badge on the matching movie cards so
+        // the library at a glance shows what's already paid for.
+        let rentedSet = new Set();
+        let currentEditMovie = null;
+        let selectedPosterUrl = null;       // TMDB poster URL picked from search results
+        let pendingUploadFile = null;       // Custom-uploaded image file
+
+        document.addEventListener('DOMContentLoaded', async function () {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <nav class="p-subnav" aria-label="Movies sections">
+                    <a href="/static/ppv_movies.html" data-feature="ppv" class="p-subnav-link active">PPV</a>
+                    <a href="/static/movies.html" class="p-subnav-link">Movies</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>Pay-per-view</h1>
+                        <!-- Master has metadata edit tools; players only see
+                             catalog + credits. Gated via body.krevon-role-* CSS. -->
+                        <p class="desc krevon-master-only">PPV catalog, credits, and metadata.</p>
+                        <p class="desc krevon-player-only">PPV catalog and credits.</p>
+                    </div>
+                </div>
+                <p class="krevon-master-only" style="color:var(--p-text-muted);margin:0 0 1.2em 0;">Edit titles, descriptions, and posters for every movie across your PPV channels.</p>
+
+                <!-- Credits widget -->
+                <div id="credits-widget">
+                    <div class="credits-left">
+                        <div class="credits-value">
+                            <span class="remain" id="credits-remaining">–</span>
+                            <span class="divider">/</span>
+                            <span id="credits-total">–</span>
+                            <span style="font-size:0.65em;color:#888;margin-left:0.5em;">remaining</span>
+                        </div>
+                        <div class="credits-meta" id="credits-meta">Loading…</div>
+                    </div>
+                    <div class="credits-actions">
+                        <button type="button" class="p-btn p-btn-outline" onclick="toggleHistoryDrawer()">View History</button>
+                        <button type="button" class="p-btn p-btn-default krevon-master-only" onclick="openBonusOrSetup()">Grant Bonus Credits</button>
+                        <label class="krevon-master-only credits-enable-toggle" title="Off = movies play free, no credits charged. Watch history is kept either way.">
+                            <input type="checkbox" id="credits-enable-checkbox" onchange="toggleCreditsEnabled(this.checked)">
+                            <span class="switch" aria-hidden="true"></span>
+                            <span class="label-text">Credits</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Purchase history drawer -->
+                <div id="history-section">
+                    <h3>Recent Activity</h3>
+                    <div id="history-content">Loading…</div>
+                </div>
+
+                <div id="ppv-controls">
+                    <div>
+                        <label for="station-filter">Channel</label>
+                        <select id="station-filter"><option value="all">All PPV channels</option></select>
+                    </div>
+                    <div class="krevon-master-only">
+                        <label for="match-filter">Match</label>
+                        <select id="match-filter">
+                            <option value="all">All</option>
+                            <option value="nfo">Manually set</option>
+                            <option value="tmdb">TMDB match</option>
+                            <option value="filename">Unmatched</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="genre-filter">Genre</label>
+                        <select id="genre-filter"><option value="all">All genres</option></select>
+                    </div>
+                    <div>
+                        <label for="search-input">Search</label>
+                        <!-- Chrome's autofill heuristic kept stuffing the
+                             user's saved login username into this Search box.
+                             Rather than the hidden-password-honeypot trick
+                             (which trips Chrome's anti-phishing and blanks
+                             the page), the JS in this file clears the field
+                             on DOMContentLoaded — see the searchInput
+                             init block. -->
+                        <input id="search-input" type="search" name="ppv-search-q" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" data-form-type="search" placeholder="Title or filename…">
+                    </div>
+                    <button id="refresh-btn" class="p-btn p-btn-outline" onclick="loadMovies()">Refresh</button>
+                    <div id="ppv-pager" style="display:flex; align-items:center; gap:0.5em; margin-left:auto;">
+                        <button id="ppv-prev" class="p-btn p-btn-outline" disabled>← Prev</button>
+                        <span id="ppv-pageinfo" style="font-size:0.9em; color:var(--p-text-muted); min-width:9em; text-align:center;"></span>
+                        <button id="ppv-next" class="p-btn p-btn-outline" disabled>Next →</button>
+                    </div>
+                </div>
+
+                <!-- TMDB / match stats are a master-only authoring view. -->
+                <div id="ppv-summary" class="krevon-master-only">
+                    <div>Total: <span id="stat-total">0</span></div>
+                    <div><span class="count-badge badge-manual" id="stat-nfo">0</span>Manual</div>
+                    <div><span class="count-badge badge-tmdb" id="stat-tmdb">0</span>TMDB</div>
+                    <div><span class="count-badge badge-unmatched" id="stat-unmatched">0</span>Unmatched</div>
+                </div>
+
+                <div id="movie-list">
+                    <div style="padding:2em;color:var(--p-text-muted);text-align:center;">Loading…</div>
+                </div>
+
+                <!-- View / Rent modal (opens when a movie card is
+                     clicked). Read-only info + a Rent button that
+                     charges one PPV credit via /ppv/credits/try-purchase.
+                     The Rent button itself is player-only — gated via
+                     .krevon-player-only so master admins never see it. -->
+                <div id="ppv-view-modal" role="dialog" aria-modal="true">
+                    <div class="modal-card">
+                        <div class="view-row">
+                            <div id="view-poster" class="view-poster">No poster</div>
+                            <div>
+                                <h3 id="view-title">Title</h3>
+                                <div class="view-meta">
+                                    <span id="view-year"></span>
+                                    <span id="view-duration"></span>
+                                    <span class="channel" id="view-channel"></span>
+                                </div>
+                                <div id="view-desc" class="view-desc empty">No description set.</div>
+                            </div>
+                        </div>
+                        <!-- Admin-only controls: per-movie price override + force refund.
+                             Sit above the action row so they read as "settings" vs
+                             "actions." Client boxes hide this whole section via
+                             .krevon-master-only. -->
+                        <div class="view-admin krevon-master-only" id="view-admin">
+                            <div class="view-admin-row">
+                                <label for="view-price-input">Rental price (credits)</label>
+                                <input type="number" id="view-price-input" min="1" step="1" value="1">
+                                <button type="button" id="view-price-save" onclick="saveCurrentMoviePrice()">Save</button>
+                                <span class="view-admin-status" id="view-price-status"></span>
+                            </div>
+                            <div class="view-admin-row">
+                                <div class="view-admin-label">
+                                    Rental status:
+                                    <span id="view-rental-state">checking…</span>
+                                </div>
+                                <button type="button" id="view-admin-refund-btn" disabled onclick="adminRefundCurrentMovie()">Refund rental</button>
+                                <span class="view-admin-status" id="view-refund-admin-status"></span>
+                            </div>
+                        </div>
+                        <div class="view-actions">
+                            <div class="view-status" id="view-status"></div>
+                            <!-- Rent + Refund buttons: visible on player AND master.
+                                 Originally master-hidden under the assumption PPV was
+                                 a TV-side experience; we now want master users to be
+                                 able to rent + stream-in-browser too, as a step toward
+                                 deprecating the client portal watch path in favor of
+                                 multi-user logins on the master. The backend
+                                 endpoints (/ppv/credits/try-purchase, /credits/refund)
+                                 don't gate on role — the ledger lives on master and
+                                 is the single source of truth either way. -->
+                            <button type="button" class="view-rent-btn" id="view-rent-btn" onclick="rentCurrentMovie()">Rent with 1 credit</button>
+                            <button type="button" class="view-refund-btn" id="view-refund-btn" onclick="refundCurrentMovie()" style="display:none;">Refund</button>
+                            <!-- Browser-stream button: visible whenever the user has an
+                                 active rental for this movie this week, regardless of
+                                 player vs master role (anyone with a rented credit can
+                                 watch in their browser). Shown by enterRefundMode and
+                                 the post-load rented-state refresh. -->
+                            <button type="button" class="view-stream-btn" id="view-stream-btn" onclick="streamCurrentMovieInBrowser()" style="display:none; background:var(--p-accent); color:#fff; border:0; padding:0.55em 1em; border-radius:6px; font-weight:600; cursor:pointer;">▶ Stream in browser</button>
+                            <button type="button" class="view-close-btn" onclick="closeViewModal()">Close</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Edit modal -->
+                <div id="ppv-edit-modal" role="dialog" aria-modal="true">
+                    <div class="modal-card">
+                        <h3 id="modal-title">Edit Movie</h3>
+                        <div class="filename-label" id="modal-filename"></div>
+                        <div class="edit-layout">
+                            <div>
+                                <div class="poster-preview" id="modal-poster">No poster</div>
+                                <div style="margin-top:0.6em;">
+                                    <label for="upload-poster" style="font-size:0.8em;">Upload custom poster</label>
+                                    <input id="upload-poster" type="file" accept="image/jpeg,image/png" style="width:100%;font-size:0.8em;">
+                                </div>
+                            </div>
+                            <div>
+                                <div class="field">
+                                    <label for="field-title">Title</label>
+                                    <input id="field-title" type="text" autocomplete="off">
+                                </div>
+                                <div class="field">
+                                    <label for="field-year">Year (or release info)</label>
+                                    <input id="field-year" type="text" autocomplete="off">
+                                </div>
+                                <div class="field">
+                                    <label for="field-description">Description</label>
+                                    <textarea id="field-description"></textarea>
+                                </div>
+
+                                <div class="tmdb-section">
+                                    <label>Re-search TMDB</label>
+                                    <div class="tmdb-row">
+                                        <input id="tmdb-query" type="text" placeholder="e.g. The Matrix">
+                                        <button type="button" onclick="runTmdbSearch()">Search</button>
+                                    </div>
+                                    <div class="tmdb-results" id="tmdb-results"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="modal-actions">
+                            <button type="button" class="danger" onclick="resetToAutoMatch()">Reset to auto-match</button>
+                            <button type="button" onclick="closeModal()">Cancel</button>
+                            <button type="button" id="ppv-meta-save-btn" class="primary" onclick="saveMetadata()">Save</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Set PIN modal (first-time or change) -->
+                <div id="set-pin-modal" class="admin-modal" role="dialog" aria-modal="true">
+                    <div class="card">
+                        <h3 id="set-pin-title">Set Admin PIN</h3>
+                        <p style="color:#bbb;font-size:0.9em;margin-top:0;" id="set-pin-subtitle">Choose a 4-digit PIN that will be required to grant bonus credits.</p>
+                        <div class="field" id="set-pin-current-wrap" style="display:none;">
+                            <label for="set-pin-current">Current PIN</label>
+                            <input id="set-pin-current" class="pin-input" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="set-pin-new">New PIN (4 digits)</label>
+                            <input id="set-pin-new" class="pin-input" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="set-pin-confirm">Confirm PIN</label>
+                            <input id="set-pin-confirm" class="pin-input" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+                        </div>
+                        <div class="error-text" id="set-pin-error"></div>
+                        <div class="modal-actions">
+                            <button type="button" onclick="closeSetPinModal()">Cancel</button>
+                            <button type="button" class="primary" onclick="submitSetPin()">Save PIN</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Grant bonus modal -->
+                <div id="bonus-modal" class="admin-modal" role="dialog" aria-modal="true">
+                    <div class="card">
+                        <h3>Grant Bonus Credits</h3>
+                        <p style="color:#bbb;font-size:0.9em;margin-top:0;">Add (or remove) credits for the current week. Must enter the admin PIN.</p>
+                        <div class="field">
+                            <label for="bonus-pin">Admin PIN</label>
+                            <input id="bonus-pin" class="pin-input" type="password" inputmode="numeric" maxlength="4" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="bonus-amount">Amount (1 to 99, negative to revoke)</label>
+                            <input id="bonus-amount" type="number" value="1" min="-99" max="99">
+                        </div>
+                        <div class="field">
+                            <label for="bonus-note">Note (optional)</label>
+                            <input id="bonus-note" type="text" placeholder="e.g. birthday bonus">
+                        </div>
+                        <div class="error-text" id="bonus-error"></div>
+                        <div class="modal-actions">
+                            <button type="button" onclick="closeBonusModal()">Cancel</button>
+                            <button type="button" class="primary" onclick="submitBonus()">Grant</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="toast-message"></div>
+            `;
+
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('PPV Movies', content);
+
+            document.getElementById('station-filter').addEventListener('change', applyFilters);
+            document.getElementById('match-filter').addEventListener('change', applyFilters);
+            document.getElementById('genre-filter').addEventListener('change', applyFilters);
+
+            // Pager controls.
+            document.getElementById('ppv-prev').addEventListener('click', () => {
+                if (pageOffset >= PAGE_SIZE) {
+                    pageOffset -= PAGE_SIZE;
+                    renderMovies();
+                }
+            });
+            document.getElementById('ppv-next').addEventListener('click', () => {
+                if (pageOffset + PAGE_SIZE < filteredMovies.length) {
+                    pageOffset += PAGE_SIZE;
+                    renderMovies();
+                }
+            });
+            // Chrome ignores autocomplete=off on Search-labeled text inputs
+            // and stuffs the user's saved login username in here, then fires
+            // a synthetic `input` event so applyFilters tries to "find a
+            // movie" matching the username. Setting value=''+setTimeout
+            // races and loses. The reliable hook is the :-webkit-autofill
+            // CSS pseudo-class, which we wired to a 1ms animation above;
+            // that animation's `animationstart` event fires synchronously
+            // with the autofill, so we can clear before any input
+            // listener notices.
+            const _searchInput = document.getElementById('search-input');
+            _searchInput.addEventListener('animationstart', (e) => {
+                if (e.animationName === 'krevonAutofillTrap') {
+                    _searchInput.value = '';
+                }
+            });
+            _searchInput.value = '';
+            // Belt-and-suspenders: if the input event arrives while the
+            // field is still :-webkit-autofill'd (i.e., Chrome refilled
+            // after we cleared once), wipe again and DON'T propagate to
+            // applyFilters — otherwise we run the username as a search
+            // query and the movie list empties.
+            _searchInput.addEventListener('input', (ev) => {
+                if (_searchInput.matches(':-webkit-autofill')) {
+                    _searchInput.value = '';
+                    return;
+                }
+                applyFilters();
+            });
+            document.getElementById('upload-poster').addEventListener('change', onUploadSelected);
+
+            // View modal: backdrop click + Escape close.
+            const viewModal = document.getElementById('ppv-view-modal');
+            if (viewModal) {
+                viewModal.addEventListener('click', (e) => {
+                    if (e.target === viewModal) closeViewModal();
+                });
+            }
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && viewModal && viewModal.classList.contains('visible')) {
+                    closeViewModal();
+                }
+            });
+
+            await Promise.all([loadMovies(), loadCredits()]);
+        });
+
+        // ---------- Credits widget + admin modals ----------
+
+        let creditsStatus = null;
+
+        async function loadCredits() {
+            try {
+                const s = await window.krevonApi.get('ppv/credits/status');
+                creditsStatus = s;
+                const enabled = s.enabled !== false;
+                document.body.classList.toggle('krevon-ppv-credits-off', !enabled);
+                const toggle = document.getElementById('credits-enable-checkbox');
+                if (toggle) toggle.checked = enabled;
+                document.getElementById('credits-remaining').textContent = s.remaining;
+                document.getElementById('credits-total').textContent = s.total_allowance;
+                const resetAt = s.week_ends_at ? new Date(s.week_ends_at) : null;
+                const resetStr = resetAt ? resetAt.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric' }) : '—';
+                const bonusNote = s.bonus_total ? ` • Bonus ${s.bonus_total > 0 ? '+' : ''}${s.bonus_total}` : '';
+                const pinNote = s.pin_configured ? '' : ' • No PIN set';
+                document.getElementById('credits-meta').textContent = `Resets ${resetStr}${bonusNote}${pinNote}`;
+            } catch (e) {
+                console.error('Credits status failed', e);
+                document.getElementById('credits-meta').textContent = 'Failed to load credits status';
+            }
+        }
+
+        async function toggleCreditsEnabled(enabled) {
+            const toggle = document.getElementById('credits-enable-checkbox');
+            try {
+                await window.krevonApi.post('ppv/credits/settings', { enabled });
+                // Refresh status so every surface (body class, rent
+                // button visibility, card badges) picks up the new
+                // state from the authoritative response.
+                await loadCredits();
+                if (!enabled) {
+                    // Badges are driven off rentedSet at render time;
+                    // rerender so they disappear without a reload.
+                    renderMovies();
+                } else {
+                    // Turning credits back on: refresh rented set so
+                    // any existing purchases re-badge correctly.
+                    await refreshRentedSet();
+                    renderMovies();
+                }
+            } catch (e) {
+                if (toggle) toggle.checked = !enabled; // revert
+                alert('Failed to update credits setting: ' + ((e && e.detail) || e));
+            }
+        }
+        function openBonusOrSetup() {
+            if (!creditsStatus) return;
+            if (!creditsStatus.pin_configured) {
+                openSetPinModal({ firstTime: true });
+            } else {
+                openBonusModal();
+            }
+        }
+
+        // Set PIN modal
+        function openSetPinModal({ firstTime }) {
+            document.getElementById('set-pin-title').textContent = firstTime ? 'Set Admin PIN' : 'Change Admin PIN';
+            document.getElementById('set-pin-subtitle').textContent = firstTime
+                ? 'Choose a 4-digit PIN that will be required to grant bonus credits.'
+                : 'Enter your current PIN, then choose a new one.';
+            document.getElementById('set-pin-current-wrap').style.display = firstTime ? 'none' : '';
+            document.getElementById('set-pin-current').value = '';
+            document.getElementById('set-pin-new').value = '';
+            document.getElementById('set-pin-confirm').value = '';
+            document.getElementById('set-pin-error').textContent = '';
+            document.getElementById('set-pin-modal').classList.add('visible');
+            setTimeout(() => document.getElementById(firstTime ? 'set-pin-new' : 'set-pin-current').focus(), 30);
+        }
+
+        function closeSetPinModal() {
+            document.getElementById('set-pin-modal').classList.remove('visible');
+        }
+
+        async function submitSetPin() {
+            const current = document.getElementById('set-pin-current').value;
+            const newPin = document.getElementById('set-pin-new').value;
+            const confirmPin = document.getElementById('set-pin-confirm').value;
+            const err = document.getElementById('set-pin-error');
+            err.textContent = '';
+
+            if (!/^\d{4}$/.test(newPin)) {
+                err.textContent = 'New PIN must be exactly 4 digits.';
+                return;
+            }
+            if (newPin !== confirmPin) {
+                err.textContent = 'PINs do not match.';
+                return;
+            }
+
+            try {
+                const body = { new_pin: newPin };
+                if (creditsStatus && creditsStatus.pin_configured) body.current_pin = current;
+                const resp = await fetch('/ppv/credits/pin', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                if (!resp.ok) {
+                    const j = await resp.json().catch(() => ({}));
+                    err.textContent = j.detail || `HTTP ${resp.status}`;
+                    return;
+                }
+                closeSetPinModal();
+                await loadCredits();
+                toast('PIN saved');
+                // If the user opened this via the Grant flow, now let them grant.
+                openBonusModal();
+            } catch (e) {
+                err.textContent = e.message || String(e);
+            }
+        }
+
+        // Grant bonus modal
+        function openBonusModal() {
+            document.getElementById('bonus-pin').value = '';
+            document.getElementById('bonus-amount').value = '1';
+            document.getElementById('bonus-note').value = '';
+            document.getElementById('bonus-error').textContent = '';
+            document.getElementById('bonus-modal').classList.add('visible');
+            setTimeout(() => document.getElementById('bonus-pin').focus(), 30);
+        }
+
+        function closeBonusModal() {
+            document.getElementById('bonus-modal').classList.remove('visible');
+        }
+
+        async function submitBonus() {
+            const pin = document.getElementById('bonus-pin').value;
+            const amount = parseInt(document.getElementById('bonus-amount').value, 10);
+            const note = document.getElementById('bonus-note').value.trim();
+            const err = document.getElementById('bonus-error');
+            err.textContent = '';
+
+            if (!/^\d{4}$/.test(pin)) {
+                err.textContent = 'PIN must be exactly 4 digits.';
+                return;
+            }
+            if (!Number.isInteger(amount) || amount === 0 || Math.abs(amount) > 99) {
+                err.textContent = 'Amount must be between -99 and 99, non-zero.';
+                return;
+            }
+
+            try {
+                const resp = await fetch('/ppv/credits/bonus', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pin, amount, note: note || null }),
+                });
+                if (!resp.ok) {
+                    const j = await resp.json().catch(() => ({}));
+                    err.textContent = j.detail || `HTTP ${resp.status}`;
+                    return;
+                }
+                closeBonusModal();
+                await loadCredits();
+                toast(`Granted ${amount > 0 ? '+' : ''}${amount} credit${Math.abs(amount) === 1 ? '' : 's'}`);
+                // Refresh history drawer if open
+                if (document.getElementById('history-section').classList.contains('visible')) {
+                    renderHistoryContent();
+                }
+            } catch (e) {
+                err.textContent = e.message || String(e);
+            }
+        }
+
+        // History drawer
+        async function toggleHistoryDrawer() {
+            const section = document.getElementById('history-section');
+            const willShow = !section.classList.contains('visible');
+            section.classList.toggle('visible');
+            if (willShow) {
+                renderHistoryContent();
+            }
+        }
+
+        async function renderHistoryContent() {
+            const container = document.getElementById('history-content');
+            container.innerHTML = 'Loading…';
+            try {
+                const data = await window.krevonApi.get('ppv/credits/history?limit=50');
+                const entries = (data && data.entries) || [];
+                if (entries.length === 0) {
+                    container.innerHTML = '<div style="color:var(--p-text-muted);">No activity yet this period.</div>';
+                    return;
+                }
+                const rows = entries.map(e => {
+                    const ts = e.timestamp ? new Date(e.timestamp).toLocaleString() : '—';
+                    let label = '';
+                    let statusClass = '';
+                    if (e.type === 'bonus') {
+                        label = `Bonus ${e.amount > 0 ? '+' : ''}${e.amount}` + (e.note ? ` — ${e.note}` : '');
+                        statusClass = 'bonus';
+                    } else {
+                        label = e.filename || '';
+                        statusClass = e.status;
+                    }
+                    const status = e.type === 'bonus'
+                        ? 'BONUS'
+                        : (e.status === 'refunded' ? 'REFUNDED' : 'KEPT');
+                    return `
+                        <tr>
+                            <td style="white-space:nowrap;color:var(--p-text-muted);">${escapeHtml(ts)}</td>
+                            <td>${escapeHtml(label)}</td>
+                            <td class="history-status ${statusClass}">${status}</td>
+                            <td style="color:var(--p-text-muted);">${escapeHtml(e.week_key || '')}</td>
+                        </tr>
+                    `;
+                }).join('');
+                container.innerHTML = `
+                    <table>
+                        <thead>
+                            <tr><th>When</th><th>Item</th><th>Status</th><th>Week</th></tr>
+                        </thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                `;
+            } catch (e) {
+                container.innerHTML = `<div style="color:#faa;">Failed to load history: ${escapeHtml(e.message || String(e))}</div>`;
+            }
+        }
+
+        async function loadMovies() {
+            const list = document.getElementById('movie-list');
+            list.innerHTML = '<div style="padding:2em;color:var(--p-text-muted);text-align:center;">Loading…</div>';
+            try {
+                const [data, _] = await Promise.all([
+                    window.krevonApi.get('ppv/movies/all'),
+                    refreshRentedSet(),
+                ]);
+                allMovies = data.movies || [];
+                populateStationFilter();
+                populateGenreFilter();
+                applyFilters();
+            } catch (e) {
+                list.innerHTML = `<div style="padding:1em;color:#faa;">Failed to load: ${escapeHtml(e.message || String(e))}</div>`;
+            }
+        }
+
+        // Pull the current rented-set from master and keep rentedSet
+        // in sync. Safe to call concurrently with loadMovies; if it
+        // fails, badges just stay stale until the next call.
+        async function refreshRentedSet() {
+            try {
+                const resp = await window.krevonApi.get('ppv/credits/rented');
+                const names = Array.isArray(resp && resp.filenames) ? resp.filenames : [];
+                rentedSet = new Set(names);
+            } catch (e) {
+                // leave rentedSet as-is
+            }
+        }
+
+        function populateStationFilter() {
+            const select = document.getElementById('station-filter');
+            const prev = select.value;
+            const seen = new Map();
+            allMovies.forEach(m => {
+                if (!seen.has(m.channel_number)) {
+                    seen.set(m.channel_number, m.network_name);
+                }
+            });
+            const sorted = [...seen.entries()].sort((a, b) => a[0] - b[0]);
+            select.innerHTML = '<option value="all">All PPV channels</option>'
+                + sorted.map(([num, name]) => `<option value="${num}">${escapeHtml(name)} (${num})</option>`).join('');
+            if (prev && select.querySelector(`option[value="${prev}"]`)) {
+                select.value = prev;
+            }
+        }
+
+        // Build the Genre dropdown from the genres actually present in
+        // the catalog (union across all movies), alphabetised. Keeps
+        // the list honest — only genres you actually have show up.
+        function populateGenreFilter() {
+            const select = document.getElementById('genre-filter');
+            if (!select) return;
+            const prev = select.value;
+            const set = new Set();
+            allMovies.forEach(m => (m.genres || []).forEach(g => g && set.add(g)));
+            const sorted = [...set].sort((a, b) => a.localeCompare(b));
+            select.innerHTML = '<option value="all">All genres</option>'
+                + sorted.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
+            if (prev && select.querySelector(`option[value="${CSS.escape(prev)}"]`)) {
+                select.value = prev;
+            }
+        }
+
+        function applyFilters() {
+            const chFilter = document.getElementById('station-filter').value;
+            const matchFilter = document.getElementById('match-filter').value;
+            const genreFilter = document.getElementById('genre-filter').value;
+            const query = document.getElementById('search-input').value.toLowerCase().trim();
+
+            filteredMovies = allMovies.filter(m => {
+                if (chFilter !== 'all' && String(m.channel_number) !== chFilter) return false;
+                if (matchFilter !== 'all' && m.match_source !== matchFilter) return false;
+                if (genreFilter !== 'all' && !(m.genres || []).includes(genreFilter)) return false;
+                if (query) {
+                    const title = (m.nfo && m.nfo.title || '').toLowerCase();
+                    const filename = m.filename.toLowerCase();
+                    if (!title.includes(query) && !filename.includes(query)) return false;
+                }
+                return true;
+            });
+
+            // Reset to first page whenever the filter result set
+            // changes — otherwise toggling a filter could leave us on
+            // a page that no longer exists (e.g. page 4 of 5 unfiltered,
+            // then filter down to 12 results → page 4 is empty).
+            pageOffset = 0;
+
+            renderSummary();
+            renderMovies();
+        }
+
+        function updatePager() {
+            const total = filteredMovies.length;
+            const info = document.getElementById('ppv-pageinfo');
+            const prev = document.getElementById('ppv-prev');
+            const next = document.getElementById('ppv-next');
+            if (total === 0) {
+                info.textContent = '';
+                prev.disabled = true;
+                next.disabled = true;
+                return;
+            }
+            const startHuman = pageOffset + 1;
+            const endHuman = Math.min(pageOffset + PAGE_SIZE, total);
+            info.textContent = `${startHuman}–${endHuman} of ${total}`;
+            prev.disabled = pageOffset === 0;
+            next.disabled = pageOffset + PAGE_SIZE >= total;
+        }
+
+        function renderSummary() {
+            const stats = { total: filteredMovies.length, nfo: 0, tmdb: 0, filename: 0 };
+            filteredMovies.forEach(m => { stats[m.match_source] = (stats[m.match_source] || 0) + 1; });
+            document.getElementById('stat-total').textContent = stats.total;
+            document.getElementById('stat-nfo').textContent = stats.nfo;
+            document.getElementById('stat-tmdb').textContent = stats.tmdb;
+            document.getElementById('stat-unmatched').textContent = stats.filename;
+        }
+
+        function renderMovies() {
+            const list = document.getElementById('movie-list');
+            updatePager();
+            if (filteredMovies.length === 0) {
+                list.innerHTML = '<div style="padding:2em;color:var(--p-text-muted);text-align:center;">No movies found.</div>';
+                return;
+            }
+            // Slice for the current page. We pass the ABSOLUTE index
+            // (idx) into onclick handlers so click → openViewModal(idx)
+            // still resolves against filteredMovies regardless of which
+            // page we're viewing.
+            const pageStart = pageOffset;
+            const pageEnd = Math.min(pageOffset + PAGE_SIZE, filteredMovies.length);
+            const visible = filteredMovies.slice(pageStart, pageEnd);
+            // The PPV channel a movie is on, only where there is more than
+            // one to tell apart: with one PPV channel the same "#3" sat on
+            // every card and read like a rank (2026-12-04).
+            const severalPpv = new Set(allMovies.map(m => m.channel_number)).size > 1;
+            const cards = visible.map((m, i) => {
+                const idx = pageStart + i;
+                const title = m.nfo && m.nfo.title ? m.nfo.title : m.filename;
+                const year = m.nfo && m.nfo.info ? m.nfo.info : '';
+                const badge = matchBadge(m.match_source);
+                // Don't inline a CSS url() string — a poster URL with
+                // ' or ); could close the CSS function and inject
+                // additional declarations (CSS-injection exfil). Stash
+                // the URL on data-bg and let the post-render loop set
+                // .style.backgroundImage via the DOM (which treats the
+                // value as a literal, no CSS parsing).
+                const rentedPill = rentedSet.has(m.filename)
+                    ? `<div class="movie-rented-pill">Rented</div>` : '';
+                const poster = m.image_url
+                    ? `<div class="movie-poster" data-bg="${escapeAttr(m.image_url)}">${rentedPill}</div>`
+                    : `<div class="movie-poster no-image">No poster${rentedPill}</div>`;
+                return `
+                    <div class="movie-card" onclick="openViewModal(${idx})">
+                        ${poster}
+                        <div class="movie-meta">
+                            <div class="movie-title" title="${escapeAttr(title)}">${escapeHtml(title)}</div>
+                            <div class="movie-info-row">
+                                <span>${escapeHtml(year)}</span>
+                                ${severalPpv ? `<span class="movie-channel" title="${escapeAttr(m.network_name || '')}">Ch ${m.channel_number}</span>` : ''}
+                            </div>
+                            <div style="margin-bottom:0.5em;">${badge}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            list.innerHTML = `<div class="movie-grid">${cards}</div>`;
+            // Wire up the data-bg → backgroundImage assignments
+            // post-insert so URLs go through the DOM API, never CSS.
+            list.querySelectorAll('.movie-poster[data-bg]').forEach(el => {
+                const u = el.getAttribute('data-bg');
+                if (u) el.style.backgroundImage = `url("${u.replace(/"/g, '%22')}")`;
+            });
+        }
+
+        function matchBadge(source) {
+            if (source === 'nfo') return '<span class="status-badge badge-manual">Manual</span>';
+            if (source === 'tmdb') return '<span class="status-badge badge-tmdb">TMDB</span>';
+            return '<span class="status-badge badge-unmatched">Unmatched</span>';
+        }
+
+        // ---- View / Rent modal ----
+        //
+        // Read-only info + a one-click Rent button. Players call
+        // /ppv/credits/try-purchase (which is the same endpoint the
+        // on-screen TV flow uses), so credits stay in sync across
+        // master, the TV, and this modal.
+        //
+        // currentViewMovie is stashed so rentCurrentMovie() can read
+        // filename + channel after the user clicks Rent.
+        let currentViewMovie = null;
+        // Per-modal-open countdown state. Cleared on close / refund /
+        // expiry. seconds_left comes from master (/ppv/credits/rented
+        // `purchases` array) so the window reflects the authoritative
+        // purchased_at, not a client-side Date.now() at click time.
+        let refundTimerId = null;
+        let refundDeadline = 0;
+        function fmtCountdown(seconds) {
+            const s = Math.max(0, Math.floor(seconds));
+            const m = Math.floor(s / 60);
+            const r = s % 60;
+            return `${m}:${String(r).padStart(2, '0')}`;
+        }
+        function stopRefundTimer() {
+            if (refundTimerId) { clearInterval(refundTimerId); refundTimerId = null; }
+        }
+        function enterRefundMode(secondsLeft) {
+            const rentBtn = document.getElementById('view-rent-btn');
+            const refundBtn = document.getElementById('view-refund-btn');
+            const streamBtn = document.getElementById('view-stream-btn');
+            rentBtn.style.display = 'none';
+            refundBtn.style.display = '';
+            refundBtn.disabled = false;
+            // Browser-stream available the moment the rental is on
+            // the books — refund window is irrelevant to streamability.
+            if (streamBtn) streamBtn.style.display = '';
+            refundDeadline = Date.now() + (secondsLeft * 1000);
+            const tick = () => {
+                const left = (refundDeadline - Date.now()) / 1000;
+                if (left <= 0) {
+                    stopRefundTimer();
+                    refundBtn.disabled = true;
+                    refundBtn.textContent = 'Refund window closed';
+                    return;
+                }
+                refundBtn.textContent = `Refund (${fmtCountdown(left)})`;
+            };
+            tick();
+            stopRefundTimer();
+            refundTimerId = setInterval(tick, 1000);
+        }
+        function enterRentMode() {
+            const rentBtn = document.getElementById('view-rent-btn');
+            const refundBtn = document.getElementById('view-refund-btn');
+            const streamBtn = document.getElementById('view-stream-btn');
+            stopRefundTimer();
+            refundBtn.style.display = 'none';
+            rentBtn.style.display = '';
+            rentBtn.disabled = false;
+            rentBtn.textContent = 'Rent with 1 credit';
+            if (streamBtn) streamBtn.style.display = 'none';
+        }
+        function openViewModal(idx) {
+            const m = filteredMovies[idx];
+            if (!m) return;
+            currentViewMovie = m;
+            const title = (m.nfo && m.nfo.title) || m.filename;
+            const year  = (m.nfo && m.nfo.info) || '';
+            const desc  = (m.nfo && m.nfo.description) || '';
+            const posterBox = document.getElementById('view-poster');
+            if (m.image_url) {
+                posterBox.style.backgroundImage = `url("${m.image_url.replace(/"/g, '%22')}")`;
+                posterBox.textContent = '';
+            } else {
+                posterBox.style.backgroundImage = '';
+                posterBox.textContent = 'No poster';
+            }
+            document.getElementById('view-title').textContent = title;
+            document.getElementById('view-year').textContent = year;
+            document.getElementById('view-channel').textContent = `Channel ${m.channel_number}`;
+            const durEl = document.getElementById('view-duration');
+            if (m.duration && typeof m.duration === 'number') {
+                const mins = Math.round(m.duration / 60);
+                durEl.textContent = `${mins} min`;
+            } else {
+                durEl.textContent = '';
+            }
+            const descEl = document.getElementById('view-desc');
+            if (desc) {
+                descEl.textContent = desc;
+                descEl.classList.remove('empty');
+            } else {
+                descEl.textContent = 'No description set.';
+                descEl.classList.add('empty');
+            }
+            const status = document.getElementById('view-status');
+            status.textContent = '';
+            status.className = 'view-status';
+            enterRentMode();
+            // Hydrate admin panel: price input + rental-status hint.
+            // Master-only (hidden on player via CSS); fine to compute
+            // for everyone — reads are cheap.
+            const priceInput = document.getElementById('view-price-input');
+            if (priceInput) {
+                priceInput.value = (m.credits_cost != null ? m.credits_cost : 1);
+                priceInput.disabled = (m.entry_id == null);
+            }
+            const priceSave = document.getElementById('view-price-save');
+            if (priceSave) priceSave.disabled = (m.entry_id == null);
+            const priceStatus = document.getElementById('view-price-status');
+            if (priceStatus) { priceStatus.textContent = ''; priceStatus.className = 'view-admin-status'; }
+            const rentalStateEl = document.getElementById('view-rental-state');
+            if (rentalStateEl) rentalStateEl.textContent = m.rented ? 'rented this week' : 'not currently rented';
+            const refundAdminBtn = document.getElementById('view-admin-refund-btn');
+            if (refundAdminBtn) { refundAdminBtn.disabled = !m.rented; refundAdminBtn.textContent = 'Refund rental'; }
+            const refundAdminStatus = document.getElementById('view-refund-admin-status');
+            if (refundAdminStatus) { refundAdminStatus.textContent = ''; refundAdminStatus.className = 'view-admin-status'; }
+            // Update player-only rent button text to reflect current
+            // credit price — "Rent with 2 credits" reads better than
+            // hard-coding "1 credit".
+            const rentBtn = document.getElementById('view-rent-btn');
+            if (rentBtn && m.credits_cost != null) {
+                rentBtn.textContent = `Rent with ${m.credits_cost} credit${m.credits_cost === 1 ? '' : 's'}`;
+            }
+            document.getElementById('ppv-view-modal').classList.add('visible');
+            // Ask master whether this filename is already rented and,
+            // if so, how much refund window remains. Non-blocking — the
+            // modal paints in rent mode immediately and flips to refund
+            // mode when the response lands.
+            refreshRefundStateForCurrent();
+        }
+
+        async function saveCurrentMoviePrice() {
+            const m = currentViewMovie;
+            if (!m || m.entry_id == null) return;
+            const input = document.getElementById('view-price-input');
+            const status = document.getElementById('view-price-status');
+            const btn = document.getElementById('view-price-save');
+            const price = parseInt(input.value, 10);
+            if (isNaN(price) || price < 1) {
+                status.textContent = 'Must be ≥ 1';
+                status.className = 'view-admin-status err';
+                return;
+            }
+            btn.disabled = true;
+            status.textContent = 'Saving…';
+            status.className = 'view-admin-status';
+            try {
+                await window.krevonApi.put(
+                    `ppv/library/movies/${encodeURIComponent(m.entry_id)}/ppv-price`,
+                    { price },
+                );
+                // Update local cache so re-opening reflects the new price.
+                m.credits_cost = price;
+                status.textContent = 'Saved';
+                status.className = 'view-admin-status ok';
+                // Refresh rent-button copy to match
+                const rentBtn = document.getElementById('view-rent-btn');
+                if (rentBtn) rentBtn.textContent = `Rent with ${price} credit${price === 1 ? '' : 's'}`;
+            } catch (e) {
+                status.textContent = `Failed: ${(e && (e.detail || e.message)) || e}`;
+                status.className = 'view-admin-status err';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function adminRefundCurrentMovie() {
+            const m = currentViewMovie;
+            if (!m || !m.rented) return;
+            const btn = document.getElementById('view-admin-refund-btn');
+            const status = document.getElementById('view-refund-admin-status');
+            const stateEl = document.getElementById('view-rental-state');
+            if (!confirm(`Refund "${(m.nfo && m.nfo.title) || m.filename}"?\n\nCredits will be returned to the weekly budget.`)) return;
+            btn.disabled = true;
+            status.textContent = 'Refunding…';
+            status.className = 'view-admin-status';
+            try {
+                const resp = await window.krevonApi.post(
+                    'ppv/credits/admin-refund',
+                    { filename: m.filename },
+                );
+                if (resp && resp.refunded) {
+                    m.rented = false;
+                    status.textContent = `Refunded ${resp.credits_cost || 1} credit(s)`;
+                    status.className = 'view-admin-status ok';
+                    if (stateEl) stateEl.textContent = 'not currently rented';
+                    // Drop from the rentedSet so the "Rented" pill on
+                    // the underlying card disappears without a page
+                    // refresh. Re-render the grid so every card that
+                    // reads from rentedSet picks up the change.
+                    if (typeof rentedSet !== 'undefined' && rentedSet.delete) {
+                        rentedSet.delete(m.filename);
+                    }
+                    if (typeof renderMovies === 'function') renderMovies();
+                    // Push a fresh credit snapshot so the weekly-budget
+                    // badge + history table reflect the returned credit
+                    // without a reload.
+                    if (typeof loadCredits === 'function') loadCredits();
+                } else {
+                    status.textContent = resp && resp.reason === 'not_rented_this_week'
+                        ? 'Not rented — nothing to refund.'
+                        : 'Refund declined.';
+                    status.className = 'view-admin-status err';
+                }
+            } catch (e) {
+                status.textContent = `Failed: ${(e && (e.detail || e.message)) || e}`;
+                status.className = 'view-admin-status err';
+            } finally {
+                // Refund is a one-shot — leave the button disabled until
+                // the next modal open re-evaluates rental state.
+                btn.disabled = true;
+            }
+        }
+        async function refreshRefundStateForCurrent() {
+            const m = currentViewMovie;
+            if (!m) return;
+            try {
+                const resp = await window.krevonApi.get('ppv/credits/rented');
+                if (!currentViewMovie || currentViewMovie.filename !== m.filename) return;
+                const purchases = Array.isArray(resp && resp.purchases) ? resp.purchases : [];
+                const p = purchases.find(x => x && x.filename === m.filename);
+                if (p && p.refund_seconds_left > 0) {
+                    enterRefundMode(p.refund_seconds_left);
+                } else if (p) {
+                    // Rented but past grace — no refund, no re-rent charge.
+                    // Stream button still applies though.
+                    const rentBtn = document.getElementById('view-rent-btn');
+                    rentBtn.disabled = true;
+                    rentBtn.textContent = 'Rented ✓';
+                    const streamBtn = document.getElementById('view-stream-btn');
+                    if (streamBtn) streamBtn.style.display = '';
+                }
+            } catch (e) {
+                // Network blip — leave in rent mode. Master-side gate
+                // still protects against double-charge if the user clicks.
+            }
+        }
+        function closeViewModal() {
+            document.getElementById('ppv-view-modal').classList.remove('visible');
+            stopRefundTimer();
+            currentViewMovie = null;
+        }
+        async function streamCurrentMovieInBrowser() {
+            const m = currentViewMovie;
+            if (!m) return;
+            const btn = document.getElementById('view-stream-btn');
+            const status = document.getElementById('view-status');
+            const prevLabel = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Starting…';
+            status.className = 'view-status';
+            status.textContent = '';
+            try {
+                const r = await fetch('/ppv/stream/start', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({
+                        filename: m.filename,
+                        channel_number: m.channel_number || null,
+                    }),
+                });
+                const d = await r.json();
+                if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+                if (!d.token || !d.stream_url) throw new Error('server returned no stream URL');
+                // Open the shared KrevonWebPlayer overlay (C.4: same
+                // player UI as TV / Movies). The /ppv/stream/{token}/
+                // stop endpoint is hit via sendBeacon on close so the
+                // credit-ledger finalize_watch runs with the final
+                // watched_seconds without us having to manage that
+                // here.
+                //
+                // Build absolute URLs from the server's stream_url
+                // origin so player boxes (where this page is served
+                // off the player's host) still hit master directly
+                // for the HLS playlist + stop endpoint.
+                let originBase = location.origin;
+                try {
+                    originBase = new URL(d.stream_url, location.href).origin;
+                } catch (_) { /* leave as same-origin */ }
+                const stopPath = `/ppv/stream/${encodeURIComponent(d.token)}/stop`;
+                if (!window.KrevonWebPlayer || !window.KrevonWebPlayer.open) {
+                    throw new Error('Web player failed to load — reload the page and try again.');
+                }
+                window.KrevonWebPlayer.open({
+                    playlistUrl: d.stream_url,
+                    stopUrl: `${originBase}${stopPath}`,
+                    title: (m.nfo && m.nfo.title) || m.filename,
+                    showTitle: 'PPV',
+                    // Optional — m.nfo doesn't always carry runtime
+                    // but the player gracefully handles missing
+                    // duration (scrubber math falls back to the
+                    // HLS-reported value while playing).
+                    durationSeconds: (m.nfo && m.nfo.runtime_seconds) || null,
+                });
+                status.className = 'view-status success';
+                status.textContent = 'Playing.';
+                closeViewModal();
+            } catch (e) {
+                status.className = 'view-status error';
+                status.textContent = `Couldn't start stream: ${e.message || e}`;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = prevLabel;
+            }
+        }
+        async function rentCurrentMovie() {
+            const m = currentViewMovie;
+            if (!m) return;
+            const rentBtn = document.getElementById('view-rent-btn');
+            const status  = document.getElementById('view-status');
+            rentBtn.disabled = true;
+            rentBtn.textContent = 'Renting…';
+            status.textContent = '';
+            status.className = 'view-status';
+            try {
+                // Filename is the movie basename (no dir). try-purchase
+                // forwards to master when role=player, so the credit
+                // ledger on master is the single source of truth.
+                const resp = await window.krevonApi.post('ppv/credits/try-purchase', { filename: m.filename });
+                status.textContent = 'Rented — enjoy on channel ' + m.channel_number + '!';
+                status.className = 'view-status success';
+                // Refresh the credit widget so the remaining-count drops
+                // immediately, then flip to refund mode with the full
+                // grace window (we just bought it). If the master's
+                // status endpoint isn't reachable for some reason, fall
+                // back to 600s (the default grace) so the user still
+                // gets a refund affordance.
+                loadCredits();
+                rentedSet.add(m.filename);
+                renderMovies();
+                const grace = (creditsStatus && creditsStatus.grace_seconds) || 600;
+                enterRefundMode(grace);
+            } catch (e) {
+                const detail = (e && (e.detail || e.message)) || String(e);
+                // 402 = out of credits for the week (InsufficientCredits).
+                if (/insufficient|402|credit/i.test(detail)) {
+                    status.textContent = 'Out of credits for this week.';
+                } else {
+                    status.textContent = 'Rent failed: ' + detail;
+                }
+                status.className = 'view-status error';
+                rentBtn.disabled = false;
+                rentBtn.textContent = 'Rent with 1 credit';
+            }
+        }
+        async function refundCurrentMovie() {
+            const m = currentViewMovie;
+            if (!m) return;
+            const refundBtn = document.getElementById('view-refund-btn');
+            const status = document.getElementById('view-status');
+            refundBtn.disabled = true;
+            refundBtn.textContent = 'Refunding…';
+            status.textContent = '';
+            status.className = 'view-status';
+            try {
+                // watched_seconds=0 → master refunds IF purchase is still
+                // within grace. Same endpoint the on-TV finalize uses,
+                // so a portal refund and a TV early-exit refund go
+                // through the same ledger path.
+                const resp = await window.krevonApi.post('ppv/credits/finalize-watch', {
+                    filename: m.filename,
+                    watched_seconds: 0,
+                });
+                stopRefundTimer();
+                if (resp && resp.refunded) {
+                    status.textContent = 'Refunded — credit restored.';
+                    status.className = 'view-status success';
+                    refundBtn.style.display = 'none';
+                    const rentBtn = document.getElementById('view-rent-btn');
+                    rentBtn.style.display = '';
+                    rentBtn.disabled = true;
+                    rentBtn.textContent = 'Refunded ✓';
+                    loadCredits();
+                    rentedSet.delete(m.filename);
+                    renderMovies();
+                } else {
+                    // Master declined — most likely past grace or the
+                    // purchase was already finalized on the TV side.
+                    status.textContent = 'Refund window closed.';
+                    status.className = 'view-status error';
+                    refundBtn.disabled = true;
+                    refundBtn.textContent = 'Refund window closed';
+                }
+            } catch (e) {
+                const detail = (e && (e.detail || e.message)) || String(e);
+                status.textContent = 'Refund failed: ' + detail;
+                status.className = 'view-status error';
+                refundBtn.disabled = false;
+            }
+        }
+
+        // ---- Edit modal ----
+
+        function openModal(idx) {
+            const m = filteredMovies[idx];
+            if (!m) return;
+            currentEditMovie = m;
+            selectedPosterUrl = null;
+            pendingUploadFile = null;
+
+            document.getElementById('modal-title').textContent = 'Edit ' + (m.nfo && m.nfo.title || m.filename);
+            document.getElementById('modal-filename').textContent = `${m.filename}  •  channel ${m.channel_number}`;
+            document.getElementById('field-title').value = m.nfo && m.nfo.title || '';
+            document.getElementById('field-year').value = m.nfo && m.nfo.info || '';
+            document.getElementById('field-description').value = m.nfo && m.nfo.description || '';
+            document.getElementById('upload-poster').value = '';
+            updatePosterPreview(m.image_url);
+
+            // Prefill TMDB query with a cleaned filename base
+            const base = m.filename.replace(/\.[^.]+$/, '');
+            document.getElementById('tmdb-query').value = base;
+            document.getElementById('tmdb-results').innerHTML = '';
+
+            document.getElementById('ppv-edit-modal').classList.add('visible');
+        }
+
+        function closeModal() {
+            document.getElementById('ppv-edit-modal').classList.remove('visible');
+            currentEditMovie = null;
+            selectedPosterUrl = null;
+            pendingUploadFile = null;
+        }
+
+        function updatePosterPreview(url) {
+            const box = document.getElementById('modal-poster');
+            if (url) {
+                box.style.backgroundImage = `url('${url}')`;
+                box.textContent = '';
+            } else {
+                box.style.backgroundImage = '';
+                box.textContent = 'No poster';
+            }
+        }
+
+        async function runTmdbSearch() {
+            if (!currentEditMovie) return;
+            const query = document.getElementById('tmdb-query').value.trim();
+            if (!query) return;
+            const container = document.getElementById('tmdb-results');
+            container.innerHTML = '<div style="padding:0.5em;color:var(--p-text-muted);grid-column:1/-1;">Searching TMDB…</div>';
+            try {
+                const url = `ppv/${currentEditMovie.channel_number}/${encodeURIComponent(currentEditMovie.filename)}/tmdb-search`;
+                const data = await window.krevonApi.post(url, { query });
+                const results = (data && data.results) || [];
+                if (results.length === 0) {
+                    container.innerHTML = '<div style="padding:0.5em;color:var(--p-text-muted);grid-column:1/-1;">No results.</div>';
+                    return;
+                }
+                container.innerHTML = results.map((r, i) => {
+                    const year = r.release_date ? r.release_date.substring(0, 4) : '';
+                    // Same anti-CSS-injection treatment as the main
+                    // movie-card render — stash URL on data-bg, set
+                    // backgroundImage via DOM after insert.
+                    const posterAttr = r.poster_url ? ` data-bg="${escapeAttr(r.poster_url)}"` : '';
+                    return `
+                        <div class="tmdb-result-card" data-idx="${i}" onclick="selectTmdbResult(${i})">
+                            <div class="tmdb-result-poster"${posterAttr}></div>
+                            <div class="tmdb-result-title">${escapeHtml(r.title || '?')}</div>
+                            <div class="tmdb-result-year">${escapeHtml(year)}</div>
+                        </div>
+                    `;
+                }).join('');
+                container.querySelectorAll('.tmdb-result-poster[data-bg]').forEach(el => {
+                    const u = el.getAttribute('data-bg');
+                    if (u) el.style.backgroundImage = `url("${u.replace(/"/g, '%22')}")`;
+                });
+                // Stash results on the container for click-handling
+                container.dataset.results = JSON.stringify(results);
+            } catch (e) {
+                container.innerHTML = `<div style="padding:0.5em;color:#faa;grid-column:1/-1;">Search failed: ${escapeHtml(e.message || String(e))}</div>`;
+            }
+        }
+
+        function selectTmdbResult(idx) {
+            const container = document.getElementById('tmdb-results');
+            const results = JSON.parse(container.dataset.results || '[]');
+            const r = results[idx];
+            if (!r) return;
+
+            // Visual state
+            container.querySelectorAll('.tmdb-result-card').forEach(c => c.classList.remove('selected'));
+            const card = container.querySelector(`.tmdb-result-card[data-idx="${idx}"]`);
+            if (card) card.classList.add('selected');
+
+            // Apply to form
+            document.getElementById('field-title').value = r.title || '';
+            document.getElementById('field-year').value = r.release_date ? r.release_date.substring(0, 4) : '';
+            document.getElementById('field-description').value = r.overview || '';
+            selectedPosterUrl = r.poster_url || null;
+            pendingUploadFile = null; // upload overridden by TMDB pick
+            document.getElementById('upload-poster').value = '';
+            updatePosterPreview(r.poster_url);
+        }
+
+        function onUploadSelected(e) {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            pendingUploadFile = file;
+            selectedPosterUrl = null; // manual upload overrides TMDB pick
+            // Clear TMDB selection visual
+            document.querySelectorAll('.tmdb-result-card.selected').forEach(c => c.classList.remove('selected'));
+            // Preview via object URL
+            const url = URL.createObjectURL(file);
+            updatePosterPreview(url);
+        }
+
+        async function saveMetadata() {
+            await window.krevonCommon.guardedSave('ppv-meta-save-btn', async () => {
+                if (!currentEditMovie) return;
+                const title = document.getElementById('field-title').value.trim();
+                if (!title) {
+                    toast('Title is required', true);
+                    return;
+                }
+                const info = document.getElementById('field-year').value.trim();
+                const description = document.getElementById('field-description').value.trim();
+
+                const ch = currentEditMovie.channel_number;
+                const file = encodeURIComponent(currentEditMovie.filename);
+
+                try {
+                    // 1. Upload poster if user picked a file (must run BEFORE PUT so the
+                    //    PUT's download doesn't also kick in)
+                    if (pendingUploadFile) {
+                        const form = new FormData();
+                        form.append('file', pendingUploadFile);
+                        const r = await fetch(`/ppv/${ch}/${file}/upload-poster`, { method: 'POST', body: form });
+                        if (!r.ok) throw new Error(`Upload failed: HTTP ${r.status}`);
+                    }
+
+                    // 2. Save NFO (plus TMDB poster download if selectedPosterUrl set)
+                    const body = { title, info, description };
+                    if (selectedPosterUrl) body.poster_url = selectedPosterUrl;
+                    await window.krevonApi.put(`ppv/${ch}/${file}/metadata`, body);
+
+                    toast('Saved');
+                    closeModal();
+                    await loadMovies();
+                } catch (e) {
+                    console.error(e);
+                    toast('Save failed: ' + (e.message || String(e)), true);
+                }
+            });
+        }
+
+        async function resetToAutoMatch() {
+            if (!currentEditMovie) return;
+            if (!confirm('Delete the manual NFO and poster for this movie? The next scan will use TMDB auto-match.')) return;
+            const ch = currentEditMovie.channel_number;
+            const file = encodeURIComponent(currentEditMovie.filename);
+            try {
+                await window.krevonApi.delete(`ppv/${ch}/${file}/metadata`);
+                toast('Reset to auto-match');
+                closeModal();
+                await loadMovies();
+            } catch (e) {
+                toast('Reset failed: ' + (e.message || String(e)), true);
+            }
+        }
+
+        // Delegates to the portal-wide persistent toast in common.js.
+        // Banners stay until the user X's them or navigates — no auto-hide.
+        function toast(msg, isError) {
+            return window.krevonToast(msg, isError ? 'error' : 'success');
+        }
+        function escapeAttr(s) {
+            return escapeHtml(s).replace(/"/g, '&quot;');
+        }
+    </script>
+</body>
+
+</html>

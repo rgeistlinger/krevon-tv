@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<!--
+  Commercials — the Commercial Vault.
+
+  Admin-only era-aware commercial sourcing. Shows decade bucket-health,
+  queues ingest jobs (archive.org / split-a-local-recording / youtube),
+  and runs the split PREVIEW-before-land flow: split jobs stage their
+  clips here for review + in-browser playback; you commit only the
+  keepers into rotation.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Commercials - Krevon</title>
+  <script>window.Krevon_NAV = 'commercials';</script>
+  <link rel="stylesheet" href="/static/vendor/pure-min.css">
+  <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+  <style>
+    .cv-card { background: var(--p-surface); border: 1px solid var(--p-border);
+      border-radius: 6px; padding: 1.0em 1.2em; margin-bottom: 1em; max-width: 1100px; }
+    .cv-buckets { display: flex; gap: 0.6em; flex-wrap: wrap; align-items: stretch; }
+    .cv-bucket { padding: 0.55em 0.9em; border-radius: 6px; background: var(--p-bg-tint);
+      border: 1px solid var(--p-border); text-align: center; min-width: 74px; }
+    .cv-bucket .n { font-size: 1.5em; font-weight: 700; line-height: 1.1; }
+    .cv-bucket .l { font-size: 0.8em; opacity: 0.8; }
+    .cv-bucket.thin .n { color: #ff9357; }
+    .cv-bucket.unknown { opacity: 0.75; }
+    .cv-mx { width: 100%; max-width: 1000px; table-layout: fixed; border-collapse: collapse; font-size: 0.95em; }
+    .cv-mx th, .cv-mx td { padding: 0.42em 0.7em; text-align: right; }
+    .cv-mx thead th { font-weight: 500; opacity: 0.65; font-size: 0.82em; }
+    .cv-mx th.pool, .cv-mx td.pool { text-align: left; font-weight: 500; white-space: nowrap; width: 16%; }
+    .cv-mx tbody tr { border-top: 1px solid var(--p-border); }
+    .cv-mx td.v { font-weight: 600; }
+    .cv-mx td.empty { opacity: 0.28; }
+    .cv-mx td.thin { color: #ff9357; }
+    .cv-mx th.tot, .cv-mx td.tot { border-left: 1px solid var(--p-border); font-weight: 600; }
+    .cv-mx tfoot tr { border-top: 2px solid var(--p-border); opacity: 0.78; font-size: 0.92em; }
+    .cv-arc-row { display: flex; align-items: center; gap: 0.8em; padding: 0.55em 0; border-top: 1px solid var(--p-border); }
+    .cv-arc-row .meta { flex: 1; min-width: 0; }
+    .cv-arc-row .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+    .cv-arc-row a.title { color: inherit; text-decoration: none; cursor: pointer; }
+    .cv-arc-row a.title:hover { text-decoration: underline; }
+    .cv-arc-row .sub { font-size: 0.8em; opacity: 0.65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* AZURE de-pill: quiet mono text labels, no chip chrome */
+    .cv-arc-badge { font-size: 0.74em; font-weight: 600; font-family: var(--p-font-mono); white-space: nowrap; color: var(--p-text-muted); }
+    .cv-arc-badge.multi { color: #34d399; }
+    .cv-arc-badge.long { color: var(--p-accent); }
+    .cv-row { display: flex; gap: 0.7em; flex-wrap: wrap; align-items: end; margin: 0.4em 0; }
+    .cv-row label { display: flex; flex-direction: column; font-size: 0.85em; gap: 0.2em; }
+    .cv-row input, .cv-row select { padding: 0.4em; min-width: 160px; }
+    .cv-ref { min-width: 360px; }
+    table.cv-jobs { width: 100%; border-collapse: collapse; font-size: 0.9em; }
+    table.cv-jobs th, table.cv-jobs td { text-align: left; padding: 0.35em 0.5em;
+      border-bottom: 1px solid var(--p-border); }
+    /* AZURE de-pill: dot + word job states */
+    .cv-state { display: inline-flex; align-items: center; gap: 0.5em;
+      font-size: 0.85em; font-weight: 600; color: var(--p-text-muted); white-space: nowrap; }
+    .cv-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%;
+      background: currentColor; flex-shrink: 0; }
+    .cv-state.running { color: var(--p-accent); } .cv-state.done { color: var(--p-success); }
+    .cv-state.failed { color: var(--p-danger); }
+    /* Every card folds (2026-11-14): click its title. Remembered per card. */
+    .cv-card > .cv-head { cursor: pointer; user-select: none; }
+    .cv-card .cv-chev { display: inline-block; width: 1em; margin-right: 0.35em; opacity: 0.6;
+      transition: transform 0.15s ease; transform: rotate(90deg); }
+    .cv-card.collapsed .cv-chev { transform: rotate(0deg); }
+    .cv-card.collapsed > :not(.cv-head) { display: none !important; }
+    .cv-card.collapsed { padding-bottom: 0.75em; }
+    .cv-clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0.8em; }
+    .cv-clip { border: 1px solid var(--p-border); border-radius: 6px; padding: 0.5em; background: var(--p-bg-tint); }
+    .cv-clip video { width: 100%; border-radius: 4px; background: #000; }
+    .cv-clip .meta { display: flex; justify-content: space-between; align-items: center; margin-top: 0.35em; font-size: 0.88em; }
+    .cv-keepwrap { display: inline-flex; align-items: center; gap: 0.5em; }
+    .cv-muted { opacity: 0.7; font-size: 0.88em; }
+    .hd-row { display: grid; grid-template-columns: minmax(8em, 1.1fr) minmax(7em, 1fr) minmax(11em, 1.4fr) 11.5em;
+      gap: 0.6em 1em; align-items: center; padding: 0.7em 0; border-top: 1px solid var(--p-border); }
+    .hd-row:first-child { border-top: 0; }
+    .hd-row > * { min-width: 0; }   /* videos mustn't widen the row */
+    .hd-name { font-weight: 600; }
+    .hd-status { font-size: 0.82em; margin-top: 0.15em; }
+    .hd-status.now { color: var(--p-success); font-weight: 600; }
+    .hd-status.off, .hd-status.none { opacity: 0.7; }
+    .hd-edit { grid-column: 1 / -1; display: flex; gap: 0.6em; align-items: center; flex-wrap: wrap;
+      padding: 0.6em 0.8em; background: var(--p-bg-tint); border: 1px solid var(--p-border); border-radius: 6px; }
+    .hd-edit select, .hd-edit input[type=number] { font-size: 0.9em; }
+    .hd-edit input[type=number] { width: 4em; }
+    .hd-suggest { grid-column: 1 / -1; padding: 0.6em 0.8em; background: var(--p-bg-tint);
+      border: 1px solid var(--p-border); border-radius: 6px; }
+    .hd-link { background: none; border: 0; padding: 0; color: var(--p-accent); cursor: pointer; font: inherit; }
+    .hd-link:hover { text-decoration: underline; }
+    @media (max-width: 900px) { .hd-row { grid-template-columns: 1fr; } }
+    /* Canonical site toggle switch (matches livetv_settings / features). */
+    .toggle-switch { position: relative; display: inline-block; width: 50px; height: 26px; }
+    .toggle-switch input { display: none; }
+    .toggle-slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
+      background: var(--p-border); transition: .2s; border-radius: 26px; }
+    .toggle-slider:before { position: absolute; content: ""; height: 20px; width: 20px;
+      left: 3px; bottom: 3px; background: var(--p-text); transition: .2s; border-radius: 50%; }
+    .toggle-switch input:checked + .toggle-slider { background: #3fb950; }
+    .toggle-switch input:checked + .toggle-slider:before { transform: translateX(24px); background: #fff; }
+    #cv-review { display: none; }
+    /* Painless review: bulk bar + per-clip quality flags */
+    .cv-bulkbar { display: flex; align-items: center; gap: 1em; flex-wrap: wrap;
+      padding: 0.6em 0.8em; background: var(--p-bg-tint); border: 1px solid var(--p-border);
+      border-radius: 6px; }
+    .cv-keepcount { font-size: 1.05em; }
+    .cv-bulk-actions { margin-left: auto; display: flex; gap: 0.4em; }
+    /* AZURE de-pill: clip-quality flags as plain colored words */
+    .cv-flag { font-size: 0.78em; font-weight: 700; letter-spacing: 0.04em; }
+    .cv-flag.ok { color: #3fb950; }
+    .cv-flag.short { color: #f85149; }
+    .cv-flag.long { color: #e07b39; }
+    .cv-clip.cv-dim { opacity: 0.5; }
+  </style>
+</head>
+<body>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+const _jchk = (r) => { if (window.krevonAuthRedirect) krevonAuthRedirect(r.status); return r.json(); };
+const jget = (u) => fetch(u, {credentials:'same-origin'}).then(_jchk);
+const jpost = (u, b) => fetch(u, {method:'POST', credentials:'same-origin',
+  headers:{'Content-Type':'application/json'}, body: b?JSON.stringify(b):null}).then(_jchk);
+const jdel = (u) => fetch(u, {method:'DELETE', credentials:'same-origin'}).then(_jchk);
+const esc = (s) => String(s==null?'':s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const DECADES = [1960,1970,1980,1990,2000,2010];
+
+document.addEventListener('DOMContentLoaded', async () => {
+  const content = `
+    <nav class="p-subnav" aria-label="Library sections">
+      <a href="/static/library.html" class="p-subnav-link">Library</a>
+      <a href="/static/incoming.html" class="p-subnav-link">Incoming</a>
+      <a href="/static/library_health.html" class="p-subnav-link">Health</a>
+      <a href="/static/transcode.html" class="p-subnav-link">Convert</a>
+      <a href="/static/commercials.html" class="p-subnav-link active">Commercials</a>
+    </nav>
+    <div class="p-page-title"><div>
+      <h1>Commercials</h1>
+      <p class="desc">The Commercial Vault — era-tagged ad inventory for period-matched breaks. Source new commercials, see which decades are thin, and split long recordings into individual ads (review before they land).</p>
+    </div><div><button id="cv-refresh" class="pure-button">Refresh</button></div></div>
+
+    <div class="cv-card" id="cv-holidays">
+      <h2 style="margin-top:0">Holiday commercials</h2>
+      <p class="cv-muted" style="margin:0.2em 0 0.6em">A holiday ad plays <b>only</b> during its holiday's dates — never the rest of the year. Tag ads here with <b>Find likely ones</b>, or on any ad below with its <b>Occasion</b> menu. Date changes reach the TVs as each station's schedule is rebuilt.</p>
+      <div id="cv-hd-list"><span class="cv-muted">Loading…</span></div>
+    </div>
+
+    <div class="cv-card">
+      <h2 style="margin-top:0">Bucket health</h2>
+      <div id="cv-buckets" class="cv-buckets"><span class="cv-muted">Loading…</span></div>
+      <div id="cv-occasions" class="cv-buckets" style="margin-top:0.6em"></div>
+      <div style="margin-top:0.8em">
+        <button id="cv-backfill" class="pure-button" title="Re-tag every commercial's decade from its filename (manual overrides preserved).">Re-tag from filenames</button>
+        <button id="cv-cleanup" class="pure-button" title="Quarantine retired originals that no schedule references anymore (recoverable).">Clean up retired</button>
+      </div>
+    </div>
+
+    <div class="cv-card">
+      <h2 style="margin-top:0">Source new</h2>
+      <div class="cv-row">
+        <label>Source
+          <select id="cv-type">
+            <option value="archive">archive.org item</option>
+            <option value="youtube">YouTube video / playlist</option>
+            <option value="split">Split a local recording</option>
+          </select></label>
+        <label style="flex:1">Reference <input id="cv-ref" class="cv-ref" placeholder="archive.org identifier"></label>
+        <label>Decade
+          <select id="cv-decade"><option value="">Auto / from source</option>
+            ${DECADES.map(d=>`<option value="${d}">${d}s</option>`).join('')}</select></label>
+        <button id="cv-queue" class="pure-button pure-button-primary">Queue</button>
+      </div>
+      <p id="cv-hint" class="cv-muted"></p>
+    </div>
+
+    <div class="cv-card">
+      <h2 style="margin-top:0">Search archive.org</h2>
+      <p class="cv-muted" style="margin-top:0">Find commercial <em>pools</em> — multi-file items and long recordings (single short ads are hidden). Strongest for classic / pre-1970s eras. Queue one and it stages for review like any other source.</p>
+      <div class="cv-row">
+        <label style="flex:1">Search <input id="cv-arc-q" class="cv-ref" placeholder="e.g. 1950s commercials, saturday morning, vintage ads"></label>
+        <label>Force decade
+          <select id="cv-arc-decade"><option value="">Auto / from item</option>
+            ${DECADES.map(d=>`<option value="${d}">${d}s</option>`).join('')}</select></label>
+        <button id="cv-arc-search" class="pure-button pure-button-primary">Search</button>
+      </div>
+      <div id="cv-arc-results"></div>
+    </div>
+
+    <div class="cv-card">
+      <h2 style="margin-top:0">Ingest jobs</h2>
+      <table class="cv-jobs"><thead><tr><th>#</th><th>Source</th><th>Ref</th><th>State</th><th>found</th><th>added</th><th>dup</th><th></th></tr></thead>
+        <tbody id="cv-jobs"><tr><td colspan="8" class="cv-muted">Loading…</td></tr></tbody></table>
+    </div>
+
+    <div class="cv-card" id="cv-health">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5em">
+        <h2 style="margin:0">Needs a look</h2>
+        <button id="cv-health-scan" class="pure-button">Check now</button>
+      </div>
+      <p class="cv-muted" style="margin:0.4em 0">Commercials that look cut wrong — several ads in one clip, a scrap of the next ad, fragments. Nothing changes until you choose: <b>Split it</b> stages the clip in Review (scraps under 10 s are left out; the original retires once you land), <b>Cull</b> takes it out of rotation, <b>Keep as is</b> is remembered and it won't be listed again.</p>
+      <div id="cv-health-info" class="cv-muted" style="margin:0.4em 0"></div>
+      <div id="cv-health-list" class="cv-clips"></div>
+      <div style="margin-top:0.7em"><button id="cv-health-more" class="pure-button" style="display:none">Show more</button></div>
+    </div>
+
+    <div class="cv-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5em">
+        <h2 style="margin:0">Browse commercials</h2>
+        <input id="cv-browse-q" type="search" placeholder="Search brand, what it says, or file name…" style="flex:1;min-width:14em;max-width:28em">
+        <label>Decade
+          <select id="cv-browse-decade">
+            <option value="all">All</option>
+            ${DECADES.map(d=>`<option value="${d}">${d}s</option>`).join('')}
+            <option value="unknown">any-era</option>
+          </select></label>
+      </div>
+      <div id="cv-browse-info" class="cv-muted" style="margin:0.4em 0"></div>
+      <div id="cv-bulk" style="margin:0.3em 0;display:flex;gap:0.5em;align-items:center;flex-wrap:wrap">
+        <span id="cv-sel-count" class="cv-muted">0 selected</span>
+        <select id="cv-bulk-occ" style="font-size:0.85em"><option value="">— set occasion —</option><option value="__clear__">Year-round (clear)</option></select>
+        <button class="pure-button" onclick="bulkSetOccasion()">Apply to selected</button>
+        <button class="pure-button" onclick="bulkCull()">Cull selected</button>
+      </div>
+      <div id="cv-browse" class="cv-clips"></div>
+      <div style="margin-top:0.7em">
+        <button id="cv-browse-prev" class="pure-button">‹ Prev</button>
+        <button id="cv-browse-next" class="pure-button">Next ›</button>
+      </div>
+    </div>
+
+    <div class="cv-card" id="cv-review">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h2 style="margin:0">Review clips <span id="cv-review-job" class="cv-muted"></span></h2>
+        <div>
+          <button id="cv-land" class="pure-button pure-button-primary" title="Land the clips marked keep; the others stay here for another look">Land selected</button>
+          <button id="cv-landdrop" class="pure-button" title="Land the clips marked keep and discard the rest — this job is done">Land + discard rest</button>
+          <button id="cv-discard" class="pure-button">Discard all</button>
+          <button id="cv-closerev" class="pure-button">Close</button>
+        </div>
+      </div>
+      <p class="cv-muted">Clips that look like real ads (12–65s) are <b>pre-selected</b> for you; obvious fragments and over-long clips are flagged and left off. Glance, adjust if needed, then <b>Land selected</b> — the clips you didn't keep stay here for another look — or <b>Land + discard rest</b> to finish the job in one go. Nothing here is in rotation yet.</p>
+      <div class="cv-keepwrap" style="margin:0 0 0.8em">
+        <label class="toggle-switch"><input type="checkbox" id="cv-retire" checked><span class="toggle-slider"></span></label>
+        <span>Retire the original after landing <span class="cv-muted">— soft-retire: stops new scheduling, drains from existing schedules, then auto-quarantines once unreferenced</span></span>
+      </div>
+      <div id="cv-reviewbar" style="margin:0 0 0.8em"></div>
+      <div id="cv-clips" class="cv-clips"></div>
+    </div>`;
+  document.body.innerHTML = await window.krevonCommon.createPageLayout('Commercials', content);
+  initCollapsibleCards();
+
+  document.getElementById('cv-refresh').onclick = () => { loadBuckets(); loadJobs(); };
+  document.getElementById('cv-backfill').onclick = async () => {
+    await jpost('/admin/commercials/backfill'); loadBuckets();
+  };
+  document.getElementById('cv-cleanup').onclick = async () => {
+    const r = await jpost('/admin/commercials/cleanup-retired');
+    const res = r.result || {};
+    krevonToast(`Checked ${res.checked||0} retired — quarantined ${(res.quarantined||[]).length}`,
+                {detail: `${res.still_referenced||0} still in schedules (kept).`});
+    loadBuckets();
+  };
+  document.getElementById('cv-type').onchange = updateHint;
+  document.getElementById('cv-queue').onclick = queue;
+  document.getElementById('cv-arc-search').onclick = archiveSearch;
+  document.getElementById('cv-arc-q').addEventListener('keydown', e => { if (e.key === 'Enter') archiveSearch(); });
+  document.getElementById('cv-closerev').onclick = () => { document.getElementById('cv-review').style.display='none'; };
+  document.getElementById('cv-browse-decade').onchange = (e) => { _browseDecade = e.target.value; _browseOffset = 0; loadBrowse(); };
+  { let t; document.getElementById('cv-browse-q').addEventListener('input', (e) => {
+      clearTimeout(t); t = setTimeout(() => { _browseQ = e.target.value.trim(); _browseOffset = 0; loadBrowse(); }, 300); }); }
+  document.getElementById('cv-browse-prev').onclick = () => { if (_browseOffset>0){ _browseOffset=Math.max(0,_browseOffset-_browseLimit); loadBrowse(); } };
+  document.getElementById('cv-browse-next').onclick = () => { if (_browseOffset+_browseLimit<_browseTotal){ _browseOffset+=_browseLimit; loadBrowse(); } };
+  updateHint();
+  document.getElementById('cv-health-scan').onclick = healthScan;
+  document.getElementById('cv-health-more').onclick = () => { _healthShown += 24; renderHealth(); };
+  loadBuckets(); loadJobs(); loadBrowse(); loadHealth(); loadHolidays();
+  setInterval(loadJobs, 3000);
+});
+
+let _browseQ='', _browseDecade='all', _browseOffset=0, _browseLimit=24, _browseTotal=0, _browseItems=[], _occAvail=[], _browseSel=new Set();
+function toggleSel(i, on) {
+  const it=_browseItems[i]; if(!it) return;
+  if(on) _browseSel.add(it.realpath); else _browseSel.delete(it.realpath);
+  document.getElementById('cv-sel-count').textContent = _browseSel.size+' selected';
+}
+async function bulkSetOccasion() {
+  const v = document.getElementById('cv-bulk-occ').value;
+  if(!v){ krevonToast('Pick an occasion (or "Year-round" to clear).', 'error'); return; }
+  if(!_browseSel.size){ krevonToast('No commercials selected.', 'error'); return; }
+  const occ = v==='__clear__' ? null : v;
+  for(const rp of [..._browseSel]) await jpost('/admin/commercials/occasion',{realpath:rp,occasion:occ});
+  loadBrowse(); loadBuckets();
+}
+async function bulkCull() {
+  if(!_browseSel.size){ krevonToast('No commercials selected.', 'error'); return; }
+  if(!confirm(`Cull ${_browseSel.size} commercial(s)? Recoverable — quarantined if unused, soft-retired if scheduled.`)) return;
+  for(const rp of [..._browseSel]) await jpost('/admin/commercials/cull',{realpath:rp});
+  loadBrowse(); loadBuckets();
+}
+async function loadBrowse() {
+  const grid = document.getElementById('cv-browse');
+  grid.innerHTML = '<span class="cv-muted">Loading…</span>';
+  const q = _browseDecade.startsWith('occ:')
+    ? `occasion=${encodeURIComponent(_browseDecade.slice(4))}`
+    : `decade=${encodeURIComponent(_browseDecade)}`;
+  const qs = _browseQ ? `&q=${encodeURIComponent(_browseQ)}` : '';
+  let d; try { d = await jget(`/admin/commercials/list?${q}${qs}&limit=${_browseLimit}&offset=${_browseOffset}`); }
+  catch(e){ grid.innerHTML='<span class="cv-muted">Failed to load.</span>'; return; }
+  _browseSel = new Set();   // clear selection on (re)load
+  { const sc=document.getElementById('cv-sel-count'); if(sc) sc.textContent='0 selected'; }
+  _browseTotal = d.total||0; _browseItems = d.items||[];
+  document.getElementById('cv-browse-info').textContent =
+    `${_browseTotal} commercial(s)${(_browseDecade!=='all'||_browseQ)?' in this filter':''}` +
+    (_browseItems.length?` — showing ${_browseOffset+1}–${_browseOffset+_browseItems.length}`:'');
+  if (!_browseItems.length) { grid.innerHTML = '<span class="cv-muted">Nothing here.</span>'; return; }
+  grid.innerHTML = _browseItems.map((it,i) => `
+    <div class="cv-clip">
+      <video controls preload="none" src="/admin/commercials/preview?path=${encodeURIComponent(it.realpath)}"></video>
+      <div class="meta">
+        <span class="cv-keepwrap"><input type="checkbox" onchange="toggleSel(${i}, this.checked)" ${_browseSel.has(it.realpath)?'checked':''}>
+          ${it.decade?`<b>${it.decade}s</b> `:'<span class="cv-muted">any-era</span> '}<span class="cv-muted">${esc(it.source||'')}</span>${it.retired?' <span class="cv-state failed">retiring</span>':''}</span>
+        <button class="pure-button" onclick="cullCommercial(${i})">Cull</button>
+      </div>
+      <div style="margin-top:0.3em;display:flex;align-items:center;gap:0.4em">
+        <span class="cv-muted" style="font-size:0.8em">Occasion</span>
+        <select style="font-size:0.8em;flex:1" onchange="setOccasion(${i}, this.value)">
+          <option value="">Year-round</option>
+          ${_occAvail.map(o=>`<option value="${esc(o)}" ${it.occasion===o?'selected':''}>${esc(o)}</option>`).join('')}
+        </select>
+      </div>
+      ${it.ad_name ? `<div style="font-weight:600;margin-top:0.3em">${esc(it.ad_name)}</div>` : ''}
+      ${it.said ? `<div style="font-size:0.82em;margin-top:0.25em;font-style:italic">“${esc(it.said)}${it.said.length>=160?'…':''}”</div>` : ''}
+      <div class="cv-muted" style="font-size:0.76em;word-break:break-all">${esc(it.name)}</div>
+    </div>`).join('');
+}
+async function setOccasion(i, val) {
+  const it = _browseItems[i]; if (!it) return;
+  const r = await jpost('/admin/commercials/occasion', {realpath: it.realpath, occasion: val || null});
+  if (r.ok) { it.occasion = val || null; loadBuckets(); }
+  else krevonToast('Failed: ' + (r.detail || 'unknown'), 'error');
+}
+async function cullCommercial(i) {
+  const it = _browseItems[i]; if (!it) return;
+  if (!confirm(`Cull "${it.name}"?\n\nQuarantined now if no schedule uses it; soft-retired to drain if it's already scheduled. Recoverable either way.`)) return;
+  const r = await jpost('/admin/commercials/cull', {realpath: it.realpath});
+  if (r.action) {
+    loadBrowse(); loadBuckets();
+  } else krevonToast('Cull failed: ' + (r.detail || 'unknown'), 'error');
+}
+
+function updateHint() {
+  const t = document.getElementById('cv-type').value;
+  const ref = document.getElementById('cv-ref');
+  const hint = document.getElementById('cv-hint');
+  if (t === 'archive') { ref.placeholder = 'archive.org identifier (e.g. some-collection-item)';
+    hint.textContent = 'Downloads the item’s video files. Recordings longer than 3 min auto-split into ads. Lands directly.'; }
+  else if (t === 'youtube') { ref.placeholder = 'https://youtube.com/watch?v=…  or a playlist URL';
+    hint.textContent = 'Downloads the video (or whole playlist). Decade comes from the title’s year (or the box at right). Long videos auto-split. Lands directly.'; }
+  else if (t === 'split') { ref.placeholder = 'full path of the recording, e.g. …/Commercials/SomeRecording.mp4';
+    hint.textContent = 'Splits a local recording/compilation into individual ads, staged here for your review before they land.'; }
+}
+
+async function loadBuckets() {
+  const el = document.getElementById('cv-buckets');
+  try {
+    const d = await jget('/admin/commercials/buckets');
+    const b = d.buckets || {};
+    const occ = d.occasions || {};
+    const occDec = d.occasions_by_decade || {};
+    _occAvail = d.occasions_available || [];
+    // Add seasonal options to the Browse filter + bulk-occ dropdown (once).
+    const fsel = document.getElementById('cv-browse-decade');
+    if (fsel && !fsel.dataset.seasonalDone && _occAvail.length) {
+      _occAvail.forEach(o => { const opt=document.createElement('option'); opt.value='occ:'+o; opt.textContent='season: '+o; fsel.appendChild(opt); });
+      fsel.dataset.seasonalDone = '1';
+    }
+    const bsel = document.getElementById('cv-bulk-occ');
+    if (bsel && !bsel.dataset.occDone && _occAvail.length) {
+      _occAvail.forEach(o => { const opt=document.createElement('option'); opt.value=o; opt.textContent=o; bsel.appendChild(opt); });
+      bsel.dataset.occDone = '1';
+    }
+    // Unified pool × decade matrix. Year-round is the top row; each tagged
+    // seasonal pool is a row below. Columns: each decade + unknown ('?') + total.
+    const tagged = _occAvail.filter(o => (occ[o]||0) > 0);
+    const colTot = {}; DECADES.forEach(dc => colTot[dc] = 0); colTot.unknown = 0;
+    let grand = 0;
+    const AR = 'style="text-align:right"', AL = 'style="text-align:left"';
+    // Non-empty cells carry a Browse filter (data-filter) — clicking a
+    // count jumps to Browse pre-filtered to that pool/decade.
+    const vcell = (n, thin, filt) => n
+      ? `<td class="v${thin && n < 20 ? ' thin' : ''} cv-mx-link" ${AR}`
+        + (filt ? ` data-filter="${esc(filt)}" title="Browse these" style="text-align:right;cursor:pointer"` : '')
+        + `>${n}</td>`
+      : `<td class="empty" ${AR}>·</td>`;
+    const rowFor = (label, get, occName) => {
+      let tot = 0;
+      const cells = DECADES.map(dc => {
+        const n = get(String(dc)); colTot[dc] += n; tot += n;
+        // Seasonal cells filter by their POOL (Browse's select is
+        // single-value); year-round cells filter by decade.
+        const filt = occName ? ('occ:' + occName) : String(dc);
+        return vcell(n, label === 'Year-round', filt);
+      });
+      const unk = get('unknown'); colTot.unknown += unk; tot += unk;
+      grand += tot;
+      const unkFilt = occName ? ('occ:' + occName) : 'unknown';
+      return `<tr><td class="pool" ${AL}>${esc(label)}</td>${cells.join('')}${vcell(unk, false, unkFilt)}<td class="tot" ${AR}>${tot}</td></tr>`;
+    };
+    let body = rowFor('Year-round', k => b[k] || 0, null);
+    tagged.forEach(o => { const m = occDec[o] || {}; body += rowFor(o, k => m[k] || 0, o); });
+    const head = `<tr><th class="pool" ${AL}>Pool</th>${DECADES.map(dc => `<th ${AR}>${String(dc).slice(2)}'s</th>`).join('')}<th ${AR}>Any</th><th class="tot" ${AR}>Total</th></tr>`;
+    const foot = `<tr><td class="pool" ${AL}>Total</td>${DECADES.map(dc => `<td ${AR}>${colTot[dc] || '·'}</td>`).join('')}<td ${AR}>${colTot.unknown || '·'}</td><td class="tot" ${AR}>${grand}</td></tr>`;
+    el.style.display = 'block';   // override the cv-buckets flex so the table lays out normally
+    el.innerHTML = `<table class="cv-mx"><thead>${head}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table>`;
+    // Click a count → Browse pre-filtered to that cell's pool/decade.
+    el.querySelectorAll('.cv-mx-link[data-filter]').forEach(td => {
+      td.onclick = () => {
+        const fsel2 = document.getElementById('cv-browse-decade');
+        if (!fsel2) return;
+        fsel2.value = td.dataset.filter;
+        // loadBrowse reads the variable, not the select (programmatic
+        // .value sets don't fire onchange) — keep them in sync.
+        _browseDecade = td.dataset.filter;
+        _browseOffset = 0;
+        loadBrowse();
+        const browseCard = fsel2.closest('.cv-card');
+        if (browseCard) browseCard.scrollIntoView({behavior: 'smooth', block: 'start'});
+      };
+    });
+    const occEl = document.getElementById('cv-occasions');
+    if (occEl) occEl.innerHTML = tagged.length ? ''
+      : `<span class="cv-muted">No seasonal/holiday commercials tagged yet — tag some in Browse below, or pull holiday comps.</span>`;
+  } catch(e) { el.innerHTML = '<span class="cv-muted">Failed to load buckets.</span>'; }
+}
+
+let _lastJobsHtml = null;
+// ----- Holiday commercials (commercial_holidays) -----
+const _MONTHS = ['','Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+let _hd = [], _hdOpen = null, _hdSug = {};
+function _hdDate(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${_MONTHS[m]} ${d}`;
+}
+async function loadHolidays() {
+  const box = document.getElementById('cv-hd-list');
+  let d; try { d = await jget('/admin/commercials/holidays'); }
+  catch (e) { box.innerHTML = '<span class="cv-muted">Failed to load.</span>'; return; }
+  _hd = d.holidays || [];
+  renderHolidays();
+  // Linked from Calendar Rules (#cv-holidays): the page builds itself
+  // after load, so scroll once the card has its rows.
+  if (location.hash === '#cv-holidays' && !loadHolidays._scrolled) {
+    loadHolidays._scrolled = true;
+    document.getElementById('cv-holidays').scrollIntoView({behavior: 'smooth'});
+  }
+}
+function renderHolidays() {
+  const box = document.getElementById('cv-hd-list');
+  box.innerHTML = _hd.map((h, i) => {
+    const status = !h.window ? `<div class="hd-status none">No dates set</div>`
+      : !h.enabled ? `<div class="hd-status off">Off — won't air</div>`
+      : h.airing_now ? `<div class="hd-status now">● Airing now</div>`
+      : `<div class="hd-status">Starts ${esc(_hdDate(h.next_start))}</div>`;
+    const ads = h.count
+      ? `${h.count} ad${h.count === 1 ? '' : 's'} · <button class="hd-link" onclick="hdShow(${i})">Show them</button>`
+      : `<span class="cv-muted">No ads yet</span>`;
+    const plays = h.window
+      ? `Plays ${esc(h.window)} · ${h.share}% of ads · <button class="hd-link" onclick="hdEdit(${i})">Change</button>`
+      : `<button class="hd-link" onclick="hdEdit(${i})">Set dates</button>`;
+    const likely = h.likely
+      ? `<button class="pure-button" onclick="hdSuggest(${i})">Find likely ones (${h.likely})</button>`
+      : `<button class="pure-button" onclick="hdSuggest(${i})">Find likely ones</button>`;
+    let extra = '';
+    if (_hdOpen && _hdOpen.i === i && _hdOpen.kind === 'edit') extra = hdEditHtml(h);
+    if (_hdOpen && _hdOpen.i === i && _hdOpen.kind === 'suggest') extra = hdSuggestHtml(h);
+    return `<div class="hd-row">
+      <div><div class="hd-name">${esc(h.label)}</div>${status}</div>
+      <div>${ads}</div>
+      <div>${plays}</div>
+      <div>${likely}</div>
+      ${extra}
+    </div>`;
+  }).join('');
+}
+function hdShow(i) {
+  const h = _hd[i]; if (!h) return;
+  const sel = document.getElementById('cv-browse-decade');
+  _browseDecade = 'occ:' + h.occasion; _browseOffset = 0;
+  if (sel && [...sel.options].some(o => o.value === _browseDecade)) sel.value = _browseDecade;
+  loadBrowse();
+  sel && sel.closest('.cv-card').scrollIntoView({behavior: 'smooth'});
+}
+function _monthOpts(sel) {
+  return _MONTHS.slice(1).map((m, k) => `<option value="${k+1}" ${Number(sel) === k+1 ? 'selected' : ''}>${m}</option>`).join('');
+}
+function hdEditHtml(h) {
+  return `<div class="hd-edit">
+    <span>${esc(h.label)} ads play from</span>
+    <select id="hd-sm">${_monthOpts(h.start_month || 1)}</select>
+    <input id="hd-sd" type="number" min="1" max="31" value="${h.start_day || 1}">
+    <span>to</span>
+    <select id="hd-em">${_monthOpts(h.end_month || 1)}</select>
+    <input id="hd-ed" type="number" min="1" max="31" value="${h.end_day || 1}">
+    <span>every year, as</span>
+    <select id="hd-share" title="Share of each break's ads that are ${esc(h.label)} ads while the window is open">
+      ${[25, 50, 75, 100].concat([25, 50, 75, 100].includes(h.share) ? [] : [h.share]).sort((a, b) => a - b)
+        .map(v => `<option value="${v}" ${v === h.share ? 'selected' : ''}>${v}%</option>`).join('')}
+    </select>
+    <span>of the ads</span>
+    <label class="toggle-switch" title="On / off"><input type="checkbox" id="hd-on" ${h.enabled || !h.window ? 'checked' : ''}><span class="toggle-slider"></span></label>
+    <span class="cv-muted">On</span>
+    <button class="pure-button pure-button-primary" onclick="hdSave(${_hd.indexOf(h)})">Save</button>
+    <button class="pure-button" onclick="hdClose()">Cancel</button>
+    ${h.other_rules ? `<span class="cv-muted">(${h.other_rules} more rule${h.other_rules === 1 ? '' : 's'} for ${esc(h.label)} on Calendar Rules)</span>` : ''}
+  </div>`;
+}
+function hdEdit(i) { _hdOpen = (_hdOpen && _hdOpen.i === i && _hdOpen.kind === 'edit') ? null : {i, kind: 'edit'}; renderHolidays(); }
+function hdClose() { _hdOpen = null; renderHolidays(); }
+async function hdSave(i) {
+  const h = _hd[i]; if (!h) return;
+  const body = {
+    start_month: Number(document.getElementById('hd-sm').value),
+    start_day: Number(document.getElementById('hd-sd').value),
+    end_month: Number(document.getElementById('hd-em').value),
+    end_day: Number(document.getElementById('hd-ed').value),
+    enabled: document.getElementById('hd-on').checked,
+    share: Number(document.getElementById('hd-share').value),
+  };
+  const r = await jpost(`/admin/commercials/holidays/${encodeURIComponent(h.occasion)}/window`, body);
+  if (!r.ok) { krevonToast('Not saved: ' + (r.detail || 'unknown'), 'error'); return; }
+  krevonToast(`${h.label}: ${_MONTHS[body.start_month]} ${body.start_day} → ${_MONTHS[body.end_month]} ${body.end_day}, ${body.share}% of ads${body.enabled ? '' : ' (off)'} — reaches the TVs as schedules are rebuilt.`);
+  _hdOpen = null; loadHolidays();
+}
+async function hdSuggest(i) {
+  const h = _hd[i]; if (!h) return;
+  if (_hdOpen && _hdOpen.i === i && _hdOpen.kind === 'suggest') { hdClose(); return; }
+  _hdOpen = {i, kind: 'suggest'};
+  _hdSug[h.occasion] = null; renderHolidays();
+  let d; try { d = await jget(`/admin/commercials/holidays/${encodeURIComponent(h.occasion)}/suggest`); }
+  catch (e) { d = {items: []}; }
+  _hdSug[h.occasion] = d.items || [];
+  renderHolidays();
+}
+function hdSuggestHtml(h) {
+  const items = _hdSug[h.occasion];
+  if (items === null || items === undefined) return `<div class="hd-suggest cv-muted">Listening for ${esc(h.label)}…</div>`;
+  if (!items.length) return `<div class="hd-suggest cv-muted">Nothing in the year-round ads sounds like ${esc(h.label)}. <button class="hd-link" onclick="hdClose()">Close</button></div>`;
+  return `<div class="hd-suggest">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5em;margin-bottom:0.6em">
+      <span>${items.length} year-round ad${items.length === 1 ? '' : 's'} that sound like ${esc(h.label)} — the strong ones are ticked. Untick any that aren't.</span>
+      <span><button class="pure-button pure-button-primary" onclick="hdTag('${esc(h.occasion)}')">Tag ticked as ${esc(h.label)}</button>
+      <button class="pure-button" onclick="hdClose()">Close</button></span>
+    </div>
+    <div class="cv-clips">${items.map(it => `<div class="cv-clip">
+      <video controls preload="none" src="/admin/commercials/preview?path=${encodeURIComponent(it.realpath)}"></video>
+      <label style="margin-top:0.35em;display:flex;gap:0.4em;align-items:flex-start">
+        <input type="checkbox" class="hd-pick" data-path="${esc(it.realpath)}" ${it.strong ? 'checked' : ''}>
+        <b style="min-width:0;overflow-wrap:anywhere">${esc(it.ad_name || it.name)}</b></label>
+      <div class="cv-muted" style="font-size:0.8em">mentions: ${esc(it.hits.join(', '))}</div>
+      ${it.said ? `<div style="font-size:0.82em;font-style:italic">“${esc(it.said)}${it.said.length >= 160 ? '…' : ''}”</div>` : ''}
+    </div>`).join('')}</div>
+  </div>`;
+}
+async function hdTag(occ) {
+  const picks = [...document.querySelectorAll('.hd-pick:checked')].map(x => x.dataset.path);
+  if (!picks.length) { krevonToast('Nothing ticked.', 'error'); return; }
+  const r = await jpost('/admin/commercials/occasion/bulk', {realpaths: picks, occasion: occ});
+  if (!r.ok) { krevonToast('Failed: ' + (r.detail || 'unknown'), 'error'); return; }
+  const h = _hd.find(x => x.occasion === occ);
+  krevonToast(`Tagged ${r.tagged} as ${h ? h.label : occ} — they now play only during its dates.`);
+  _hdOpen = null; loadHolidays(); loadBuckets(); loadBrowse();
+}
+
+// ----- Needs a look (commercial_health) -----
+let _health = [], _healthShown = 24;
+const _HEALTH_LABEL = {several: 'Several ads', scrap: 'Scrap of another ad',
+                       fragment: 'Fragment', long: 'Long, no clean break',
+                       duplicate: 'Duplicate', already_have: 'Already have its ads',
+                       holds_known: 'Several ads', hard_cut: 'Ads cut together'};
+async function loadHealth() {
+  const info = document.getElementById('cv-health-info');
+  let d; try { d = await jget('/admin/commercials/health'); }
+  catch(e) { info.textContent = 'Failed to load.'; return; }
+  _health = d.items || [];
+  const s = d.summary || {};
+  info.textContent = `${_health.length} to look at · ${s.checked||0} of ${s.total||0} checked` +
+    (s.kept ? ` · ${s.kept} kept as is` : '') + (d.checking ? ' · checking…' : '');
+  const btn = document.getElementById('cv-health-scan');
+  btn.disabled = !!d.checking; btn.textContent = d.checking ? 'Checking…' : 'Check now';
+  if (d.checking) setTimeout(loadHealth, 5000);
+  renderHealth();
+}
+function renderHealth() {
+  const grid = document.getElementById('cv-health-list');
+  const list = _health.slice(0, _healthShown);
+  document.getElementById('cv-health-more').style.display = _health.length > _healthShown ? '' : 'none';
+  if (!list.length) { grid.innerHTML = '<span class="cv-muted">Nothing to look at — every checked commercial looks cut right.</span>'; return; }
+  grid.innerHTML = list.map((it, i) => {
+    const r = (it.reasons || [])[0] || {};
+    const kind = (it.proposal || {}).kind;
+    const flag = r.code === 'fragment' ? 'short' : 'long';
+    return `<div class="cv-clip" data-path="${esc(it.realpath)}">
+      <video controls preload="none" src="/admin/commercials/preview?path=${encodeURIComponent(it.realpath)}"></video>
+      ${it.ad_name ? `<div style="font-weight:600;margin-top:0.35em">${esc(it.ad_name)}</div>` : ''}
+      <div style="margin-top:0.35em"><span class="cv-flag ${flag}">${esc(_HEALTH_LABEL[r.code] || r.code || '')}</span>
+        <span class="cv-muted"> · ${Number(it.duration||0).toFixed(1)} s${it.decade?` · ${it.decade}s`:''}</span></div>
+      ${(it.reasons || []).map(x => `<div style="font-size:0.88em;margin:0.25em 0">${esc(x.text || '')}</div>`).join('')}
+      ${(it.related || []).length ? `<div style="font-size:0.8em;margin-bottom:0.25em">${it.related.slice(0, 4).map(p =>
+          `<a href="/admin/commercials/preview?path=${encodeURIComponent(p)}" target="_blank" rel="noopener">▶ ${esc(p.split('/').pop())}</a>`).join('<br>')}</div>` : ''}
+      ${it.said ? `<div style="font-size:0.82em;margin-bottom:0.25em;font-style:italic">“${esc(it.said)}${it.said.length>=160?'…':''}”</div>` : ''}
+      <div class="meta" style="gap:0.4em;justify-content:flex-start;flex-wrap:wrap">
+        <button class="pure-button ${kind==='split'?'pure-button-primary':''}" onclick="healthDecide(${i},'split',this)">Split it</button>
+        <button class="pure-button ${kind==='cull'?'pure-button-primary':''}" onclick="healthDecide(${i},'cull',this)">Cull</button>
+        <button class="pure-button" onclick="healthDecide(${i},'keep',this)">Keep as is</button>
+      </div>
+      <div class="cv-muted" style="font-size:0.76em;word-break:break-all">${esc(it.name)}</div>
+    </div>`;
+  }).join('');
+}
+async function healthScan() {
+  await jpost('/admin/commercials/health/scan', {});
+  loadHealth();
+}
+async function healthDecide(i, action, btn) {
+  const it = _health[i]; if (!it) return;
+  if (action === 'cull' && !confirm(`Cull "${it.name}"?\n\nQuarantined now if no schedule uses it; soft-retired to drain if it's already scheduled. Recoverable either way.`)) return;
+  btn.disabled = true;
+  const r = await jpost('/admin/commercials/health/decide', {realpath: it.realpath, action});
+  if (!r.ok) { btn.disabled = false; krevonToast('Failed: ' + (r.detail || 'unknown'), 'error'); return; }
+  _health.splice(i, 1); renderHealth();
+  if (action === 'keep') krevonToast('Kept — it won\'t be listed again.');
+  else if (action === 'cull') { krevonToast('Culled.'); loadBrowse(); loadBuckets(); }
+  else if (action === 'split' && r.job_id) {
+    krevonToast(r.cut_at != null
+      ? `Cutting at ${Number(r.cut_at).toFixed(1)} s — the pieces open in Review when they're ready.`
+      : 'Splitting — the pieces open in Review when they\'re ready.');
+    waitThenReview(r.job_id);
+  }
+}
+async function waitThenReview(jobId) {
+  for (let n = 0; n < 120; n++) {
+    await new Promise(res => setTimeout(res, 2000));
+    let d; try { d = await jget('/admin/commercials/ingest/jobs?limit=25'); } catch(e) { continue; }
+    const j = (d.jobs || []).find(x => x.id === jobId);
+    if (!j) return;
+    if (j.state === 'failed') { krevonToast('Split failed: ' + (j.error || ''), 'error'); return; }
+    if (j.state === 'done') {
+      if ((j.staged || 0) > 0) { document.getElementById('cv-retire').checked = true; openReview(jobId); }
+      else krevonToast('The split found no pieces to keep — Cull it, or Keep as is.', 'error');
+      return;
+    }
+  }
+}
+
+async function loadJobs() {
+  // Pause while the tab is hidden (clients.html pattern) — no point
+  // hammering the API for a table nobody can see.
+  if (document.hidden) return;
+  const tb = document.getElementById('cv-jobs');
+  try {
+    const d = await jget('/admin/commercials/ingest/jobs?limit=25');
+    const jobs = d.jobs || [];
+    if (!jobs.length) { tb.innerHTML = '<tr><td colspan="8" class="cv-muted">No ingest jobs yet.</td></tr>'; _lastJobsHtml = null; return; }
+    const html = jobs.map(j => {
+      const staged = j.staged || 0;
+      const reviewable = (j.state==='done' && staged > 0);   // all sources stage now
+      const review = reviewable ? `<button class="pure-button" onclick="openReview(${j.id})">Review (${staged})</button>` : '';
+      const del = (j.state!=='running') ? `<button class="pure-button" title="Remove this job from the list" onclick="delJob(${j.id})">✕</button>` : '';
+      return `<tr><td>${j.id}</td><td>${esc(j.source_type)}</td><td title="${esc(j.source_ref)}">${esc(String(j.source_ref).slice(-32))}</td>
+        <td><span class="cv-state ${esc(j.state)}">${esc(j.state)}</span></td>
+        <td>${j.found_count||0}</td><td>${j.added_count||0}</td><td>${j.dup_count||0}</td>
+        <td>${review} ${j.error?`<span class="cv-state failed" title="${esc(j.error)}">err</span>`:''} ${del}</td></tr>`;
+    }).join('');
+    // Skip the innerHTML rewrite when nothing changed: the 3s poll
+    // used to rebuild the table every tick, and a click landing during
+    // the rebuild hit a detached node and did nothing (the "button did
+    // nothing" class). Steady-state tables now keep their DOM.
+    if (html !== _lastJobsHtml) {
+      tb.innerHTML = html;
+      _lastJobsHtml = html;
+    }
+  } catch(e) { tb.innerHTML = '<tr><td colspan="8" class="cv-muted">Failed to load jobs.</td></tr>'; _lastJobsHtml = null; }
+}
+
+async function delJob(jobId) {
+  if (!confirm(`Remove job #${jobId} from the list? (Any staged-but-unlanded clips are discarded.)`)) return;
+  await jdel(`/admin/commercials/ingest/jobs/${jobId}`);
+  if (_reviewJob === jobId) document.getElementById('cv-review').style.display='none';
+  loadJobs();
+}
+
+let _reviewJob = null;
+function bulkKeep(mode) {
+  document.querySelectorAll('.cv-keep').forEach(cb => {
+    if (mode === 'all') cb.checked = true;
+    else if (mode === 'none') cb.checked = false;
+    else if (mode === 'sane') cb.checked = !cb.closest('.cv-clip').classList.contains('cv-dim');
+  });
+  updateKeepCount();
+}
+function updateKeepCount() {
+  const total = document.querySelectorAll('.cv-keep').length;
+  const kept = document.querySelectorAll('.cv-keep:checked').length;
+  const el = document.getElementById('cv-keepcount');
+  if (el) el.innerHTML = `<b>Keeping ${kept}</b> / ${total}`;
+}
+// Every card folds by its title (2026-11-14). The header is the
+// card's first child — the <h2> itself or the row holding it; buttons in
+// that row keep working (clicks on them don't fold). State per card title.
+function initCollapsibleCards() {
+  const KEY = 'krevon.commercials.collapsed';
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { saved = {}; }
+  document.querySelectorAll('.cv-card').forEach(card => {
+    const head = card.firstElementChild;
+    const h2 = head && (head.tagName === 'H2' ? head : head.querySelector('h2'));
+    if (!h2) return;
+    head.classList.add('cv-head');
+    const chev = document.createElement('span');
+    chev.className = 'cv-chev'; chev.textContent = '›'; chev.setAttribute('aria-hidden', 'true');
+    h2.prepend(chev);
+    const id = card.id || h2.textContent.replace('›', '').trim();
+    if (saved[id] && card.id !== 'cv-review') card.classList.add('collapsed');
+    head.addEventListener('click', (e) => {
+      if (e.target.closest('button, a, input, select, label')) return;
+      card.classList.toggle('collapsed');
+      saved[id] = card.classList.contains('collapsed');
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (err) { /* private mode */ }
+    });
+  });
+}
+
+async function openReview(jobId) {
+  _reviewJob = jobId;
+  const panel = document.getElementById('cv-review');
+  const clips = document.getElementById('cv-clips');
+  document.getElementById('cv-review-job').textContent = `(job #${jobId})`;
+  panel.style.display = 'block';
+  panel.classList.remove('collapsed');
+  panel.scrollIntoView({behavior:'smooth'});
+  clips.innerHTML = '<span class="cv-muted">Loading clips…</span>';
+  const d = await jget(`/admin/commercials/staging/${jobId}`);
+  let list = d.clips || [];
+  document.getElementById('cv-reviewbar').innerHTML = '';
+  if (!list.length) { clips.innerHTML = '<span class="cv-muted">No staged clips (nothing to review).</span>'; return; }
+  const SANE_MIN = 12, SANE_MAX = 65;   // real ads run ~15/30/60s
+  const isAd = c => c.duration >= SANE_MIN && c.duration <= SANE_MAX;
+  // Likely-ads first (in extraction order), outliers grouped after.
+  list = list.map((c, i) => ({ ...c, _ord: i }));
+  list.sort((a, b) => (isAd(b) - isAd(a)) || (a._ord - b._ord));
+  const nAd = list.filter(isAd).length;
+  const nShort = list.filter(c => c.duration < SANE_MIN).length;
+  const nLong = list.filter(c => c.duration > SANE_MAX).length;
+  document.getElementById('cv-reviewbar').innerHTML = `
+    <div class="cv-bulkbar">
+      <span id="cv-keepcount" class="cv-keepcount"></span>
+      <span class="cv-muted">${list.length} clips —
+        <b style="color:#3fb950">${nAd}</b> look like ads${nShort ? `, <b style="color:#f85149">${nShort}</b> short` : ''}${nLong ? `, <b style="color:#e07b39">${nLong}</b> long` : ''}</span>
+      <span class="cv-bulk-actions">
+        <span class="cv-muted" style="align-self:center">Select:</span>
+        <button class="pure-button" onclick="bulkKeep('sane')" title="Select just the clips that look like real ads (the suggestion) — undoes any manual changes">Suggested</button>
+        <button class="pure-button" onclick="bulkKeep('all')" title="Select every clip, including the flagged ones">All</button>
+        <button class="pure-button" onclick="bulkKeep('none')" title="Deselect everything — start from scratch">None</button>
+      </span>
+    </div>`;
+  clips.innerHTML = list.map(c => {
+    const ad = isAd(c);
+    const flag = c.duration < SANE_MIN ? '<span class="cv-flag short">short</span>'
+               : c.duration > SANE_MAX ? '<span class="cv-flag long">long</span>'
+               : '<span class="cv-flag ok">ad</span>';
+    return `
+    <div class="cv-clip${ad ? '' : ' cv-dim'}">
+      <video controls preload="none" src="/admin/commercials/staging/${jobId}/${encodeURIComponent(c.name)}"></video>
+      <div class="meta">
+        <span class="cv-keepwrap">keep
+          <label class="toggle-switch"><input type="checkbox" class="cv-keep" value="${esc(c.name)}" ${ad ? 'checked' : ''} onchange="updateKeepCount()"><span class="toggle-slider"></span></label>
+        </span>
+        <span>${flag} <span class="cv-muted">${Math.round(c.duration)}s</span></span>
+      </div>
+    </div>`;
+  }).join('');
+  updateKeepCount();
+  // Land selected (rest stay staged) / Land + discard rest. The server
+  // answers as soon as the files land; indexing runs in the background.
+  const land = async (discardRest) => {
+    const landBtn = document.getElementById('cv-land');
+    const dropBtn = document.getElementById('cv-landdrop');
+    const discBtn = document.getElementById('cv-discard');
+    if (landBtn.disabled) return;   // guard against double-submit / button-mashing
+    const names = Array.from(document.querySelectorAll('.cv-keep:checked')).map(cb => cb.value);
+    if (!names.length) { krevonToast('No clips checked.', 'error'); return; }
+    const total = document.querySelectorAll('.cv-keep').length;
+    if (discardRest && total > names.length &&
+        !confirm(`Land ${names.length} and discard the other ${total - names.length}?`)) return;
+    const retire = document.getElementById('cv-retire').checked;
+    const busy = discardRest ? dropBtn : landBtn;
+    const orig = busy.textContent;
+    landBtn.disabled = dropBtn.disabled = discBtn.disabled = true;
+    busy.textContent = `Landing ${names.length}…`;
+    try {
+      const r = await jpost('/admin/commercials/commit',
+                            {job_id: jobId, names, retire_source: retire, discard_rest: discardRest});
+      const res = r.result || {};
+      const left = res.remaining || 0;
+      krevonToast(`Landed ${res.added||0} commercial${(res.added||0)===1?'':'s'} (dup ${res.dup||0}, rejected ${res.rejected||0})`,
+                  {detail: [left ? `${left} left here for another look.` : '',
+                            res.retired_source ? 'Original retired — drains from schedules, then quarantines.' : '']
+                           .filter(Boolean).join(' ') || undefined});
+      loadBuckets(); loadJobs();
+      if (left) openReview(jobId); else panel.style.display = 'none';
+    } catch (e) {
+      krevonToast('Landing failed: ' + (e && e.message ? e.message : e), 'error');
+    } finally {
+      landBtn.disabled = dropBtn.disabled = discBtn.disabled = false; busy.textContent = orig;
+    }
+  };
+  document.getElementById('cv-land').onclick = () => land(false);
+  document.getElementById('cv-landdrop').onclick = () => land(true);
+  document.getElementById('cv-discard').onclick = async () => {
+    const discBtn = document.getElementById('cv-discard');
+    if (discBtn.disabled) return;
+    if (!confirm('Discard all staged clips for this job? Nothing lands.')) return;
+    const orig = discBtn.textContent;
+    discBtn.disabled = true; document.getElementById('cv-land').disabled = true;
+    document.getElementById('cv-landdrop').disabled = true;
+    discBtn.textContent = 'Discarding…';
+    try {
+      await jpost(`/admin/commercials/discard/${jobId}`);
+      panel.style.display='none'; loadJobs();
+    } finally {
+      discBtn.disabled = false; document.getElementById('cv-land').disabled = false;
+      document.getElementById('cv-landdrop').disabled = false; discBtn.textContent = orig;
+    }
+  };
+}
+
+async function queue() {
+  const type = document.getElementById('cv-type').value;
+  const ref = document.getElementById('cv-ref').value.trim();
+  const decRaw = document.getElementById('cv-decade').value;
+  if (!ref) { krevonToast('Enter a source reference.', 'error'); return; }
+  const body = {source_type: type, source_ref: ref};
+  if (decRaw) body.decade_hint = parseInt(decRaw, 10);
+  const r = await jpost('/admin/commercials/ingest', body);
+  if (r.ok) { document.getElementById('cv-ref').value=''; loadJobs(); }
+  else krevonToast('Queue failed: ' + (r.detail || 'unknown'), 'error');
+}
+
+async function archiveSearch() {
+  const q = document.getElementById('cv-arc-q').value.trim();
+  const el = document.getElementById('cv-arc-results');
+  const btn = document.getElementById('cv-arc-search');
+  if (btn.disabled) return;
+  const orig = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Searching…';
+  el.innerHTML = '<p class="cv-muted">Searching archive.org — probing file lists, ~10s…</p>';
+  try {
+    const d = await jget('/admin/commercials/archive-search?q=' + encodeURIComponent(q));
+    const rows = d.results || [];
+    if (!rows.length) {
+      el.innerHTML = '<p class="cv-muted">No commercial pools found. Try different terms — e.g. "commercials", "tv ads", or a decade like "1960s".</p>';
+      return;
+    }
+    el.innerHTML = rows.map(r => {
+      const badge = r.kind === 'multi'
+        ? `<span class="cv-arc-badge multi" title="Multi-file item — lands its ${r.files} clips directly">${r.files} files</span>`
+        : r.kind === 'long'
+        ? `<span class="cv-arc-badge long" title="One long recording — the splitter chops it into clips">${Math.round(r.minutes)} min · splits</span>`
+        : `<span class="cv-arc-badge">${Math.round(r.minutes)} min</span>`;
+      const bits = [r.identifier];
+      if (r.year) bits.push(String(r.year));
+      if (r.size_gb) bits.push(r.size_gb + ' GB');
+      bits.push((r.downloads || 0).toLocaleString() + ' downloads');
+      const url = 'https://archive.org/details/' + encodeURIComponent(r.identifier);
+      return `<div class="cv-arc-row">
+        <div class="meta">
+          <a class="title" href="${url}" target="_blank" rel="noopener noreferrer" title="Open on archive.org to preview">${esc(r.title)} ↗</a>
+          <div class="sub">${esc(bits.join(' · '))}</div>
+        </div>${badge}
+        <button class="pure-button cv-arc-q" data-ident="${esc(r.identifier)}">Queue</button>
+      </div>`;
+    }).join('');
+    // Wire the Queue buttons via data-attr (inline onclick + stringified id
+    // collides with the attribute quotes for some identifiers).
+    el.querySelectorAll('.cv-arc-q').forEach(b => { b.onclick = () => queueArchive(b, b.dataset.ident); });
+  } catch(e) {
+    el.innerHTML = '<p class="cv-muted">Search failed: ' + esc(e && e.message ? e.message : e) + '</p>';
+  } finally {
+    btn.disabled = false; btn.textContent = orig;
+  }
+}
+
+async function queueArchive(btn, ident) {
+  if (btn.disabled) return;
+  const orig = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Queuing…';
+  const decRaw = document.getElementById('cv-arc-decade').value;
+  const body = {source_type: 'archive', source_ref: ident, requested_by: 'archive-search'};
+  if (decRaw) body.decade_hint = parseInt(decRaw, 10);
+  try {
+    const r = await jpost('/admin/commercials/ingest', body);
+    if (r.ok) { btn.textContent = '✓ job ' + r.job_id; loadJobs(); }
+    else { btn.textContent = orig; btn.disabled = false; krevonToast('Queue failed: ' + (r.detail || 'unknown'), 'error'); }
+  } catch(e) {
+    btn.textContent = orig; btn.disabled = false; krevonToast('Queue failed: ' + (e && e.message ? e.message : e), 'error');
+  }
+}
+</script>
+</body>
+</html>

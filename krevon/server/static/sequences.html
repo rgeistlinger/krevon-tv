@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sequences - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        #seq-list-table td { vertical-align: middle; }
+        #seq-list-table tr.seq-row { cursor: pointer; }
+        #seq-list-table tr.seq-row:hover td { background: rgba(124,156,255,0.08); }
+        .seq-empty {
+            padding: 1em;
+            background: var(--p-surface-2);
+            color: #bbb;
+            border-radius: 4px;
+        }
+
+        /* Detail modal (mirrors schedule.html block editor styles) */
+        #seq-detail-modal,
+        #seq-confirm-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.65);
+            z-index: 9999;
+            align-items: flex-start;
+            justify-content: center;
+            overflow-y: auto;
+            padding: 2em 1em;
+        }
+        #seq-detail-modal.visible,
+        #seq-confirm-modal.visible { display: flex; }
+        #seq-confirm-modal { z-index: 10000; }
+        #seq-detail-modal .modal-card {
+            background: var(--p-popover);
+            color: #eee;
+            border: 2px solid var(--p-accent);
+            border-radius: 6px;
+            width: 100%;
+            max-width: 900px;
+            padding: 1.2em 1.4em 1.4em;
+            box-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+        }
+        #seq-detail-modal h3 { margin-top: 0; color: var(--p-accent); }
+        #seq-detail-modal .seq-info {
+            background: var(--p-surface-2);
+            padding: 0.6em 0.9em;
+            border-radius: 4px;
+            margin-bottom: 0.9em;
+            font-size: 0.92em;
+            line-height: 1.5;
+        }
+        #seq-detail-modal .help-note {
+            color: #ccc;
+            font-size: 0.85em;
+            font-style: italic;
+            margin: 0.4em 0 0.8em 0;
+        }
+        #seq-detail-modal .section-header {
+            margin: 1em 0 0.4em 0;
+            color: var(--p-accent);
+            font-size: 1em;
+            font-weight: bold;
+        }
+        #seq-detail-modal .ep-search {
+            background: var(--p-surface-2);
+            color: #eee;
+            border: 1px solid #444;
+            padding: 0.4em 0.6em;
+            border-radius: 3px;
+            width: 100%;
+            margin-bottom: 0.4em;
+        }
+        #seq-detail-modal .ep-table-wrap,
+        #seq-detail-modal .sb-table-wrap {
+            max-height: 280px;
+            overflow-y: auto;
+            border: 1px solid #333;
+            border-radius: 3px;
+        }
+        #seq-detail-modal table.detail-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9em;
+        }
+        #seq-detail-modal table.detail-table th {
+            position: sticky;
+            top: 0;
+            background: var(--p-surface-2);
+            text-align: left;
+            padding: 0.4em 0.6em;
+            border-bottom: 1px solid #444;
+        }
+        #seq-detail-modal table.detail-table td {
+            padding: 0.4em 0.6em;
+            border-bottom: 1px solid var(--p-surface-2);
+        }
+        #seq-detail-modal table.ep-table tr { cursor: pointer; }
+        #seq-detail-modal table.ep-table tr:hover td { background: rgba(124,156,255,0.12); }
+        #seq-detail-modal table.ep-table tr.current-episode td {
+            background: var(--p-accent-soft);
+            font-weight: bold;
+        }
+        #seq-detail-modal table.ep-table tr.current-episode td:first-child {
+            border-left: 3px solid var(--p-accent);
+        }
+        #seq-detail-modal .modal-actions {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.6em;
+            margin-top: 1em;
+        }
+        #seq-detail-modal .modal-error {
+            color: #ff6b6b;
+            font-size: 0.9em;
+            flex: 1;
+        }
+        #seq-detail-modal .action-group { display: flex; gap: 0.5em; }
+    </style>
+    <script>
+        let stations = [];
+        let selectedStation = null;
+        let currentSequences = [];
+        let activeDetail = null; // currently open sequence detail
+
+        document.addEventListener('DOMContentLoaded', async function () {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <nav class="p-subnav" aria-label="Schedule sections">
+                    <a href="/static/lineup.html" class="p-subnav-link">Lineup</a>
+                    <a href="/static/schedule.html" class="p-subnav-link">Grid (legacy)</a>
+                    <a href="/static/programming.html" class="p-subnav-link">Overrides</a>
+                    <a href="/static/sequences.html" class="p-subnav-link active">Sequences</a>
+                    <a href="/static/auto_extend.html" class="p-subnav-link">Auto-Extend</a>
+                    <a href="/static/scheduling_audit.html" class="p-subnav-link">Audit</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>Sequences</h1>
+                        <p class="desc">Ordered episode sequences used by the schedule grid. Sequences are created from a station's Catalog tab; this page lists every existing sequence and lets you rescan or reset position.</p>
+                    </div>
+                </div>
+
+                <section id="seq-picker" style="margin-bottom: 1em;">
+                    <h3 style="margin: 0 0 0.5em;">Sequence Manager</h3>
+                    <p style="color:#ccc; font-size:0.9em; margin:0 0 0.8em 0;">
+                        Sequences play episodes in order. Pick an episode to set it as the next one to air -
+                        Krevon will rewrite upcoming scheduled blocks to continue in order from there,
+                        and future schedule builds will pick up where those leave off.
+                    </p>
+                    <div>
+                        <label for="seq-station">Select Station:</label>
+                        <select id="seq-station"></select>
+                    </div>
+                </section>
+                <div id="seq-list-frame" class="pure-u-1">
+                    <h2 id="seq-list-header" style="display:none;">Sequences</h2>
+                    <div id="seq-list-table"></div>
+                </div>
+
+                <div id="seq-detail-modal" role="dialog" aria-modal="true">
+                    <div class="modal-card">
+                        <h3 id="seq-detail-title">Sequence Details</h3>
+                        <div id="seq-detail-info" class="seq-info"></div>
+                        <p class="help-note" id="seq-detail-help">
+                            Click an episode below to set it as the next one to air. Upcoming scheduled blocks
+                            for this sequence will be rewritten to play in order starting from your pick.
+                        </p>
+                        <div class="section-header">Episodes</div>
+                        <input type="text" id="seq-ep-search" class="ep-search" placeholder="Search episodes by filename...">
+                        <div class="ep-table-wrap">
+                            <table class="detail-table ep-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width:3.5em;">#</th>
+                                        <th>Filename</th>
+                                        <th style="width:7em;">Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="seq-ep-body"></tbody>
+                            </table>
+                        </div>
+
+                        <div class="section-header">Upcoming Scheduled Blocks Using This Sequence</div>
+                        <div class="sb-table-wrap">
+                            <table class="detail-table">
+                                <thead>
+                                    <tr>
+                                        <th>Start</th>
+                                        <th>End</th>
+                                        <th>Episode</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="seq-sb-body"></tbody>
+                            </table>
+                        </div>
+
+                        <div class="modal-actions">
+                            <div id="seq-detail-error" class="modal-error"></div>
+                            <div class="action-group">
+                                <button id="seq-detail-rescan" class="p-btn p-btn-outline" title="Re-scan the content directory for this sequence to pick up newly added (or removed) files. Preserves current playback position.">Rescan Files</button>
+                                <button id="seq-detail-close" class="p-btn p-btn-outline">Close</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="seq-confirm-modal" role="dialog" aria-modal="true">
+                    <div class="modal-card" style="max-width:560px;">
+                        <h3 id="seq-confirm-title">Confirm</h3>
+                        <div id="seq-confirm-body" class="seq-info"></div>
+                        <div class="modal-actions">
+                            <div id="seq-confirm-error" class="modal-error"></div>
+                            <div class="action-group">
+                                <button id="seq-confirm-cancel" class="p-btn p-btn-outline">Cancel</button>
+                                <button id="seq-confirm-ok" class="p-btn p-btn-danger">Confirm</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('Sequence Manager', content);
+            await initPage();
+        });
+
+        async function initPage() {
+            // Sequences live on scheduled stations only (web, streaming
+            // and the like have no schedule, so no sequences either).
+            stations = await window.krevonCommon.fetchStationSummary();
+            const eligible = stations.filter(s => s._has_schedule);
+            const picker = document.getElementById('seq-station');
+            picker.replaceChildren(
+                new Option(eligible.length
+                    ? `-- Select a station (${eligible.length}) --`
+                    : '-- No eligible stations available --', ''),
+                ...eligible.map(s => new Option(s.network_name, s.network_name)));
+
+            picker.addEventListener('change', async (e) => {
+                selectedStation = e.target.value || null;
+                if (selectedStation) {
+                    await loadSequences(selectedStation);
+                } else {
+                    currentSequences = [];
+                    renderSequenceList();
+                    document.getElementById('seq-list-header').style.display = 'none';
+                }
+            });
+
+            document.getElementById('seq-detail-close').addEventListener('click', closeDetailModal);
+            document.getElementById('seq-detail-rescan').addEventListener('click', onRescanClick);
+            document.getElementById('seq-ep-search').addEventListener('input', renderEpisodeTable);
+            document.getElementById('seq-detail-modal').addEventListener('click', function (e) {
+                if (e.target === this) closeDetailModal();
+            });
+            document.getElementById('seq-confirm-cancel').addEventListener('click', closeConfirmModal);
+            document.getElementById('seq-confirm-modal').addEventListener('click', function (e) {
+                if (e.target === this) closeConfirmModal();
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key !== 'Escape') return;
+                const confirmModal = document.getElementById('seq-confirm-modal');
+                if (confirmModal && confirmModal.classList.contains('visible')) {
+                    closeConfirmModal();
+                    return;
+                }
+                const detailModal = document.getElementById('seq-detail-modal');
+                if (detailModal && detailModal.classList.contains('visible')) closeDetailModal();
+            });
+        }
+
+        async function loadSequences(network) {
+            const container = document.getElementById('seq-list-table');
+            container.innerHTML = '<p>Loading sequences...</p>';
+            try {
+                const resp = await window.krevonApi.get(`sequences/${encodeURIComponent(network)}`);
+                currentSequences = (resp && resp.sequences) || [];
+            } catch (e) {
+                container.innerHTML = `<p style="color:#ff6b6b;">Failed to load sequences: ${escapeHtml(e.message || e)}</p>`;
+                return;
+            }
+            renderSequenceList();
+        }
+
+        function renderSequenceList() {
+            const container = document.getElementById('seq-list-table');
+            const header = document.getElementById('seq-list-header');
+            if (!currentSequences.length) {
+                header.style.display = 'none';
+                container.innerHTML = '<div class="seq-empty">No sequences configured for this station. Sequences are defined in the station\'s JSON config via the <code>sequence</code> slot property and populated when the catalog is built.</div>';
+                return;
+            }
+            header.style.display = '';
+            let html = '<table class="pure-table pure-table-horizontal" id="seq-list-table-inner" style="width:100%;margin-top:1em;">';
+            html += '<thead><tr><th>Sequence</th><th>Tag</th><th>Next Scheduled Episode</th><th style="width:8em;">Episodes</th></tr></thead><tbody>';
+            for (let i = 0; i < currentSequences.length; i++) {
+                const s = currentSequences[i];
+                const nextText = s.next_scheduled_episode_basename
+                    ? escapeHtml(s.next_scheduled_episode_basename)
+                    : '<span style="color:#bbb;">(none scheduled)</span>';
+                html += `<tr class="seq-row" data-seq-idx="${i}" title="Click to view and edit">
+                    <td><strong>${escapeHtml(s.sequence_name)}</strong></td>
+                    <td><code>${escapeHtml(s.tag_path)}</code></td>
+                    <td>${nextText}</td>
+                    <td>${s.episode_count}</td>
+                </tr>`;
+            }
+            html += '</tbody></table>';
+            container.innerHTML = html;
+            container.querySelectorAll('tr.seq-row').forEach(tr => {
+                tr.addEventListener('click', () => {
+                    const idx = parseInt(tr.getAttribute('data-seq-idx'), 10);
+                    openDetailModal(idx);
+                });
+            });
+        }
+
+        async function openDetailModal(idx) {
+            const summary = currentSequences[idx];
+            if (!summary) return;
+            const modal = document.getElementById('seq-detail-modal');
+            const errorEl = document.getElementById('seq-detail-error');
+            const searchEl = document.getElementById('seq-ep-search');
+            errorEl.textContent = '';
+            searchEl.value = '';
+            document.getElementById('seq-detail-title').textContent =
+                `Sequence: ${summary.sequence_name}`;
+            document.getElementById('seq-ep-body').innerHTML =
+                '<tr><td colspan="3" style="padding:0.8em;">Loading…</td></tr>';
+            document.getElementById('seq-sb-body').innerHTML = '';
+            modal.classList.add('visible');
+
+            await loadActiveDetail(summary.sequence_name, summary.tag_path);
+        }
+
+        async function loadActiveDetail(sequence_name, tag_path) {
+            const errorEl = document.getElementById('seq-detail-error');
+            try {
+                const url = `sequences/${encodeURIComponent(selectedStation)}/detail?` +
+                    `sequence_name=${encodeURIComponent(sequence_name)}` +
+                    `&tag_path=${encodeURIComponent(tag_path)}`;
+                const detail = await window.krevonApi.get(url);
+                activeDetail = detail;
+                renderDetailInfo(detail);
+                renderEpisodeTable();
+                renderScheduledBlocksTable(detail.scheduled_blocks || []);
+            } catch (e) {
+                errorEl.textContent = `Failed to load detail: ${e.message || e}`;
+            }
+        }
+
+        // Derive what's "next" for this sequence, in priority order:
+        //   1. If there's a future scheduled block referencing this sequence,
+        //      the first (earliest) one is the definitive next-to-air. We use
+        //      its episode_path to highlight the matching row.
+        //   2. Otherwise, fall back to the sequence's internal pointer
+        //      (effective_next_index from the detail response). This is what
+        //      the next schedule build would pick, so it's still a meaningful
+        //      "next" even when no blocks reference the sequence today.
+        //   3. If neither signal is available, return null.
+        //
+        // Returns { source, episode_index, episode_basename, block? } or null.
+        // source is 'scheduled' or 'pointer' so the caller can show different
+        // wording for the two cases.
+        function getNextScheduled(detail) {
+            if (!detail) return null;
+            const blocks = detail.scheduled_blocks || [];
+            if (blocks.length) {
+                const first = blocks[0];
+                let idx = -1;
+                if (first.episode_path) {
+                    const ep = (detail.episodes || []).find(e => e.fpath === first.episode_path);
+                    if (ep) idx = ep.index;
+                }
+                return {
+                    source: 'scheduled',
+                    block: first,
+                    episode_index: idx,
+                    episode_basename: first.episode_basename || (idx >= 0 ? detail.episodes[idx].basename : '')
+                };
+            }
+            // Pointer fallback - use the sequence's effective_next_index
+            const pointerIdx = (typeof detail.effective_next_index === 'number')
+                ? detail.effective_next_index
+                : (typeof detail.current_index === 'number' ? detail.current_index : -1);
+            if (pointerIdx < 0) return null;
+            const ep = (detail.episodes || []).find(e => e.index === pointerIdx);
+            if (!ep) return null;
+            return {
+                source: 'pointer',
+                block: null,
+                episode_index: pointerIdx,
+                episode_basename: ep.basename || '',
+            };
+        }
+
+        function renderDetailInfo(detail) {
+            const infoEl = document.getElementById('seq-detail-info');
+            const next = getNextScheduled(detail);
+            const blockCount = (detail.scheduled_blocks || []).length;
+
+            let nextLine;
+            if (next && next.source === 'scheduled') {
+                nextLine = `
+                    <div style="margin-top:0.4em;">
+                        <strong style="color:var(--p-accent);">Next scheduled episode:</strong>
+                        ${escapeHtml(next.episode_basename || '(unknown)')}
+                        <span style="color:#bbb;">@ ${escapeHtml(formatDT(next.block.start_time))}</span>
+                        ${blockCount > 1 ? `<span style="color:#bbb;"> · ${blockCount - 1} more upcoming</span>` : ''}
+                    </div>
+                `;
+            } else if (next && next.source === 'pointer') {
+                // No scheduled blocks, but the sequence has a pointer set
+                // (either from a previous jump or the natural start_index).
+                // Show it so the user can tell clicks on the episode list
+                // are actually moving the pointer.
+                nextLine = `
+                    <div style="margin-top:0.4em;">
+                        <strong style="color:var(--p-accent);">Next build will start at:</strong>
+                        #${next.episode_index} ${escapeHtml(next.episode_basename)}
+                    </div>
+                    <div style="margin-top:0.2em; color:#bbb; font-size:0.88em;">
+                        <em>No upcoming scheduled blocks reference this sequence yet.</em>
+                        Click an episode below to move the pointer; it will become the
+                        starting episode on the next schedule build.
+                    </div>
+                `;
+            } else {
+                nextLine = `
+                    <div style="margin-top:0.4em; color:#bbb;">
+                        <em>No upcoming scheduled blocks use this sequence.</em>
+                        Picking an episode will set it as the starting point for the next schedule build.
+                    </div>
+                `;
+            }
+
+            infoEl.innerHTML = `
+                <div><strong>Sequence:</strong> ${escapeHtml(detail.sequence_name)}
+                    &nbsp;·&nbsp; tag: <code>${escapeHtml(detail.tag_path)}</code>
+                    &nbsp;·&nbsp; ${detail.episode_count} episodes
+                </div>
+                ${nextLine}
+            `;
+        }
+
+        function renderEpisodeTable() {
+            if (!activeDetail) return;
+            const tbody = document.getElementById('seq-ep-body');
+            const q = (document.getElementById('seq-ep-search').value || '').trim().toLowerCase();
+            const episodes = activeDetail.episodes || [];
+            const next = getNextScheduled(activeDetail);
+            const nextIndex = next ? next.episode_index : -1;
+
+            let rows = '';
+            let shown = 0;
+            for (const ep of episodes) {
+                if (q && !(ep.basename || '').toLowerCase().includes(q)) continue;
+                shown++;
+                const isNext = ep.index === nextIndex;
+                const cls = isNext ? 'current-episode' : '';
+                const status = isNext ? 'NEXT' : '';
+                rows += `<tr class="${cls}" data-ep-idx="${ep.index}">
+                    <td>${ep.index}</td>
+                    <td>${escapeHtml(ep.basename || '')}</td>
+                    <td>${status}</td>
+                </tr>`;
+            }
+            if (!shown) {
+                tbody.innerHTML = '<tr><td colspan="3" style="padding:0.8em;">No matching episodes.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = rows;
+            tbody.querySelectorAll('tr[data-ep-idx]').forEach(tr => {
+                tr.addEventListener('click', () => {
+                    const epIdx = parseInt(tr.getAttribute('data-ep-idx'), 10);
+                    onEpisodeClick(epIdx);
+                });
+            });
+        }
+
+        function renderScheduledBlocksTable(blocks) {
+            const tbody = document.getElementById('seq-sb-body');
+            if (!blocks.length) {
+                tbody.innerHTML = '<tr><td colspan="3" style="padding:0.6em;color:#bbb;">No future blocks currently reference this sequence.</td></tr>';
+                return;
+            }
+            let rows = '';
+            for (let i = 0; i < blocks.length; i++) {
+                const b = blocks[i];
+                const firstClass = (i === 0) ? ' class="current-episode"' : '';
+                rows += `<tr${firstClass}>
+                    <td>${escapeHtml(formatDT(b.start_time))}</td>
+                    <td>${escapeHtml(formatDT(b.end_time))}</td>
+                    <td>${escapeHtml(b.episode_basename || '')}</td>
+                </tr>`;
+            }
+            tbody.innerHTML = rows;
+        }
+
+        async function onEpisodeClick(epIdx) {
+            if (!activeDetail) return;
+            const ep = (activeDetail.episodes || []).find(e => e.index === epIdx);
+            if (!ep) return;
+
+            const next = getNextScheduled(activeDetail);
+            if (next && next.episode_index === epIdx) {
+                // No-op: user clicked the episode that's already next
+                return;
+            }
+
+            const scheduled = (activeDetail.scheduled_blocks || []);
+            const firstStart = scheduled.length ? formatDT(scheduled[0].start_time) : null;
+
+            let bodyHtml;
+            if (scheduled.length > 0) {
+                bodyHtml = `
+                    <div>Set the next scheduled episode for
+                        <strong>${escapeHtml(activeDetail.sequence_name)}</strong> to:</div>
+                    <div style="margin:0.6em 0; padding:0.4em 0.6em; background:#1a1a1a; border:1px solid #444; border-radius:3px;">
+                        #${epIdx} · ${escapeHtml(ep.basename || '')}
+                    </div>
+                    <div>This will rewrite <strong>${scheduled.length}</strong> upcoming scheduled block${scheduled.length === 1 ? '' : 's'}
+                        (starting ${escapeHtml(firstStart)}) to play episodes in order from here.
+                        Future schedule builds will continue from where the rewrites stop.</div>
+                `;
+            } else {
+                bodyHtml = `
+                    <div>Set the starting episode for
+                        <strong>${escapeHtml(activeDetail.sequence_name)}</strong> to:</div>
+                    <div style="margin:0.6em 0; padding:0.4em 0.6em; background:#1a1a1a; border:1px solid #444; border-radius:3px;">
+                        #${epIdx} · ${escapeHtml(ep.basename || '')}
+                    </div>
+                    <div>No upcoming scheduled blocks currently use this sequence, so nothing in the schedule will change.
+                        The next schedule build will start this sequence from the episode you picked.</div>
+                `;
+            }
+
+            showConfirm('Set Next Episode', bodyHtml, () => doSetNext(epIdx));
+        }
+
+        async function doSetNext(epIdx) {
+            const confirmError = document.getElementById('seq-confirm-error');
+            confirmError.textContent = '';
+            if (!activeDetail) return;
+            const okBtn = document.getElementById('seq-confirm-ok');
+            okBtn.disabled = true;
+            const prevText = okBtn.textContent;
+            okBtn.textContent = 'Working...';
+            const seqName = activeDetail.sequence_name;
+            const tagPath = activeDetail.tag_path;
+            try {
+                const url = `/sequences/${encodeURIComponent(selectedStation)}/set_next?` +
+                    `sequence_name=${encodeURIComponent(seqName)}` +
+                    `&tag_path=${encodeURIComponent(tagPath)}`;
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ index: epIdx })
+                });
+                if (!resp.ok) {
+                    const j = await safeJson(resp);
+                    confirmError.textContent = (j && j.detail) || `HTTP ${resp.status}`;
+                    return;
+                }
+                closeConfirmModal();
+                // Refresh the list (picks up new next_scheduled_episode_* values
+                // for every row) and reload the detail modal (scheduled_blocks
+                // reflects the rewrites) in parallel. The detail modal lives
+                // outside the list container, so re-rendering the list behind
+                // it doesn't close or disturb it.
+                await Promise.all([
+                    loadSequences(selectedStation),
+                    loadActiveDetail(seqName, tagPath)
+                ]);
+            } catch (e) {
+                confirmError.textContent = `Request failed: ${e.message || e}`;
+            } finally {
+                okBtn.disabled = false;
+                okBtn.textContent = prevText;
+            }
+        }
+
+        async function onRescanClick() {
+            if (!activeDetail) return;
+            const errorEl = document.getElementById('seq-detail-error');
+            const btn = document.getElementById('seq-detail-rescan');
+            errorEl.textContent = '';
+            errorEl.style.color = '';
+            const prev = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Rescanning...';
+            try {
+                const url = `/sequences/${encodeURIComponent(selectedStation)}/rescan?` +
+                    `sequence_name=${encodeURIComponent(activeDetail.sequence_name)}` +
+                    `&tag_path=${encodeURIComponent(activeDetail.tag_path)}`;
+                const resp = await fetch(url, { method: 'POST' });
+                if (!resp.ok) {
+                    const j = await safeJson(resp);
+                    errorEl.textContent = (j && j.detail) || `HTTP ${resp.status}`;
+                    return;
+                }
+                const fresh = await resp.json();
+                const newCount = fresh.episode_count || 0;
+                const oldCount = (activeDetail.episodes || []).length;
+                const delta = newCount - oldCount;
+                errorEl.style.color = '#6fdb6f';
+                if (delta > 0) {
+                    errorEl.textContent = `Rescan complete. Found ${delta} new file${delta === 1 ? '' : 's'}.`;
+                } else if (delta < 0) {
+                    errorEl.textContent = `Rescan complete. ${-delta} file${delta === -1 ? '' : 's'} removed.`;
+                } else {
+                    errorEl.textContent = 'Rescan complete. No changes.';
+                }
+                // Refresh the list and the detail in parallel so the new
+                // files show up in the episodes table and the list row
+                // count updates at the same time.
+                await Promise.all([
+                    loadSequences(selectedStation),
+                    loadActiveDetail(activeDetail.sequence_name, activeDetail.tag_path),
+                ]);
+                setTimeout(() => {
+                    errorEl.style.color = '';
+                    errorEl.textContent = '';
+                }, 4000);
+            } catch (e) {
+                errorEl.textContent = `Request failed: ${e.message || e}`;
+            } finally {
+                btn.disabled = false;
+                btn.textContent = prev;
+            }
+        }
+
+        function closeDetailModal() {
+            activeDetail = null;
+            document.getElementById('seq-detail-modal').classList.remove('visible');
+        }
+
+        // --- In-page confirmation modal (replaces browser confirm()) ---
+        let pendingConfirmCallback = null;
+
+        function showConfirm(titleText, bodyHtml, onOk) {
+            document.getElementById('seq-confirm-title').textContent = titleText;
+            document.getElementById('seq-confirm-body').innerHTML = bodyHtml;
+            document.getElementById('seq-confirm-error').textContent = '';
+            pendingConfirmCallback = onOk;
+            // Bind OK fresh each time so we don't stack handlers
+            const okBtn = document.getElementById('seq-confirm-ok');
+            okBtn.onclick = async () => {
+                if (typeof pendingConfirmCallback === 'function') {
+                    await pendingConfirmCallback();
+                }
+            };
+            document.getElementById('seq-confirm-modal').classList.add('visible');
+        }
+
+        function closeConfirmModal() {
+            pendingConfirmCallback = null;
+            document.getElementById('seq-confirm-modal').classList.remove('visible');
+        }
+
+        async function safeJson(resp) {
+            try { return await resp.json(); } catch (_) { return null; }
+        }
+        // "2026-11-28 18:00" in local time; unparseable input comes back as is.
+        function formatDT(value) {
+            if (!value) return '';
+            const d = new Date(value);
+            if (Number.isNaN(d.getTime())) return value;
+            const p = (n) => String(n).padStart(2, '0');
+            return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+        }
+    </script>
+</head>
+
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+</body>
+
+</html>

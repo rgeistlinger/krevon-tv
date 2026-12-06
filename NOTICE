@@ -1,0 +1,15 @@
+Krevon
+======
+
+Krevon is licensed under the Mozilla Public License 2.0 — see LICENSE.
+
+Thank you
+---------
+
+Krevon started out, in April 2026, as a fork of FieldStation42, the
+open-source cable-TV simulator by Shane Mason
+(https://github.com/shane-mason/FieldStation42). It has since been
+rewritten as its own project and no longer contains that project's code,
+but it would not exist without it. Thank you, Shane.
+
+Krevon is a personal project by Robert Geistlinger.

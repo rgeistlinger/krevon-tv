@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Guide - Krevon</title>
+<link rel="stylesheet" href="/static/vendor/pure-min.css">
+<link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+<link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+<style>
+    /* The grid takes the whole main column: no width cap, and the bar and
+       the frame share the window's height so the last row is not cut off. */
+    html, body { overflow: hidden; }
+    .app-shell .p-content {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        height: calc(100vh - 0.6em);
+        max-width: none !important;
+        padding: 0.6em 0 0 !important;
+    }
+    .guide-frame {
+        display: block;
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+        border: none;
+    }
+
+    /* Bar above the grid: «  NOW  »  [day] in the middle, the printable
+       guide link on the left, how far ahead on the right. */
+    .guide-bar {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.3em 0.8em 0.55em;
+    }
+    .guide-bar-controls {
+        display: inline-flex;
+        align-items: stretch;
+        overflow: hidden;
+        background: var(--p-surface);
+        border: 1px solid var(--p-border-strong);
+        border-radius: var(--p-radius);
+    }
+    .guide-bar-btn {
+        padding: 0.55em 1.4em;
+        font-family: inherit;
+        font-size: 1rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--p-text);
+        background: transparent;
+        border: none;
+        border-right: 1px solid var(--p-border-strong);
+        cursor: pointer;
+        transition: background 0.1s;
+    }
+    .guide-bar-btn:last-child { border-right: none; }
+    .guide-bar-btn:hover:not(:disabled) { background: var(--p-surface-2); }
+    .guide-bar-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .guide-bar-btn.is-now { min-width: 5.5em; color: var(--p-accent); }
+    .guide-bar-btn.is-now:hover:not(:disabled) { background: var(--p-accent-soft); }
+    /* Single class on purpose: the portal's ".app-shell select" look
+       (field background, border, padding) wins over it. */
+    .guide-bar-day {
+        min-width: 92px;
+        padding: 4px 6px;
+        appearance: auto;
+        -webkit-appearance: menulist;
+        color: var(--p-text);
+    }
+    .guide-bar-ahead {
+        position: absolute;
+        right: 1em;
+        font-size: 0.85em;
+        font-weight: 500;
+        color: var(--p-accent);
+    }
+    .guide-bar-print {
+        position: absolute;
+        left: 1em;
+        font-size: 0.85em;
+        font-weight: 600;
+        color: var(--p-text-muted);
+        text-decoration: none;
+    }
+    .guide-bar-print:hover { color: var(--p-accent); text-decoration: none; }
+</style>
+</head>
+<body>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+/*
+ * Portal Guide page: the grid itself is guide_frame.html in a frame; this
+ * page owns the bar above it. The buttons send { type: 'guide-nav', ... }
+ * to the frame, and the frame answers every move with { type:
+ * 'guide-state', offsetMinutes, dayOffset, ... } which sets the buttons.
+ */
+(function () {
+    'use strict';
+
+    const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const DAYS_AHEAD = 7;
+    let daysListedFor = '';
+
+    const el = (id) => document.getElementById(id);
+
+    function toFrame(message) {
+        const frame = el('guide-frame');
+        if (frame && frame.contentWindow) frame.contentWindow.postMessage(message, '*');
+    }
+
+    // Today and the six days after it, relabelled once the date changes so
+    // a page left open overnight stays right.
+    function listDays() {
+        const today = new Date();
+        if (daysListedFor === today.toDateString()) return;
+        daysListedFor = today.toDateString();
+        const options = [];
+        for (let n = 0; n < DAYS_AHEAD; n++) {
+            const day = new Date(today);
+            day.setDate(today.getDate() + n);   // calendar days, not 24-hour steps
+            const label = n === 0 ? 'Today' : `${DAY_NAMES[day.getDay()]} ${day.getMonth() + 1}/${day.getDate()}`;
+            options.push(`<option value="${n}">${label}</option>`);
+        }
+        el('guide-day').innerHTML = options.join('');
+    }
+
+    function aheadText(minutes) {
+        const parts = [];
+        const days = Math.floor(minutes / 1440);
+        const hours = Math.floor((minutes % 1440) / 60);
+        const mins = minutes % 60;
+        if (days) parts.push(`${days}d`);
+        if (hours) parts.push(`${hours}h`);
+        if (mins) parts.push(`${mins}m`);
+        return `+${parts.join(' ')} ahead`;
+    }
+
+    function showState(offsetMinutes, dayOffset) {
+        listDays();
+        el('guide-day').value = String(Math.max(0, Math.min(DAYS_AHEAD - 1, dayOffset)));
+        const ahead = offsetMinutes > 0;
+        el('guide-back').disabled = !ahead;
+        el('guide-now').disabled = !ahead;
+        el('guide-ahead').textContent = ahead ? aheadText(offsetMinutes) : '';
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        window.krevonCommon.initTheme();
+        const page = `
+            <div class="guide-bar">
+                <a class="guide-bar-print krevon-master-only" href="/static/tvguide.html" title="Printable guide — newsstand-style PDF export">⎙ Print guide</a>
+                <div class="guide-bar-controls">
+                    <button id="guide-back" class="guide-bar-btn" title="Back 2 hours" disabled>&laquo;</button>
+                    <button id="guide-now" class="guide-bar-btn is-now" title="Jump to now" disabled>NOW</button>
+                    <button id="guide-forward" class="guide-bar-btn" title="Forward 2 hours">&raquo;</button>
+                    <select id="guide-day" class="guide-bar-btn guide-bar-day" title="Jump to a day — same time of day"></select>
+                </div>
+                <span id="guide-ahead" class="guide-bar-ahead"></span>
+            </div>
+            <iframe id="guide-frame" class="guide-frame" title="Guide" src="/static/guide_frame.html?v=${Date.now()}"></iframe>
+        `;
+        document.body.innerHTML = await window.krevonCommon.createPageLayout('Guide', page);
+        // The sidebar already says where we are; a page heading would only
+        // push the grid down.
+        const heading = document.querySelector('.p-content h1');
+        if (heading) heading.remove();
+
+        listDays();
+        el('guide-back').addEventListener('click', () => toFrame({ type: 'guide-nav', direction: 'back' }));
+        el('guide-now').addEventListener('click', () => toFrame({ type: 'guide-nav', direction: 'now' }));
+        el('guide-forward').addEventListener('click', () => toFrame({ type: 'guide-nav', direction: 'forward' }));
+        // The frame works out the date: it keeps the clock the grid runs on.
+        el('guide-day').addEventListener('change', (event) => toFrame({
+            type: 'guide-nav', direction: 'jump-day', dayOffset: parseInt(event.target.value, 10) || 0,
+        }));
+    });
+
+    window.addEventListener('message', (event) => {
+        const msg = event.data;
+        if (!msg || msg.type !== 'guide-state' || !el('guide-day')) return;
+        const offset = msg.offsetMinutes || 0;
+        showState(offset, typeof msg.dayOffset === 'number' ? msg.dayOffset : Math.floor(offset / 1440));
+    });
+})();
+</script>
+</body>
+</html>

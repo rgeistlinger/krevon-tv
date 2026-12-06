@@ -1,0 +1,34 @@
+# Krevon — bridge networking instead of host networking.
+#
+# The normal install shares the host's network (docker-compose.yml,
+# `network_mode: host`) so that TVs can find the server by itself. This
+# file is for the cases where that is not wanted or not possible: the
+# container gets its own network and ONE port is published on the host.
+#
+# What you give up: the server's Bonjour / mDNS advertisement stays
+# inside the container, so the player's "Browse" button finds nothing.
+# Type the server's address on each TV instead.
+#
+# ./krevon-server uses this file when .env says KREVON_NETWORK=bridge
+# (`./krevon-server install --network bridge`). By hand:
+#
+#     docker compose -f docker-compose.yml -f docker-compose.bridge.yml up -d
+#
+# (add `-f docker-compose.override.yml` before the last -f if you have
+# one — Compose only loads it by itself when no -f is given), or let the
+# script build the command: ./krevon-server compose up -d
+#
+# From .env:
+#   KREVON_PORT   port on the host (default 7979). Inside the container
+#                 the server stays on 7979: do not change the HTTP port
+#                 in the setup wizard on a bridge install.
+#   KREVON_BIND   address on the host to publish on. 0.0.0.0 (default)
+#                 = every network the host is on; 127.0.0.1 = only this
+#                 machine.
+services:
+  krevon-master:
+    network_mode: bridge
+    environment:
+      - KREVON_NETWORK=bridge
+    ports:
+      - "${KREVON_BIND:-0.0.0.0}:${KREVON_PORT:-7979}:7979"

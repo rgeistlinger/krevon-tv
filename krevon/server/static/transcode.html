@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<!--
+  Convert — admin-only media transcode queue.
+
+  Enqueue jobs (single file or batch), monitor progress, retry
+  failures. Output goes to a sibling .converted.{mkv,mp4} file next to
+  the source. With "Replace original" on, each completed conversion
+  swaps in-place (preserving library UUID/metadata/chapters) and moves
+  the source to a dated .transcode_quarantine/ folder.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Convert - Krevon</title>
+  <script>window.Krevon_NAV = 'transcode';</script>
+  <link rel="stylesheet" href="/static/vendor/pure-min.css">
+  <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+  <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+  <style>
+    .tx-card {
+      background: var(--p-surface); border: 1px solid var(--p-border);
+      border-radius: 6px; padding: 1.0em 1.2em; margin-bottom: 1em;
+      max-width: 1100px;
+    }
+    .tx-summary { display: flex; gap: 0.65em; flex-wrap: wrap; align-items: center; margin-bottom: 0.8em; }
+    /* AZURE de-pill: summary counts as quiet colored text */
+    .tx-summary .pill { font-size: 0.9em; font-weight: 600; color: var(--p-text-muted); }
+    .tx-summary .pill strong { font-variant-numeric: tabular-nums; }
+    .tx-summary .pill.running  { color:#9fd4ff; }
+    .tx-summary .pill.done     { color:#b6e8c2; }
+    .tx-summary .pill.failed   { color:#ffb3ab; }
+    .tx-summary .pill.cancelled{ color:#cbb8ea; }
+
+    .tx-form .row { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 0.8em 1em; margin-bottom: 0.8em; }
+    .tx-form .row > div { display: flex; flex-direction: column; }
+    .tx-form label { font-size: 0.84em; color: var(--p-text-muted); margin-bottom: 0.25em; }
+    .tx-form textarea.p-input {
+      min-height: 5em; font-family: ui-monospace, Menlo, monospace; font-size: 0.85em; resize: vertical;
+    }
+
+    table.tx-jobs { width: 100%; border-collapse: collapse; max-width: 1100px; }
+    table.tx-jobs th, table.tx-jobs td {
+      text-align: left; padding: 0.55em 0.65em;
+      border-bottom: 1px solid var(--p-border); font-size: 0.9em;
+    }
+    table.tx-jobs th { color: var(--p-text-muted); font-weight: 500; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.04em; }
+    table.tx-jobs td.path {
+      font-family: ui-monospace, Menlo, monospace; font-size: 0.82em;
+      max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    table.tx-jobs td.actions { white-space: nowrap; }
+    /* AZURE de-pill: dot + word job states */
+    .tx-state {
+      display: inline-flex; align-items: center; gap: 0.5em;
+      font-size: 0.82em; font-weight: 600; white-space: nowrap;
+    }
+    .tx-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%;
+      background: currentColor; flex-shrink: 0; }
+    .tx-state.queued    { color:#bfc8d8; }
+    .tx-state.running   { color:var(--p-accent); }
+    .tx-state.done      { color:var(--p-success); }
+    .tx-state.failed    { color:var(--p-danger); }
+    .tx-state.cancelled { color:#cbb8ea; }
+
+    .tx-progress {
+      width: 130px; height: 12px; background: var(--p-bg-tint);
+      border: 1px solid var(--p-border); border-radius: 3px; overflow: hidden;
+      position: relative;
+    }
+    .tx-progress .bar { height: 100%; background: linear-gradient(90deg,#3d7bbe,#5ca0e3); transition: width 0.5s ease; }
+    .tx-progress .pct {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 0.72em; color: var(--p-text); font-variant-numeric: tabular-nums;
+    }
+
+    .tx-empty {
+      padding: 1.4em; color: var(--p-text-muted); text-align: center; font-size: 0.92em;
+    }
+    .tx-error {
+      font-family: ui-monospace, Menlo, monospace; font-size: 0.78em;
+      color:#f0bdbd; background:#2a1818; padding: 0.4em 0.65em; border-radius: 3px;
+      max-width: 720px; white-space: pre-wrap; word-break: break-word;
+    }
+    .tx-toolbar {
+      display: flex; gap: 0.5em; align-items: center; margin: 0.4em 0 0.9em 0;
+      flex-wrap: wrap;
+    }
+    .tx-toolbar select.p-select { min-width: 140px; }
+    .tx-help {
+      max-width: 1100px; background: var(--p-bg-tint);
+      border: 1px solid var(--p-border); border-radius: 6px;
+      padding: 0.85em 1.1em; margin-bottom: 1em; font-size: 0.88em; color: var(--p-text);
+    }
+    .tx-help code { background: var(--p-surface); padding: 0 0.35em; border-radius: 3px; }
+
+    /* Source-format picker */
+    .tx-fmt-results { margin-top: 0.6em; }
+    .tx-fmt-bar {
+      display: flex; gap: 0.6em; align-items: center; flex-wrap: wrap;
+      margin-bottom: 0.55em;
+    }
+    .tx-fmt-bar .tx-fmt-total { font-size: 0.85em; color: var(--p-text-muted); }
+    .tx-fmt-list {
+      border: 1px solid var(--p-border); border-radius: 5px;
+      max-height: 280px; overflow-y: auto; background: var(--p-bg-tint);
+    }
+    .tx-fmt-row {
+      display: flex; align-items: center; gap: 0.6em;
+      padding: 0.4em 0.7em; border-bottom: 1px solid var(--p-border);
+      font-size: 0.9em;
+    }
+    .tx-fmt-row:last-child { border-bottom: none; }
+    .tx-fmt-row label { display: flex; align-items: center; gap: 0.55em; cursor: pointer; flex: 1; margin: 0; }
+    .tx-fmt-row .cat {
+      font-size: 0.74em; color: var(--p-text-muted); text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .tx-fmt-row .cnt {
+      font-variant-numeric: tabular-nums; color: var(--p-text-muted);
+      font-size: 0.85em; white-space: nowrap;
+    }
+
+    /* Shared macOS-style on/off toggle (canonical copy from portal.css;
+       this page loads default.css which doesn't carry it). */
+    .toggle-switch {
+      position: relative; display: inline-block;
+      width: 42px; height: 22px; flex-shrink: 0;
+    }
+    .toggle-switch input { display: none; }
+    .toggle-slider {
+      position: absolute; cursor: pointer;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: var(--p-border); transition: .2s; border-radius: 22px;
+    }
+    .toggle-slider:before {
+      position: absolute; content: "";
+      height: 16px; width: 16px; left: 3px; bottom: 3px;
+      background: var(--p-text); transition: .2s; border-radius: 50%;
+    }
+    .toggle-switch input:checked + .toggle-slider { background: var(--p-accent); }
+    .toggle-switch input:checked + .toggle-slider:before {
+      transform: translateX(20px); background: #ffffff;
+    }
+  </style>
+</head>
+<body>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+  const content = `
+    <nav class="p-subnav" aria-label="Library sections">
+                <a href="/static/library.html" class="p-subnav-link">Library</a>
+                <a href="/static/incoming.html" class="p-subnav-link">Incoming</a>
+                <a href="/static/library_health.html" class="p-subnav-link">Health</a>
+                <a href="/static/transcode.html" class="p-subnav-link active">Convert</a>
+                <a href="/static/commercials.html" class="p-subnav-link">Commercials</a>
+            </nav>
+    <div class="p-page-title">
+      <div>
+        <h1>Convert</h1>
+        <p class="desc">Re-encode source media into a streaming-friendly container. By default the output is a sibling <code>.converted.&lt;ext&gt;</code> file and the source is left untouched; turn on <strong>Replace original</strong> below to swap the converted file in-place and quarantine the source.</p>
+      </div>
+      <div>
+        <button id="tx-clear-done" class="pure-button" type="button" title="Delete all completed (done) jobs from this list. Queued/running/failed are kept.">Clear completed</button>
+        <button id="tx-clear-failed" class="pure-button" type="button" title="Delete all failed and cancelled jobs from this list. Queued/running/done are kept. Files on disk are not touched.">Clear failed</button>
+        <button id="tx-refresh" class="pure-button" type="button">Refresh</button>
+      </div>
+    </div>
+
+    <div class="tx-help">
+      <strong>When to convert:</strong> if a file stutters during streaming playback (typically old DivX / Xvid AVIs with high bitrate or non-standard frame rate),
+      re-encoding to MKV or MP4 with a modern x264 stream eliminates the per-packet
+      read pathologies that cause those failures.
+      <strong>MKV</strong> is recommended for content with embedded subtitles or multiple audio tracks;
+      <strong>MP4</strong> is the broadly compatible alternative.
+    </div>
+
+    <div class="tx-card">
+      <h3 style="margin-top:0;">Find by source format</h3>
+      <p class="desc" style="margin-top:-0.3em;">Pull every file of a given container (e.g. old <strong>AVI</strong>s) straight from the library, grouped by show. Check the shows you want and add them to the queue list below &mdash; no need to know the paths.</p>
+      <div class="tx-fmt-bar">
+        <label style="font-size:0.85em; color:var(--p-text-muted);">Source format:</label>
+        <select id="tx-fmt-filter" class="p-select" style="min-width:200px;">
+          <option value="">Loading…</option>
+        </select>
+        <button id="tx-fmt-load" class="pure-button" type="button">Load files</button>
+        <span id="tx-fmt-feedback" style="font-size:0.86em; color:var(--p-text-muted);"></span>
+      </div>
+      <div id="tx-fmt-results" class="tx-fmt-results"></div>
+    </div>
+
+    <div class="tx-card">
+      <h3 style="margin-top:0;">Enqueue jobs</h3>
+      <div class="tx-form">
+        <div>
+          <label>Source paths (one per line, full paths as the server sees them — on Docker, <code>/app/media/...</code>)</label>
+          <textarea id="tx-paths" class="p-input"
+            placeholder="…/TV Shows/Punky_Brewster/S01/1x01 - Punky Finds A Home 1.avi&#10;…/TV Shows/Punky_Brewster/S01/1x02 - Punky Finds A Home 2.avi"></textarea>
+        </div>
+        <div class="row" style="margin-top: 0.8em;">
+          <div>
+            <label>Target format</label>
+            <select id="tx-format" class="p-select">
+              <option value="mkv" selected>MKV (recommended)</option>
+              <option value="mp4">MP4</option>
+            </select>
+          </div>
+          <div>
+            <label>Video codec</label>
+            <select id="tx-vcodec" class="p-select">
+              <option value="h264_nvenc">H.264 (NVENC · GPU — fast)</option>
+              <option value="hevc_nvenc">H.265 (NVENC · GPU — fast)</option>
+              <option value="libx264" selected>H.264 (libx264 · CPU — best size)</option>
+              <option value="libx265">H.265 (libx265 · CPU — best size)</option>
+            </select>
+          </div>
+          <div>
+            <label>CRF (quality, lower = better)</label>
+            <input id="tx-crf" class="p-input" type="number" min="0" max="51" value="20">
+          </div>
+          <div>
+            <label>Preset (speed vs. compression)</label>
+            <select id="tx-preset" class="p-select">
+              <option value="ultrafast">ultrafast</option>
+              <option value="superfast">superfast</option>
+              <option value="veryfast">veryfast</option>
+              <option value="faster">faster</option>
+              <option value="fast">fast</option>
+              <option value="medium" selected>medium</option>
+              <option value="slow">slow</option>
+              <option value="slower">slower</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin: 0.2em 0 0.8em 0;">
+          <label style="display:flex; align-items:flex-start; gap:0.6em; cursor:pointer; font-size:0.9em;">
+            <span class="toggle-switch" style="margin-top:0.1em;">
+              <input type="checkbox" id="tx-swap">
+              <span class="toggle-slider"></span>
+            </span>
+            <span><strong>Replace original after conversion</strong> (quarantine source).
+              When on, each completed conversion swaps in-place &mdash; same library UUID,
+              metadata and chapter markers preserved &mdash; and the original moves to a
+              dated <code>.transcode_quarantine/</code> folder (not deleted). A file that's
+              live on a station right now is skipped until it's off-air. Off = a sibling
+              <code>.converted.&lt;ext&gt;</code> is written and nothing is touched.</span>
+          </label>
+        </div>
+        <div style="display:flex; gap:0.6em; align-items:center;">
+          <button id="tx-enqueue" class="pure-button pure-button-primary" type="button">Enqueue</button>
+          <span id="tx-enqueue-feedback" style="font-size: 0.88em;"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="tx-card">
+      <h3 style="margin-top:0;">Jobs</h3>
+      <div id="tx-summary" class="tx-summary"></div>
+
+      <div class="tx-toolbar">
+        <label style="font-size: 0.85em; color: var(--p-text-muted);">State filter:</label>
+        <select id="tx-filter" class="p-select">
+          <option value="">All</option>
+          <option value="queued,running">Active</option>
+          <option value="queued">Queued</option>
+          <option value="running">Running</option>
+          <option value="done">Done</option>
+          <option value="failed">Failed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+      </div>
+
+      <div id="tx-jobs-container"></div>
+    </div>
+  `;
+
+  if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+    document.body.innerHTML = await window.krevonCommon.createPageLayout('Convert', content);
+  } else {
+    document.body.innerHTML = content;
+  }
+
+  init();
+});
+
+// ----- state + render ------------------------------------------------
+
+let _refreshTimer = null;
+
+async function init() {
+  document.getElementById('tx-enqueue').addEventListener('click', enqueueClicked);
+  document.getElementById('tx-refresh').addEventListener('click', () => refresh());
+  document.getElementById('tx-clear-done').addEventListener('click', clearCompleted);
+  document.getElementById('tx-clear-failed').addEventListener('click', clearFailed);
+  document.getElementById('tx-filter').addEventListener('change', refresh);
+  document.getElementById('tx-fmt-load').addEventListener('click', loadFormatFiles);
+  loadFormats();
+  loadEncoders();
+  refresh();
+}
+
+// ----- source-format picker ------------------------------------------
+
+// Preselect the GPU encoder only where the server has a working one;
+// elsewhere the CPU encoder is the default and the GPU choices say why
+// they aren't.
+async function loadEncoders() {
+  const sel = document.getElementById('tx-vcodec');
+  try {
+    const r = await window.krevonApi.get('admin/transcode/encoders');
+    if (r && r.gpu) {
+      // The Mac and Windows servers' own hardware encoders
+      // (VideoToolbox, AMD, Windows) are offered when they're the one
+      // this server uses.
+      const names = {h264_videotoolbox: 'VideoToolbox', h264_amf: 'AMD',
+                     h264_mf: 'Windows'};
+      if (![...sel.options].some(o => o.value === r.default) && names[r.default]) {
+        const o = document.createElement('option');
+        o.value = r.default;
+        o.textContent = `H.264 (${names[r.default]} · GPU — fast)`;
+        sel.insertBefore(o, sel.firstChild);
+      }
+      sel.value = [...sel.options].some(o => o.value === r.default)
+        ? r.default : 'h264_nvenc';
+      return;
+    }
+  } catch (e) { /* older server: keep the CPU default */ }
+  sel.value = 'libx264';
+  for (const o of sel.options) {
+    if (o.value.endsWith('_nvenc') && !o.textContent.includes('needs')) {
+      o.textContent += ' — needs an NVIDIA GPU set up on the server';
+    }
+  }
+}
+
+async function loadFormats() {
+  const sel = document.getElementById('tx-fmt-filter');
+  try {
+    const r = await window.krevonApi.get('admin/transcode/source-formats');
+    const fmts = r.formats || [];
+    if (!fmts.length) {
+      sel.innerHTML = `<option value="">(no video files)</option>`;
+      return;
+    }
+    sel.innerHTML = fmts.map(f =>
+      `<option value="${escapeHtml(f.ext)}">${escapeHtml(f.ext.toUpperCase())} — ${f.count} file${f.count === 1 ? '' : 's'}</option>`
+    ).join('');
+    // Default to the first legacy/lossy container that's worth converting
+    // (avi/flv/wmv/mpg/mpeg/m4v…), not mkv/mp4 which rarely need it.
+    const legacy = fmts.find(f => !['mkv', 'mp4'].includes(f.ext));
+    if (legacy) sel.value = legacy.ext;
+  } catch (e) {
+    sel.innerHTML = `<option value="">(failed to load)</option>`;
+    console.error('loadFormats failed', e);
+  }
+}
+
+async function loadFormatFiles() {
+  const ext = document.getElementById('tx-fmt-filter').value;
+  const fb = document.getElementById('tx-fmt-feedback');
+  const out = document.getElementById('tx-fmt-results');
+  if (!ext) { fb.textContent = 'Pick a format first.'; return; }
+  fb.textContent = 'Loading…';
+  fb.style.color = 'var(--p-text-muted)';
+  out.innerHTML = '';
+  try {
+    const r = await window.krevonApi.get(`admin/transcode/source-files?ext=${encodeURIComponent(ext)}`);
+    window._txFmtShows = r.shows || [];
+    fb.textContent = `${r.total} ${ext.toUpperCase()} file${r.total === 1 ? '' : 's'} across ${(r.shows || []).length} show${(r.shows || []).length === 1 ? '' : 's'}.`;
+    renderFormatResults(ext, r.shows || []);
+  } catch (e) {
+    fb.style.color = '#f0bdbd';
+    fb.textContent = `Failed: ${e.message || e}`;
+  }
+}
+
+function renderFormatResults(ext, shows) {
+  const out = document.getElementById('tx-fmt-results');
+  if (!shows.length) {
+    out.innerHTML = `<div class="tx-empty">No ${escapeHtml(ext.toUpperCase())} files in the library.</div>`;
+    return;
+  }
+  const rows = shows.map((s, i) => `
+    <div class="tx-fmt-row">
+      <label>
+        <input type="checkbox" class="tx-fmt-cb" data-idx="${i}">
+        <span>${escapeHtml(s.tag)}</span>
+        <span class="cat">${escapeHtml(s.category || '')}</span>
+      </label>
+      <span class="cnt">${s.count} file${s.count === 1 ? '' : 's'}</span>
+    </div>
+  `).join('');
+  out.innerHTML = `
+    <div class="tx-fmt-bar">
+      <label style="display:flex; align-items:center; gap:0.5em; font-size:0.86em; cursor:pointer;">
+        <input type="checkbox" id="tx-fmt-all"> Select all
+      </label>
+      <button id="tx-fmt-add" class="pure-button pure-button-primary" type="button">Add selected → queue list</button>
+      <span id="tx-fmt-selinfo" class="tx-fmt-total"></span>
+    </div>
+    <div class="tx-fmt-list">${rows}</div>
+  `;
+  const updateSelInfo = () => {
+    const checked = out.querySelectorAll('.tx-fmt-cb:checked');
+    let n = 0;
+    checked.forEach(cb => { n += (shows[parseInt(cb.dataset.idx, 10)] || {}).count || 0; });
+    document.getElementById('tx-fmt-selinfo').textContent =
+      checked.length ? `${checked.length} show${checked.length === 1 ? '' : 's'}, ${n} file${n === 1 ? '' : 's'} selected` : '';
+  };
+  out.querySelectorAll('.tx-fmt-cb').forEach(cb => cb.addEventListener('change', updateSelInfo));
+  document.getElementById('tx-fmt-all').addEventListener('change', (e) => {
+    out.querySelectorAll('.tx-fmt-cb').forEach(cb => { cb.checked = e.target.checked; });
+    updateSelInfo();
+  });
+  document.getElementById('tx-fmt-add').addEventListener('click', () => addSelectedToQueue(out));
+}
+
+function addSelectedToQueue(out) {
+  const shows = window._txFmtShows || [];
+  const checked = out.querySelectorAll('.tx-fmt-cb:checked');
+  if (!checked.length) { krevonToast('Check at least one show first.', 'error'); return; }
+  const toAdd = [];
+  checked.forEach(cb => {
+    const s = shows[parseInt(cb.dataset.idx, 10)];
+    if (s && s.paths) toAdd.push(...s.paths);
+  });
+  const ta = document.getElementById('tx-paths');
+  const existing = ta.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const seen = new Set(existing);
+  let added = 0;
+  for (const p of toAdd) {
+    if (!seen.has(p)) { existing.push(p); seen.add(p); added++; }
+  }
+  ta.value = existing.join('\n');
+  const fb = document.getElementById('tx-enqueue-feedback');
+  fb.style.color = 'var(--p-text-muted)';
+  fb.textContent = `Added ${added} path${added === 1 ? '' : 's'} to the queue list (${existing.length} total). Review options, then Enqueue.`;
+  ta.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function scheduleRefresh() {
+  if (_refreshTimer) clearTimeout(_refreshTimer);
+  const hasActive = (window._txLastSummary &&
+                     ((window._txLastSummary.queued || 0) + (window._txLastSummary.running || 0) > 0));
+  _refreshTimer = setTimeout(refresh, hasActive ? 3000 : 15000);
+}
+
+async function refresh() {
+  // Pause while the tab is hidden — re-poll on the next tick after
+  // it's visible again (clients.html pattern).
+  if (document.hidden) { scheduleRefresh(); return; }
+  try {
+    const state = document.getElementById('tx-filter').value;
+    const url = state ? `admin/transcode/jobs?state=${encodeURIComponent(state)}` : 'admin/transcode/jobs';
+    const r = await window.krevonApi.get(url);
+    renderSummary(r.summary || {});
+    renderJobs(r.jobs || []);
+    window._txLastSummary = r.summary || {};
+  } catch (e) {
+    console.error('refresh failed', e);
+  } finally {
+    scheduleRefresh();
+  }
+}
+
+function renderSummary(s) {
+  const el = document.getElementById('tx-summary');
+  const cells = [
+    { key: 'queued',    label: 'Queued' },
+    { key: 'running',   label: 'Running' },
+    { key: 'done',      label: 'Done' },
+    { key: 'failed',    label: 'Failed' },
+    { key: 'cancelled', label: 'Cancelled' },
+  ];
+  el.innerHTML = cells.map(c => `
+    <span class="pill ${c.key}"><strong>${s[c.key] || 0}</strong> ${c.label}</span>
+  `).join('');
+}
+
+function renderJobs(jobs) {
+  const c = document.getElementById('tx-jobs-container');
+  if (!jobs.length) {
+    c.innerHTML = `<div class="tx-empty">No jobs matching this filter.</div>`;
+    return;
+  }
+  const rows = jobs.map(j => {
+    const pct = (j.progress_pct || 0).toFixed(1);
+    const stateBadge = `<span class="tx-state ${j.state}">${j.state}</span>`;
+    const progress = (j.state === 'running')
+      ? `<div class="tx-progress"><div class="bar" style="width:${pct}%"></div><div class="pct">${pct}%</div></div>`
+      : (j.state === 'done' ? `<span style="color:#b6e8c2; font-size:0.85em;">complete</span>` : '');
+    let actions = '';
+    if (j.state === 'queued' || j.state === 'running') {
+      actions = `<button class="pure-button" data-act="cancel" data-id="${j.id}">Cancel</button>`;
+    } else if (j.state === 'failed' || j.state === 'cancelled') {
+      actions = `<button class="pure-button" data-act="retry" data-id="${j.id}">Retry</button>`;
+      // "output already exists" usually = a deploy interrupted the
+      // encode and left a partial; plain Retry just re-fails. Offer
+      // an explicit discard-then-retry for those.
+      if ((j.error || '').indexOf('output already exists') !== -1) {
+        actions += ` <button class="pure-button" data-act="retry-discard" data-id="${j.id}" title="Delete the leftover partial .converted file, then re-encode from scratch.">Retry (discard partial)</button>`;
+      }
+    }
+    const errorRow = j.error
+      ? `<tr><td colspan="6"><div class="tx-error">${escapeHtml(j.error)}</div></td></tr>`
+      : '';
+    return `
+      <tr>
+        <td style="font-variant-numeric: tabular-nums;">#${j.id}</td>
+        <td class="path" title="${escapeHtml(j.src_path)}">${escapeHtml(basename(j.src_path))}</td>
+        <td>${(j.target_format || '').toUpperCase()}</td>
+        <td>${stateBadge}</td>
+        <td>${progress}</td>
+        <td class="actions">${actions}</td>
+      </tr>
+      ${errorRow}
+    `;
+  }).join('');
+  c.innerHTML = `
+    <table class="tx-jobs">
+      <thead><tr><th>ID</th><th>Source</th><th>Format</th><th>State</th><th>Progress</th><th></th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+  c.querySelectorAll('button[data-act]').forEach(btn => {
+    btn.addEventListener('click', () => actOnJob(btn.dataset.act, parseInt(btn.dataset.id, 10)));
+  });
+}
+
+async function actOnJob(act, id) {
+  try {
+    if (act === 'cancel')      await window.krevonApi.post(`admin/transcode/jobs/${id}/cancel`, {});
+    else if (act === 'retry')  await window.krevonApi.post(`admin/transcode/jobs/${id}/retry`, {});
+    else if (act === 'retry-discard') await window.krevonApi.post(`admin/transcode/jobs/${id}/retry-discard`, {});
+    refresh();
+  } catch (e) {
+    krevonToast(`Action failed: ${e.message || e}`, 'error');
+  }
+}
+
+async function clearCompleted() {
+  const n = (window._txLastSummary && window._txLastSummary.done) || 0;
+  if (!n) { krevonToast('No completed jobs to clear.', 'error'); return; }
+  if (!confirm(`Delete ${n} completed job${n === 1 ? '' : 's'} from the list? `
+      + `(Queued, running and failed jobs are kept. This only clears `
+      + `history — the converted files on disk are not touched.)`)) return;
+  try {
+    const r = await window.krevonApi.post(
+      'admin/transcode/jobs/clear?states=done', {});
+    refresh();
+    krevonToast(`Cleared ${r.deleted} completed job${r.deleted === 1 ? '' : 's'}.`);
+  } catch (e) {
+    krevonToast(`Clear failed: ${e.message || e}`, 'error');
+  }
+}
+
+async function clearFailed() {
+  const s = window._txLastSummary || {};
+  const n = (s.failed || 0) + (s.cancelled || 0);
+  if (!n) { krevonToast('No failed or cancelled jobs to clear.', 'error'); return; }
+  if (!confirm(`Delete ${n} failed/cancelled job${n === 1 ? '' : 's'} from the list? `
+      + `(Queued, running and completed jobs are kept. This only clears `
+      + `history — files on disk are not touched.)`)) return;
+  try {
+    const r = await window.krevonApi.post(
+      'admin/transcode/jobs/clear?states=failed,cancelled', {});
+    refresh();
+    krevonToast(`Cleared ${r.deleted} failed/cancelled job${r.deleted === 1 ? '' : 's'}.`);
+  } catch (e) {
+    krevonToast(`Clear failed: ${e.message || e}`, 'error');
+  }
+}
+
+// ----- enqueue --------------------------------------------------------
+
+async function enqueueClicked() {
+  const ta = document.getElementById('tx-paths');
+  const fb = document.getElementById('tx-enqueue-feedback');
+  const paths = ta.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!paths.length) {
+    fb.textContent = 'Add at least one absolute path.';
+    fb.style.color = '#f0bdbd';
+    return;
+  }
+  const fmt    = document.getElementById('tx-format').value;
+  const vcodec = document.getElementById('tx-vcodec').value;
+  const crf    = parseInt(document.getElementById('tx-crf').value, 10);
+  const preset = document.getElementById('tx-preset').value;
+  const swap   = document.getElementById('tx-swap').checked;
+  if (swap && !confirm(
+      `Convert ${paths.length} file${paths.length === 1 ? '' : 's'} AND replace the originals?\n\n`
+      + `Each source is swapped in-place (same library UUID + metadata) and moved to a `
+      + `dated quarantine folder — not deleted. Files airing live on a station are skipped `
+      + `until off-air. You can undo a swap from the quarantine before it's swept.`)) {
+    return;
+  }
+  fb.style.color = 'var(--p-text-muted)';
+  const qs = new URLSearchParams({
+    target_format: fmt, video_codec: vcodec, audio_codec: 'aac',
+    crf: String(crf), preset,
+  }).toString();
+  // The batch endpoint caps each call at 500 paths; chunk under that so
+  // "convert every AVI" (1500+) goes through in one click.
+  const CHUNK = 400;
+  let enq = 0, skip = 0;
+  try {
+    for (let i = 0; i < paths.length; i += CHUNK) {
+      const slice = paths.slice(i, i + CHUNK);
+      fb.textContent = `Enqueuing ${i + 1}–${Math.min(i + CHUNK, paths.length)} of ${paths.length}…`;
+      const r = await window.krevonApi.post(`admin/transcode/jobs/batch?${qs}`,
+        { src_paths: slice, swap_after_done: swap });
+      enq += r.enqueued_count || 0;
+      skip += r.skipped_count || 0;
+    }
+    fb.style.color = '#b6e8c2';
+    fb.textContent = `Enqueued ${enq}${skip ? `, skipped ${skip} (already queued/running)` : ''}.`;
+    ta.value = '';
+    refresh();
+  } catch (e) {
+    fb.style.color = '#f0bdbd';
+    fb.textContent = `Failed after ${enq} enqueued: ${e.message || e}`;
+    refresh();
+  }
+}
+
+// ----- utils ----------------------------------------------------------
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+function basename(p) {
+  if (!p) return '';
+  const i = p.lastIndexOf('/');
+  return i >= 0 ? p.slice(i + 1) : p;
+}
+</script>
+</body>
+</html>

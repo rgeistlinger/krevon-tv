@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!--
+        Library validation off: the Hardened Runtime otherwise refuses
+        any dylib not signed by Apple or with our own Team ID.
+
+        What needs it today: the libretro game cores. They are not in
+        the bundle — LibretroCore dlopen()s them from
+        ~/Library/Application Support/RetroArch/cores/ (fetched by
+        CoreInstaller from the libretro buildbot) or from an installed
+        RetroArch.app, and they are signed by someone else or ad hoc.
+
+        What does NOT need it in a release: the mpv/FFmpeg dylibs.
+        They are built by tools/build-engine.sh into Vendor/Engine, embedded
+        in Contents/Frameworks and re-signed with our Developer ID by
+        installer/build-pkg.sh. (A local build signed ad hoc — no
+        Developer ID set — has no Team ID to match and does rely on
+        this.)
+    -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+
+    <!--
+        App Sandbox keys. The app is NOT sandboxed (ENABLE_APP_SANDBOX
+        = NO, no com.apple.security.app-sandbox key), so these three
+        grant nothing at present; they record what a sandboxed build
+        would need.
+
+        network.client = outbound HTTP (sync from the master, PPV
+        credit forwarding, finalize-watch replay queue, Sparkle).
+        network.server = the in-process Vapor server (settings
+        serverPort, default 7979: player API + portal proxy).
+        files.user-selected.read-write = dates from the folder pickers
+        for contentMappings, retired 2026-04-29; nothing in the app
+        opens an NSOpenPanel any more.
+    -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.network.server</key>
+    <true/>
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+
+    <!--
+        Executable memory that is not code-signed: allow-jit permits
+        MAP_JIT pages, allow-unsigned-executable-memory permits plain
+        writable+executable pages for code that predates MAP_JIT.
+
+        Why they are here: libretro cores. Cores run inside this
+        process, and some carry a dynamic recompiler that generates
+        machine code at runtime — of the defaults in
+        LibretroCore.defaultCoreName, picodrive (Genesis/32X),
+        mupen64plus_next (N64) and pcsx_rearmed (PS1) can; a station
+        config can also name any other core. Without these a dynarec
+        core is killed, or has to fall back to its interpreter, the
+        moment it maps executable memory.
+
+        Not the reason (this comment used to say so): libshaderc.
+        The vendored mpv is built with -Dshaderc=disabled and
+        -Dvulkan=disabled (its embedded configuration says so) and no
+        libshaderc, Vulkan loader or MoltenVK is in the bundle;
+        libplacebo here links only lcms2. mpv's Lua is plain Lua 5.2,
+        not LuaJIT. Of the vendored dylibs only libpcre2 references
+        the MAP_JIT calls (PCRE2's optional regex JIT, reached through
+        GLib).
+
+        History: both keys were added when a Release build died about
+        a second after launch with "SIGKILL (Code Signature Invalid)" /
+        CODESIGNING / Invalid Page, while Debug builds (get-task-allow)
+        ran. That was put down to runtime shader compilation; it was
+        never re-tested without the keys once the vendored dylibs were
+        being re-signed properly, so whether mpv's OpenGL path needs
+        either of them is unverified. Do not remove one without running
+        video AND each core family on a signed, notarized build.
+    -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+</dict>
+</plist>

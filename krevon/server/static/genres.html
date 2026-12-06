@@ -1,0 +1,657 @@
+<!DOCTYPE html>
+<!--
+  Genres — System-menu admin page (Programming Overlay v1.5).
+
+  Rewritten 2026-05-02 (feature request) for "select-genre-then-toggle-
+  shows" UX. Old design had a dialog with a one-show-at-a-time picker
+  + a custom-tag input that didn't belong on a library-shows page;
+  building up a 30-show genre meant 30 modal interactions. New design:
+  pick a genre from a dropdown, see EVERY show in your library as a
+  grid card, click cards to toggle membership. Optimistic save fires
+  on every toggle (with a small "saving…" indicator).
+
+  Custom tags removed — this page is strictly for wiring genres to
+  shows that exist in the library. If a future need surfaces for
+  off-library tags, surface it elsewhere (probably the per-station
+  schedule editor).
+
+  Backend unchanged: GET /system/genres + PUT /system/genres + the
+  library_io list_shows query. Same confs/genres.json file Studio +
+  Mac/Linux/web guides read.
+
+  Reserved names (bumps, commercials, sign_off, off_air, content)
+  are still rejected on save server-side; we also block them client-
+  side so the user gets immediate feedback.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Genres - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        /* Genre selector bar */
+        .gen-bar {
+            display: flex; gap: 0.6em; align-items: center; flex-wrap: wrap;
+        }
+        .gen-bar label {
+            color: var(--p-text-muted); font-size: 0.85em; margin: 0;
+        }
+        .gen-bar select, .gen-bar input[type="text"] {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.45em 0.65em; font-size: 0.95em;
+        }
+        .gen-bar select { min-width: 14em; }
+        .gen-bar input[type="color"] {
+            width: 38px; height: 32px; padding: 2px; cursor: pointer;
+            background: transparent; border: 1px solid var(--p-border);
+            border-radius: 4px;
+        }
+        .gen-bar .save-indicator {
+            font-size: 0.82em; color: var(--p-text-muted);
+            min-width: 5em; text-align: right;
+        }
+        .gen-bar .save-indicator.saving { color: var(--p-accent); }
+        .gen-bar .save-indicator.saved { color: var(--p-success); }
+        .gen-bar .save-indicator.error { color: var(--p-danger); }
+
+        /* Show grid */
+        .show-grid-toolbar {
+            display: flex; gap: 0.6em; align-items: center; margin-bottom: 0.8em;
+            flex-wrap: wrap;
+        }
+        .show-grid-toolbar input[type="text"] {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.45em 0.65em; font-size: 0.95em; min-width: 18em;
+        }
+        .show-grid-toolbar .counts {
+            color: var(--p-text-muted); font-size: 0.85em;
+        }
+        .show-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(11em, 1fr));
+            gap: 0.5em;
+        }
+        .show-card {
+            position: relative;
+            background: var(--p-bg);
+            border: 1.5px solid var(--p-border);
+            border-radius: 5px;
+            padding: 0.55em 0.7em;
+            cursor: pointer;
+            font-size: 0.9em;
+            color: var(--p-text);
+            user-select: none;
+            display: flex; align-items: center; gap: 0.4em;
+            transition: border-color 0.08s, background-color 0.08s;
+        }
+        .show-card:hover {
+            border-color: var(--p-text-muted);
+        }
+        .show-card.selected {
+            /* Inline border-color + background set per-card via JS so the
+               highlight uses the selected genre's own color. */
+            font-weight: 600;
+        }
+        .show-card .check {
+            font-size: 0.85em; opacity: 0;
+            min-width: 0.85em; text-align: center;
+        }
+        .show-card.selected .check { opacity: 1; }
+        .show-card .name {
+            flex: 1; min-width: 0;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .show-card .eps {
+            font-size: 0.78em; color: var(--p-text-faint);
+            flex-shrink: 0;
+        }
+        .show-card.selected .eps { color: rgba(255,255,255,0.75); }
+
+        /* Page-level states (.empty + .help styled by portal.css) */
+
+        /* Reserved-name warning */
+        .reserved-warning {
+            color: var(--p-danger); font-size: 0.82em;
+            margin-top: 0.3em; display: none;
+        }
+        .reserved-warning.visible { display: block; }
+
+        /* New-genre modal (small, just name + color) */
+        .gen-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.65); z-index: 1000;
+            align-items: flex-start; justify-content: center;
+            padding: 5em 1em 4em;
+        }
+        .gen-modal.visible { display: flex; }
+        .gen-modal-card {
+            background: var(--p-popover); border: 1px solid var(--p-border);
+            border-radius: 6px; max-width: 420px; width: 100%;
+            padding: 1.4em 1.5em;
+        }
+        .gen-modal-card h3 { margin-top: 0; }
+        .field { margin-bottom: 0.7em; }
+        .field label {
+            display: block; color: var(--p-text-muted);
+            font-size: 0.82em; margin-bottom: 3px;
+        }
+        .field input[type="text"] {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.45em 0.6em; font-size: 0.95em; width: 100%;
+            box-sizing: border-box;
+        }
+        .field input[type="color"] {
+            width: 60px; height: 36px; padding: 2px; cursor: pointer;
+        }
+        .modal-error {
+            color: var(--p-danger); font-size: 0.88em;
+            min-height: 1.2em; padding-top: 0.4em;
+        }
+        .modal-actions {
+            display: flex; justify-content: flex-end; gap: 0.5em;
+            margin-top: 1em; padding-top: 0.8em;
+            border-top: 1px solid var(--p-border);
+        }
+
+    </style>
+</head>
+<body>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+    const content = `
+        <nav class="p-subnav" aria-label="Curation sections">
+            <a href="/static/genres.html" data-cap="library.genres" class="p-subnav-link active">Genres</a>
+            <a href="/static/tags.html" data-cap="library.genres" class="p-subnav-link">Tags</a>
+            <a href="/static/adult.html" data-cap="library.adult.manage" style="display:none" class="p-subnav-link krevon-master-only">Adult</a>
+        </nav>
+        <div class="p-page-title">
+            <div>
+                <h1>Genres</h1>
+                <p class="desc">Group shows into genres. Each genre's color shows up in the on-screen guide grid + Studio.</p>
+            </div>
+        </div>
+        <div id="banner" class="banner"></div>
+
+        <div class="gen-card">
+            <div class="gen-bar">
+                <label for="gen-select">Genre:</label>
+                <select id="gen-select" onchange="window.gen.onSelectChange()">
+                    <option value="">— Pick a genre —</option>
+                </select>
+                <button class="p-btn p-btn-primary" onclick="window.gen.openNewModal()">+ New Genre</button>
+                <div id="gen-detail" style="display:none; gap:0.6em; align-items:center;">
+                    <span style="color: var(--p-text-muted); font-size:0.85em;">Color:</span>
+                    <input type="color" id="gen-color" onchange="window.gen.onColorChange()">
+                    <span style="color: var(--p-text-muted); font-size:0.85em; margin-left:0.4em;"
+                          title="Default slot duration for shows in this genre.">
+                        Slot:
+                    </span>
+                    <select id="gen-duration" onchange="window.gen.onDurationChange()"
+                            style="background: var(--p-bg); color: var(--p-text); border: 1px solid var(--p-border); border-radius: 4px; padding: 0.4em 0.55em; font-size: 0.92em;">
+                        <option value="">— Not set —</option>
+                        <option value="30">30 min</option>
+                        <option value="60">60 min</option>
+                        <option value="120">120 min</option>
+                        <option value="180">180 min</option>
+                        <option value="240">240 min</option>
+                    </select>
+                    <button class="p-btn p-btn-outline" onclick="window.gen.openRenameModal()">Rename</button>
+                    <button class="p-btn p-btn-danger" onclick="window.gen.deleteCurrent(this)">Delete</button>
+                </div>
+                <div style="flex:1;"></div>
+                <div id="save-indicator" class="save-indicator"></div>
+            </div>
+            <p class="help" id="gen-help">
+                Pick a genre from the dropdown to start tagging shows, or click <b>+ New Genre</b> to create one.
+                Edits save automatically as you click.
+            </p>
+        </div>
+
+        <div class="gen-card" id="show-grid-card" style="display:none;">
+            <div class="show-grid-toolbar">
+                <input type="text" id="show-search" placeholder="Filter shows…" oninput="window.gen.onFilterChange()">
+                <span class="counts" id="show-counts"></span>
+            </div>
+            <div id="show-grid" class="show-grid"><div class="empty">Loading shows…</div></div>
+        </div>
+
+        <!-- New / Rename modal -->
+        <div id="gen-modal" class="gen-modal" role="dialog" aria-modal="true">
+            <div class="gen-modal-card">
+                <h3 id="gen-modal-title">New Genre</h3>
+                <div class="field">
+                    <label for="gen-modal-name">Genre name</label>
+                    <input type="text" id="gen-modal-name" placeholder="e.g. sitcoms, drama, late_night">
+                    <div class="reserved-warning" id="gen-reserved-warn">
+                        That name is reserved (bumps, commercials, sign_off, off_air, content). Pick another.
+                    </div>
+                </div>
+                <div class="field" id="gen-modal-color-field">
+                    <label for="gen-modal-color">Color</label>
+                    <input type="color" id="gen-modal-color" value="#3b82f6">
+                </div>
+                <div class="modal-error" id="gen-modal-error"></div>
+                <div class="modal-actions">
+                    <button type="button" class="p-btn p-btn-outline" onclick="window.gen.closeModal()">Cancel</button>
+                    <button type="button" class="p-btn p-btn-primary" id="gen-modal-save" onclick="window.gen.saveModal()">Create</button>
+                </div>
+            </div>
+        </div>
+    `;
+    if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+        document.body.innerHTML = await window.krevonCommon.createPageLayout('Genres', content);
+    } else {
+        document.body.innerHTML = content;
+    }
+    document.getElementById('gen-modal').addEventListener('click', (e) => {
+        if (e.target.id === 'gen-modal') window.gen.closeModal();
+    });
+    document.getElementById('gen-modal-name').addEventListener('input', () => window.gen.checkReserved());
+    document.getElementById('gen-modal-name').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); window.gen.saveModal(); }
+    });
+
+    await Promise.all([
+        window.gen.loadGenres(),
+        window.gen.loadShows(),
+        window.gen.loadTagDurations(),
+    ]);
+    window.gen.refresh();
+});
+
+window.gen = (() => {
+    const RESERVED = new Set(['bumps', 'commercials', 'sign_off', 'off_air', 'content']);
+    const DEFAULT_COLOR = '#3b82f6';
+
+    // Page state
+    let GENRES = {};            // name → {shows: [...], color}
+    let SHOWS = [];              // [{tag, episode_count}, ...] from library_entries
+    let SELECTED = '';           // currently-selected genre name; '' = none
+    let MODAL_MODE = 'new';      // 'new' | 'rename'
+    let SAVE_TIMER = null;
+    let LAST_KNOWN_SHOWS_FOR_GENRE = null;  // optimistic-rollback snapshot
+    // Phase 8 — per-tag normal_duration_minutes (V2 scheduler input).
+    // Pre-loaded once at page init so the dropdown populates instantly
+    // on genre selection without a per-click round trip. Lookup is by
+    // genre name (a tag in tag_metadata's single-namespace world).
+    // null map → fetch failed, treat all as "not set".
+    let TAG_DURATIONS = {};      // {tag → minutes}
+
+    function escHtml(s) {
+        if (s === null || s === undefined) return '';
+        return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function setBanner(msg, kind) {
+        const b = document.getElementById('banner');
+        if (!b) return;
+        b.textContent = msg;
+        b.className = `banner ${kind || 'info'}`;
+        b.style.display = msg ? 'block' : 'none';
+        if (msg) setTimeout(() => { if (b.textContent === msg) b.style.display = 'none'; }, 5000);
+    }
+    function setSaveIndicator(state, text) {
+        const el = document.getElementById('save-indicator');
+        if (!el) return;
+        el.className = `save-indicator ${state || ''}`;
+        el.textContent = text || '';
+        if (state === 'saved') {
+            // Auto-fade saved indicator after a moment.
+            clearTimeout(SAVE_TIMER);
+            SAVE_TIMER = setTimeout(() => {
+                if (el.classList.contains('saved')) {
+                    el.textContent = '';
+                    el.className = 'save-indicator';
+                }
+            }, 1200);
+        }
+    }
+
+    async function loadGenres() {
+        try {
+            GENRES = await window.krevonApi.get('system/genres');
+        } catch (e) {
+            GENRES = {};
+            setBanner(`Load failed: ${e.detail || e.message || e}`, 'error');
+        }
+    }
+    async function loadTagDurations() {
+        // Read endpoint — no role guard — so this works on player
+        // boxes too even though the dropdown is master-only by being
+        // inside .gen-detail (the page is master-only at the route
+        // level). One query for the whole table; cheap.
+        try {
+            const data = await fetch('/tags/metadata').then(r => r.json());
+            TAG_DURATIONS = {};
+            for (const row of (data.tags || [])) {
+                TAG_DURATIONS[row.tag] = row.normal_duration_minutes;
+            }
+        } catch (_) {
+            TAG_DURATIONS = {};
+        }
+    }
+
+    async function loadShows() {
+        try {
+            // /library/shows is the universal-library list endpoint.
+            // Pull a generous limit — most libraries have <500 shows;
+            // we pre-pull all so the grid filter is purely client-side
+            // (snappy, no debounce dance).
+            const data = await fetch('/library/shows?category=shows&limit=2000').then(r => r.json());
+            SHOWS = (data.shows || []).map(s => ({
+                tag: s.tag,
+                episode_count: s.episode_count || 0,
+            }));
+        } catch (_) {
+            SHOWS = [];
+        }
+    }
+
+    function refresh() {
+        renderGenreSelect();
+        renderShowGrid();
+    }
+
+    function renderGenreSelect() {
+        const sel = document.getElementById('gen-select');
+        const detail = document.getElementById('gen-detail');
+        const help = document.getElementById('gen-help');
+        const names = Object.keys(GENRES).sort();
+        const opts = ['<option value="">— Pick a genre —</option>'];
+        for (const n of names) {
+            const sel2 = (n === SELECTED) ? ' selected' : '';
+            const count = (GENRES[n]?.shows || []).length;
+            opts.push(`<option value="${escHtml(n)}"${sel2}>${escHtml(n)} (${count})</option>`);
+        }
+        sel.innerHTML = opts.join('');
+        if (SELECTED && GENRES[SELECTED]) {
+            detail.style.display = 'flex';
+            const color = GENRES[SELECTED].color || DEFAULT_COLOR;
+            document.getElementById('gen-color').value = color;
+            // Reflect the current slot-duration in the dropdown. ""
+            // matches the "— Not set —" option (the visible warning
+            // for missing-duration genres lives in the show grid via
+            // the upcoming filter, not here).
+            const durSel = document.getElementById('gen-duration');
+            if (durSel) {
+                const cur = TAG_DURATIONS[SELECTED];
+                durSel.value = cur ? String(cur) : '';
+            }
+            help.style.display = 'none';
+        } else {
+            detail.style.display = 'none';
+            help.style.display = '';
+        }
+    }
+
+    function renderShowGrid() {
+        const card = document.getElementById('show-grid-card');
+        const grid = document.getElementById('show-grid');
+        const counts = document.getElementById('show-counts');
+        if (!SELECTED) {
+            card.style.display = 'none';
+            return;
+        }
+        card.style.display = '';
+        const filter = (document.getElementById('show-search')?.value || '').trim().toLowerCase();
+        const inGenre = new Set((GENRES[SELECTED]?.shows) || []);
+        const color = GENRES[SELECTED]?.color || DEFAULT_COLOR;
+        // Show all library shows + any genre members not currently in
+        // the library (e.g. a renamed folder). The latter render with
+        // an "off-disk" hint so the operator can clean them up.
+        const libTags = new Set(SHOWS.map(s => s.tag));
+        const orphaned = [...inGenre].filter(t => !libTags.has(t)).map(tag => ({
+            tag, episode_count: 0, orphaned: true,
+        }));
+        const all = [...orphaned, ...SHOWS];
+
+        const filtered = filter
+            ? all.filter(s => s.tag.toLowerCase().includes(filter))
+            : all;
+
+        const total = SHOWS.length;
+        const sel = inGenre.size;
+        const orphCount = orphaned.length;
+        let countText = `${sel} of ${total} shows in "${SELECTED}"`;
+        if (orphCount) countText += ` · ${orphCount} not in library`;
+        if (filter) countText += ` · ${filtered.length} shown`;
+        counts.textContent = countText;
+
+        if (!filtered.length) {
+            grid.innerHTML = '<div class="empty">No shows match.</div>';
+            return;
+        }
+        grid.innerHTML = filtered.map(s => {
+            const selectedCls = inGenre.has(s.tag) ? ' selected' : '';
+            const orphCls = s.orphaned ? ' orphaned' : '';
+            // Inline highlight using the genre's color so the selection
+            // visually maps to the genre identity.
+            const styleAttr = inGenre.has(s.tag)
+                ? ` style="border-color:${escHtml(color)}; background:${escHtml(color)}; color:#fff;"`
+                : '';
+            const epsLabel = s.orphaned
+                ? '<span class="eps" title="not in current library — rename or remove">⚠</span>'
+                : `<span class="eps">${s.episode_count}</span>`;
+            return `
+                <div class="show-card${selectedCls}${orphCls}"${styleAttr}
+                     data-tag="${escHtml(s.tag)}" onclick="window.gen.toggleShow(this.dataset.tag)">
+                    <span class="check">✓</span>
+                    <span class="name" title="${escHtml(s.tag)}">${escHtml(s.tag)}</span>
+                    ${epsLabel}
+                </div>
+            `;
+        }).join('');
+    }
+
+    function onSelectChange() {
+        SELECTED = document.getElementById('gen-select').value || '';
+        refresh();
+    }
+    function onFilterChange() { renderShowGrid(); }
+
+    async function toggleShow(tag) {
+        if (!SELECTED || !GENRES[SELECTED]) return;
+        // Optimistic: snapshot pre-toggle state for rollback on save error.
+        const before = [...(GENRES[SELECTED].shows || [])];
+        LAST_KNOWN_SHOWS_FOR_GENRE = before;
+        const idx = before.indexOf(tag);
+        const after = idx >= 0
+            ? before.slice(0, idx).concat(before.slice(idx + 1))
+            : [...before, tag];
+        GENRES[SELECTED].shows = after;
+        renderShowGrid();
+        // Refresh dropdown counts.
+        renderGenreSelect();
+        await persistGenres({rollback: () => {
+            GENRES[SELECTED].shows = LAST_KNOWN_SHOWS_FOR_GENRE;
+            renderShowGrid();
+            renderGenreSelect();
+        }});
+    }
+
+    async function onDurationChange() {
+        if (!SELECTED) return;
+        const sel = document.getElementById('gen-duration');
+        const newVal = sel.value;
+        const previous = TAG_DURATIONS[SELECTED];
+        // Optimistic local update + rollback on failure, mirroring
+        // the color-change pattern.
+        if (newVal === '') {
+            // Clear: DELETE the row.
+            delete TAG_DURATIONS[SELECTED];
+            setSaveIndicator('saving', 'saving…');
+            try {
+                const r = await fetch(`/tags/metadata/${encodeURIComponent(SELECTED)}`,
+                    {method: 'DELETE'});
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                setSaveIndicator('saved', 'saved');
+            } catch (e) {
+                if (previous) TAG_DURATIONS[SELECTED] = previous;
+                sel.value = previous ? String(previous) : '';
+                setSaveIndicator('error', 'save failed');
+                setBanner(`Slot save failed: ${e.message || e}`, 'error');
+            }
+        } else {
+            const minutes = parseInt(newVal, 10);
+            TAG_DURATIONS[SELECTED] = minutes;
+            setSaveIndicator('saving', 'saving…');
+            try {
+                const r = await fetch(`/tags/metadata/${encodeURIComponent(SELECTED)}`, {
+                    method: 'PUT',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({normal_duration_minutes: minutes}),
+                });
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                setSaveIndicator('saved', 'saved');
+            } catch (e) {
+                if (previous) TAG_DURATIONS[SELECTED] = previous;
+                else delete TAG_DURATIONS[SELECTED];
+                sel.value = previous ? String(previous) : '';
+                setSaveIndicator('error', 'save failed');
+                setBanner(`Slot save failed: ${e.message || e}`, 'error');
+            }
+        }
+    }
+
+    async function onColorChange() {
+        if (!SELECTED || !GENRES[SELECTED]) return;
+        const newColor = document.getElementById('gen-color').value;
+        const oldColor = GENRES[SELECTED].color;
+        GENRES[SELECTED].color = newColor;
+        renderShowGrid();  // re-render so highlights pick up new color
+        await persistGenres({rollback: () => {
+            GENRES[SELECTED].color = oldColor;
+            renderShowGrid();
+        }});
+    }
+
+    async function persistGenres({rollback}) {
+        setSaveIndicator('saving', 'saving…');
+        try {
+            const result = await window.krevonApi.put('system/genres', GENRES);
+            // Trust the server response shape (it may normalize fields).
+            if (result && typeof result === 'object') GENRES = result;
+            setSaveIndicator('saved', 'saved');
+        } catch (e) {
+            setSaveIndicator('error', 'save failed');
+            setBanner(`Save failed: ${e.detail || e.message || e}`, 'error');
+            if (rollback) try { rollback(); } catch (_) {}
+        }
+    }
+
+    // ---------- New-genre / rename modal ----------
+    function openNewModal() {
+        MODAL_MODE = 'new';
+        document.getElementById('gen-modal-title').textContent = 'New Genre';
+        document.getElementById('gen-modal-name').value = '';
+        document.getElementById('gen-modal-name').readOnly = false;
+        document.getElementById('gen-modal-color').value = DEFAULT_COLOR;
+        document.getElementById('gen-modal-color-field').style.display = '';
+        document.getElementById('gen-modal-save').textContent = 'Create';
+        document.getElementById('gen-modal-error').textContent = '';
+        document.getElementById('gen-reserved-warn').classList.remove('visible');
+        document.getElementById('gen-modal').classList.add('visible');
+        setTimeout(() => document.getElementById('gen-modal-name').focus(), 30);
+    }
+    function openRenameModal() {
+        if (!SELECTED) return;
+        MODAL_MODE = 'rename';
+        document.getElementById('gen-modal-title').textContent = `Rename "${SELECTED}"`;
+        document.getElementById('gen-modal-name').value = SELECTED;
+        document.getElementById('gen-modal-name').readOnly = false;
+        document.getElementById('gen-modal-color-field').style.display = 'none';
+        document.getElementById('gen-modal-save').textContent = 'Rename';
+        document.getElementById('gen-modal-error').textContent = '';
+        document.getElementById('gen-reserved-warn').classList.remove('visible');
+        document.getElementById('gen-modal').classList.add('visible');
+        setTimeout(() => {
+            const inp = document.getElementById('gen-modal-name');
+            inp.focus(); inp.select();
+        }, 30);
+    }
+    function closeModal() {
+        document.getElementById('gen-modal').classList.remove('visible');
+    }
+
+    function checkReserved() {
+        const name = (document.getElementById('gen-modal-name').value || '').trim().toLowerCase();
+        const warn = document.getElementById('gen-reserved-warn');
+        if (RESERVED.has(name)) warn.classList.add('visible');
+        else warn.classList.remove('visible');
+    }
+
+    async function saveModal() {
+        await window.krevonCommon.guardedSave('gen-modal-save', async () => {
+            const errEl = document.getElementById('gen-modal-error');
+            errEl.textContent = '';
+            const name = (document.getElementById('gen-modal-name').value || '').trim();
+            if (!name) { errEl.textContent = 'Name is required.'; return; }
+            if (RESERVED.has(name.toLowerCase())) {
+                errEl.textContent = `"${name}" is reserved by Krevon. Pick another.`;
+                return;
+            }
+            if (MODAL_MODE === 'new') {
+                if (GENRES[name]) {
+                    errEl.textContent = `Genre "${name}" already exists.`;
+                    return;
+                }
+                const color = document.getElementById('gen-modal-color').value || DEFAULT_COLOR;
+                GENRES[name] = { shows: [], color };
+                SELECTED = name;
+            } else {
+                // rename
+                if (name === SELECTED) { closeModal(); return; }
+                if (GENRES[name]) {
+                    errEl.textContent = `Genre "${name}" already exists — pick a different name.`;
+                    return;
+                }
+                GENRES[name] = GENRES[SELECTED];
+                delete GENRES[SELECTED];
+                SELECTED = name;
+            }
+            refresh();
+            closeModal();
+            await persistGenres({rollback: () => {
+                // On rollback for create: drop the just-created entry. For
+                // rename: best-effort revert (caller can refresh manually).
+                // Hardly worth refining — server-side schema validation
+                // failures are rare here.
+                loadGenres().then(refresh);
+            }});
+        });
+    }
+
+    async function deleteCurrent(btn) {
+        if (!SELECTED) return;
+        const name = SELECTED;
+        if (!confirm(`Delete genre "${name}"?\n\nAny scheduler slot tagged with this genre will fall back to its raw tag (which probably doesn't match anything → those slots will play whatever rotates next).`)) return;
+        try {
+            await window.krevonCommon.withButtonBusy(btn, 'Deleting…', async () => {
+                delete GENRES[name];
+                SELECTED = '';
+                refresh();
+                await persistGenres({rollback: () => loadGenres().then(refresh)});
+                setBanner(`Deleted "${name}".`, 'info');
+            });
+        } catch (e) {
+            setBanner(`Delete failed: ${e.message || e}`, 'error');
+        }
+    }
+
+    return {
+        loadGenres, loadShows, loadTagDurations, refresh, onSelectChange, onFilterChange,
+        toggleShow, onColorChange, onDurationChange,
+        openNewModal, openRenameModal, closeModal, checkReserved,
+        saveModal, deleteCurrent,
+    };
+})();
+</script>
+</body>
+</html>

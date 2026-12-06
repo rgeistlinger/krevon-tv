@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<!--
+  Show detail page — in-browser TV Shows on demand (Phase A.3,
+  2026-05-21; azure watch restyle 2026-06-11 per the
+  watch_show_detail mockup). URL: /static/show.html?show=<derived_tag>
+  Optional ?play=<entry_uuid> auto-launches the web player on that
+  episode (used by Continue Watching / quick-resume links).
+
+  Sources:
+    GET /library/tv-shows/{derived_tag}        — show + seasons + episodes
+    GET /library/tv-shows/{derived_tag}/playback-meta — per-episode
+                                                       state for the
+                                                       signed-in user
+
+  Episode click → KrevonWebPlayer.open({ entryUuid })
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Show - Krevon</title>
+<link rel="stylesheet" href="/static/vendor/pure-min.css">
+<link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal51">
+<link rel="stylesheet" href="/static/krevon-web-player.css?v=portal67">
+<style>
+    /* ---- hero: blurred-poster backdrop, sharp poster floats left ---- */
+    .show-hero {
+        position: relative; border-radius: 12px; overflow: hidden;
+        margin-bottom: 20px; min-height: 300px;
+        background: var(--p-surface);
+        display: flex; align-items: flex-end;
+    }
+    .show-hero .backdrop {
+        position: absolute; inset: -24px;             /* hide blur edges */
+        background-size: cover; background-position: center 25%;
+        filter: blur(26px) saturate(1.1) brightness(0.7);
+    }
+    .show-hero .fade {
+        position: absolute; inset: 0;
+        background:
+            linear-gradient(0deg, rgba(14,20,34,0.92) 4%, rgba(14,20,34,0.45) 60%, rgba(14,20,34,0.55) 100%),
+            linear-gradient(90deg, rgba(14,20,34,0.65) 0%, rgba(14,20,34,0.15) 55%);
+    }
+    .show-backlink {
+        position: absolute; top: 14px; left: 22px; z-index: 2;
+        font-size: 13px; font-weight: 600; color: #c4cbd8;
+        text-decoration: none;
+    }
+    .show-backlink:hover { color: #fff; text-decoration: none; }
+    .show-hero .inner {
+        position: relative; display: flex; gap: 24px;
+        padding: 48px 26px 22px; align-items: flex-end; width: 100%;
+    }
+    .show-poster {
+        width: 180px; flex-shrink: 0; aspect-ratio: 2 / 3;
+        background: var(--p-surface-2) center/cover no-repeat;
+        border-radius: 10px;
+        box-shadow: 0 14px 38px rgba(0,0,0,0.5);
+    }
+    .show-meta-col { min-width: 0; padding-bottom: 4px; }
+    .show-meta-name {
+        font-size: 34px; font-weight: 850; letter-spacing: -0.025em;
+        margin-bottom: 2px; line-height: 1.15;
+    }
+    .show-meta-sub  { color: #c4cbd8; font-size: 13.5px; }
+    .show-meta-sub b { color: var(--p-text); font-weight: 650; }
+    .show-overview {
+        color: #c4cbd8; line-height: 1.55; font-size: 13.5px;
+        max-width: 580px; margin-top: 8px;
+        display: -webkit-box; -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .show-actions { margin-top: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .show-resume {
+        display: inline-flex; align-items: center; gap: 10px;
+        padding: 10px 22px;
+        background: var(--p-accent); color: var(--p-accent-fg);
+        border: 1px solid var(--p-accent); border-radius: 6px;
+        font-weight: 750; font-size: 13.5px; cursor: pointer;
+    }
+    .show-resume:hover { background: var(--p-accent-hover); border-color: var(--p-accent-hover); }
+    .show-watched-note { font-size: 12px; color: var(--p-text-muted); }
+    /* Mark a whole show / season new or watched (2026-11-21). */
+    .mark-btn {
+        background: transparent; color: var(--p-text-muted);
+        border: 1px solid var(--p-border); border-radius: 6px;
+        padding: 6px 12px; font-size: 12.5px; font-weight: 600;
+        font-family: inherit; cursor: pointer;
+    }
+    .mark-btn:hover { color: var(--p-text); border-color: var(--p-text-muted); }
+    .mark-btn:disabled { opacity: 0.5; cursor: default; }
+    .season-marks { display: inline-flex; gap: 6px; margin-left: 10px; }
+    .season-marks .mark-btn { padding: 3px 9px; font-size: 11.5px; }
+
+    /* ---- season tabs: quiet text tabs + per-season readout ---- */
+    .season-bar {
+        display: flex; gap: 4px; flex-wrap: wrap; align-items: center;
+        border-bottom: 1px solid var(--p-border);
+        margin-bottom: 14px;
+    }
+    .season-tab {
+        background: transparent; color: var(--p-text-muted);
+        border: none; padding: 9px 13px; cursor: pointer;
+        border-bottom: 2px solid transparent;
+        font-size: 14px; font-weight: 600; font-family: inherit;
+        transition: color 0.15s, border-color 0.15s;
+    }
+    .season-tab:hover { color: var(--p-text); }
+    .season-tab.active {
+        color: var(--p-text);
+        border-bottom-color: var(--p-accent);
+        font-weight: 750;
+    }
+    .season-readout {
+        margin-left: auto; font-size: 12px; color: var(--p-text-faint);
+        padding-right: 4px;
+    }
+
+    /* ---- episode rows (Netflix style) ---- */
+    .episode-list { max-width: 980px; }
+    .episode-row {
+        display: flex; gap: 16px; padding: 13px 10px;
+        border-bottom: 1px solid var(--p-border);
+        border-radius: 8px; cursor: pointer; align-items: center;
+    }
+    .episode-row:hover { background: rgba(255,255,255,0.025); }
+    .episode-row.watched { opacity: 0.62; }
+    .episode-row.watched:hover { opacity: 0.85; }
+    .episode-num {
+        font-family: var(--p-font-mono); font-size: 15px;
+        color: var(--p-text-faint); width: 26px; text-align: right;
+        flex-shrink: 0;
+    }
+    .episode-still {
+        width: 168px; aspect-ratio: 16 / 9; flex-shrink: 0;
+        background: #000 var(--still-url, none) center/cover no-repeat;
+        position: relative; border-radius: 6px; overflow: hidden;
+    }
+    .episode-still .play {
+        position: absolute; inset: 0;
+        display: flex; align-items: center; justify-content: center;
+        opacity: 0; transition: opacity 0.12s;
+        background: rgba(6,10,18,0.35);
+    }
+    .episode-row:hover .episode-still .play { opacity: 1; }
+    .episode-still .play::after {
+        content: ''; border-style: solid; border-width: 8px 0 8px 14px;
+        border-color: transparent transparent transparent #fff;
+        filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6));
+    }
+    .episode-progress {
+        position: absolute; left: 0; bottom: 0; height: 3px;
+        background: var(--p-accent);
+    }
+    .episode-body { min-width: 0; flex: 1; }
+    .episode-trow { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .episode-title { font-size: 14.5px; font-weight: 750; }
+    .episode-dur { font-family: var(--p-font-mono); font-size: 12px; color: var(--p-text-faint); }
+    .episode-left { color: var(--p-accent-hover); font-size: 12px; font-weight: 600; }
+    .episode-seen { color: var(--p-success); font-size: 12.5px; font-weight: 700; }
+    .episode-desc {
+        font-size: 13px; color: var(--p-text-muted); margin-top: 2px;
+        display: -webkit-box; -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical; overflow: hidden;
+    }
+    .episode-actions { margin-left: auto; flex-shrink: 0; }
+    .episode-actions button {
+        background: none; color: var(--p-text-faint);
+        border: 1px solid var(--p-border); border-radius: 4px;
+        padding: 4px 10px; font-size: 11px; cursor: pointer;
+        font-family: inherit;
+    }
+    .episode-actions button:hover { color: var(--p-danger); border-color: var(--p-danger); }
+
+    .show-loading, .show-error {
+        padding: 40px 24px; color: var(--p-text-muted); text-align: center;
+    }
+    .show-error { color: var(--p-danger); }
+</style>
+</head>
+<body>
+<script src="/static/common.js?v=portal80"></script>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/krevon-web-player.js?v=portal77"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const showTag = params.get('show') || '';
+const autoplayUuid = params.get('play') || '';
+
+let currentShow = null;
+let playbackMeta = null;   // { entry_uuid: {position,completed,...} }
+let currentSeason = null;
+
+function fmtTime(seconds) {
+    if (!isFinite(seconds) || seconds < 0) return '0:00';
+    const s = Math.floor(seconds);
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    return h ? `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`
+             : `${m}:${String(sec).padStart(2,'0')}`;
+}
+function epMins(durSec) {
+    if (!isFinite(durSec) || durSec <= 0) return '';
+    return `${Math.round(durSec / 60)} min`;
+}
+function escapeHtml(s) {
+    if (s == null) return '';
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+// Mirrors the server-side rule in now_showing.py — keep these in
+// sync. Three shapes of episode_still_path; only TMDB partial paths
+// need a CDN prefix.
+function resolveStillUrl(path) {
+    if (!path) return '';
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    if (path.startsWith('/library/')) return path;
+    return `https://image.tmdb.org/t/p/w500${path}`;
+}
+
+function openPlayer(entryUuid) {
+    KrevonWebPlayer.open({
+        entryUuid,
+        onClose: () => {
+            // On close, refresh playback-meta so the episode rows
+            // reflect new position/completion state, then re-render.
+            loadPlaybackMeta().then(() => { renderSeasons(); renderHero(); });
+        },
+    });
+}
+
+async function loadShow() {
+    if (!showTag) {
+        document.getElementById('show-content').innerHTML =
+            '<div class="show-error">No show specified. Add ?show=&lt;derived_tag&gt; to the URL.</div>';
+        return;
+    }
+    try {
+        const [show, meta] = await Promise.all([
+            fetch(`/library/tv-shows/${encodeURIComponent(showTag)}`, { credentials: 'same-origin' }).then(r => {
+                if (!r.ok) throw new Error(`tv-shows HTTP ${r.status}`);
+                return r.json();
+            }),
+            // playback-meta is per-USER enrichment (resume / completed
+            // badges) — NOT core data. It legitimately 401s for a browser
+            // that isn't signed in on a player box (no session cookie, and
+            // not the on-TV webview), so it must NEVER blank the whole page.
+            // Degrade to "no badges" on any failure; loadPlaybackMeta() does
+            // the same on the player-close refresh.
+            fetch(`/library/tv-shows/${encodeURIComponent(showTag)}/playback-meta`, { credentials: 'same-origin' })
+                .then(r => r.ok ? r.json() : { entries: {} })
+                .catch(() => ({ entries: {} })),
+        ]);
+        currentShow = show;
+        playbackMeta = (meta && meta.entries) || {};
+        renderHero();
+        renderSeasons();
+        if (autoplayUuid) {
+            openPlayer(autoplayUuid);
+        }
+    } catch (e) {
+        document.getElementById('show-content').innerHTML =
+            `<div class="show-error">Failed to load show: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+async function loadPlaybackMeta() {
+    try {
+        const meta = await fetch(`/library/tv-shows/${encodeURIComponent(showTag)}/playback-meta`,
+            { credentials: 'same-origin' }).then(r => r.json());
+        playbackMeta = (meta && meta.entries) || {};
+    } catch (_) {}
+}
+
+// Find the episode the user should "Resume" — most recently touched
+// in-progress (not completed) episode in this show, if any.
+// The episode watched MOST RECENTLY (any TV or browser). Resume goes by
+// it, not by the furthest-in unfinished one — that let an episode left
+// paused on one TV beat an evening of episodes on another
+// (2026-11-21). Finished → the hero offers the episode after it.
+function lastWatchedEpisode() {
+    if (!currentShow || !playbackMeta) return null;
+    let best = null;
+    for (const season of currentShow.seasons || []) {
+        for (const ep of season.episodes || []) {
+            const m = playbackMeta[ep.uuid];
+            if (!m || !m.updated_at || !(m.completed || m.position_seconds > 0)) continue;
+            if (!best || m.updated_at > best.m.updated_at) best = { ep, m };
+        }
+    }
+    return best;
+}
+
+function findNextEpisode() {
+    const last = lastWatchedEpisode();
+    if (!last || findResumeEpisode()) return null;
+    const eps = (currentShow.seasons || []).filter(s => s.season_number !== -1)
+        .flatMap(s => s.episodes || []);
+    let i = eps.findIndex(e => e.uuid === last.ep.uuid);
+    if (i < 0) return null;
+    if (!last.m.completed) i -= 1;   // barely started: that one is next
+    for (let j = i + 1; j < eps.length; j++) {
+        const m = playbackMeta[eps[j].uuid];
+        if (!m || !m.completed) return eps[j];
+    }
+    return null;
+}
+
+function findResumeEpisode() {
+    if (!currentShow || !playbackMeta) return null;
+    const last = lastWatchedEpisode();
+    if (last) return (!last.m.completed && last.m.position_seconds > 30) ? last : null;
+    const episodes = [];
+    for (const season of currentShow.seasons || []) {
+        for (const ep of season.episodes || []) {
+            const m = playbackMeta[ep.uuid];
+            if (m && m.position_seconds > 30 && !m.completed) {
+                episodes.push({ ep, m });
+            }
+        }
+    }
+    if (!episodes.length) return null;
+    // No updated_at in playback-meta yet — pick the one with most
+    // position as a proxy for "most recently watched into" within
+    // this show. Good enough for v1; a future revision can carry
+    // updated_at into the meta payload.
+    episodes.sort((a, b) => b.m.position_seconds - a.m.position_seconds);
+    return episodes[0];
+}
+
+function findFirstUnwatchedEpisode() {
+    if (!currentShow) return null;
+    for (const season of currentShow.seasons || []) {
+        if (season.season_number === -1) continue;
+        for (const ep of season.episodes || []) {
+            const m = playbackMeta[ep.uuid];
+            if (!m || (!m.completed && m.position_seconds < 30)) return ep;
+        }
+    }
+    // Everything watched — start at S01E01 again.
+    const first = (currentShow.seasons || []).find(s => s.season_number !== -1);
+    return first && first.episodes && first.episodes[0];
+}
+
+function countWatched() {
+    let n = 0;
+    for (const k in (playbackMeta || {})) {
+        if (playbackMeta[k] && playbackMeta[k].completed) n++;
+    }
+    return n;
+}
+
+function renderHero() {
+    const root = document.getElementById('show-hero');
+    const poster = currentShow.show_poster_url;
+    const seasonCount = currentShow.season_count;
+    const epCount = currentShow.episode_count;
+    const resumeChoice = findResumeEpisode();
+    const firstChoice  = findNextEpisode() || findFirstUnwatchedEpisode();
+    const watched = countWatched();
+
+    let resumeBtn = '';
+    if (resumeChoice) {
+        const { ep, m } = resumeChoice;
+        const sn = `S${String(ep.season_number).padStart(2,'0')}E${String(ep.episode_number).padStart(2,'0')}`;
+        const left = (m.duration_seconds || 0) - m.position_seconds;
+        resumeBtn = `
+          <button class="show-resume" onclick="openPlayer('${escapeHtml(ep.uuid)}')">
+            ▶&nbsp; Resume ${sn}${left > 0 ? ` · ${fmtTime(left)} left` : ''}
+          </button>`;
+    } else if (firstChoice) {
+        const sn = `S${String(firstChoice.season_number).padStart(2,'0')}E${String(firstChoice.episode_number).padStart(2,'0')}`;
+        resumeBtn = `
+          <button class="show-resume" onclick="openPlayer('${escapeHtml(firstChoice.uuid)}')">
+            ▶&nbsp; Play ${sn}
+          </button>`;
+    }
+
+    // Tab title reads the actual show name, not a generic "Show".
+    document.title = `${currentShow.show_title || showTag} - Krevon`;
+
+    // Backdrop = the poster blurred (no separate backdrop art in the
+    // library; the blur trick reads as a proper hero regardless).
+    root.innerHTML = `
+      ${poster ? `<div class="backdrop" style="background-image:url('${escapeHtml(poster)}')"></div>` : ''}
+      <div class="fade"></div>
+      <a class="show-backlink" href="/static/tv_shows.html">← TV Shows</a>
+      <div class="inner">
+        <div class="show-poster" style="${poster ? `background-image:url('${escapeHtml(poster)}')` : ''}"></div>
+        <div class="show-meta-col">
+          <div class="show-meta-name">${escapeHtml(currentShow.show_title || showTag)}</div>
+          <div class="show-meta-sub">
+              <b>${seasonCount} season${seasonCount === 1 ? '' : 's'} ·
+              ${epCount} episode${epCount === 1 ? '' : 's'}</b>
+              ${currentShow.straggler_count ? ` · ${currentShow.straggler_count} mismatched` : ''}
+          </div>
+          <div class="show-overview">${escapeHtml(currentShow.description || '')}</div>
+          <div class="show-actions">
+            ${resumeBtn}
+            ${watched > 0 ? `<span class="show-watched-note">${watched} of ${epCount} watched</span>` : ''}
+            ${markButtons(null)}
+          </div>
+        </div>
+      </div>
+    `;
+}
+
+function renderSeasons() {
+    const seasons = (currentShow.seasons || []).filter(s => s.season_number !== -1);
+    if (currentSeason == null && seasons.length) {
+        currentSeason = seasons[0].season_number;
+    }
+    const season = seasons.find(s => s.season_number === currentSeason) || seasons[0];
+    // Tabs + per-season readout
+    const tabs = document.getElementById('show-season-tabs');
+    const seasonWatched = season
+        ? (season.episodes || []).filter(ep => playbackMeta[ep.uuid] && playbackMeta[ep.uuid].completed).length
+        : 0;
+    tabs.innerHTML = seasons.map(s => `
+      <button class="season-tab ${s.season_number === currentSeason ? 'active' : ''}"
+              onclick="switchSeason(${s.season_number})">
+        Season ${s.season_number}
+      </button>
+    `).join('') + (season
+        ? `<span class="season-readout">${season.episode_count} episode${season.episode_count === 1 ? '' : 's'}${seasonWatched ? ` · ${seasonWatched} watched` : ''}<span class="season-marks">${markButtons(season)}</span></span>`
+        : '');
+    if (!season) {
+        document.getElementById('show-episodes').innerHTML =
+            '<div class="show-loading">No episodes in any numbered season.</div>';
+        return;
+    }
+    document.getElementById('show-episodes').innerHTML =
+        season.episodes.map(renderEpisodeRow).join('');
+}
+
+function switchSeason(n) {
+    currentSeason = n;
+    renderSeasons();
+}
+
+function renderEpisodeRow(ep) {
+    const sn = (ep.season_number != null && ep.episode_number != null)
+        ? `S${String(ep.season_number).padStart(2,'0')}E${String(ep.episode_number).padStart(2,'0')}`
+        : '';
+    const title = ep.episode_title || ep.title || sn || 'Untitled';
+    const meta = playbackMeta[ep.uuid] || {};
+    // Still-path shapes — same canonical rule as resolveStillUrl's
+    // comment; w500 looks right at the 168px row thumb.
+    const stillUrl = resolveStillUrl(ep.episode_still_path);
+    const progressPct = (meta.position_seconds > 0 && meta.duration_seconds > 0)
+        ? Math.min(100, (meta.position_seconds / meta.duration_seconds) * 100)
+        : 0;
+    const completed = !!meta.completed;
+
+    const dur = (ep.duration || meta.duration_seconds || 0);
+    let stateBit = '';
+    if (completed) {
+        stateBit = '<span class="episode-seen">✓ watched</span>';
+    } else if (progressPct > 0) {
+        stateBit = `<span class="episode-left">${fmtTime(dur - (meta.position_seconds || 0))} left</span>`;
+    }
+
+    return `
+      <div class="episode-row${completed ? ' watched' : ''}" onclick="openPlayer('${escapeHtml(ep.uuid)}')">
+        <div class="episode-num">${ep.episode_number != null ? ep.episode_number : ''}</div>
+        <div class="episode-still"${stillUrl ? ` style="background-image:url('${escapeHtml(stillUrl)}')"` : ''}>
+          ${progressPct > 0 && !completed ? `<div class="episode-progress" style="width:${progressPct.toFixed(1)}%"></div>` : ''}
+          <div class="play"></div>
+        </div>
+        <div class="episode-body">
+          <div class="episode-trow">
+            <span class="episode-title">${escapeHtml(title)}</span>
+            ${dur ? `<span class="episode-dur">${epMins(dur)}</span>` : ''}
+            ${stateBit}
+          </div>
+          ${ep.episode_overview ? `<div class="episode-desc">${escapeHtml(ep.episode_overview)}</div>` : ''}
+        </div>
+        <div class="episode-actions" onclick="event.stopPropagation()">
+          ${(meta.position_seconds > 0 || completed)
+            ? `<button onclick="onMarkAsNew('${escapeHtml(ep.uuid)}')">Mark as new</button>`
+            : ''}
+        </div>
+      </div>
+    `;
+}
+
+// "Mark all watched" / "Mark all as new" for the whole show (season
+// null) or one season — only the ones that would change something.
+function markButtons(season) {
+    const eps = season ? (season.episodes || [])
+        : (currentShow.seasons || []).flatMap(s => s.episodes || []);
+    if (!eps.length) return '';
+    const pm = playbackMeta || {};
+    const touched = eps.filter(ep => {
+        const m = pm[ep.uuid];
+        return m && (m.completed || m.position_seconds > 0);
+    }).length;
+    const done = eps.filter(ep => pm[ep.uuid] && pm[ep.uuid].completed).length;
+    const sn = season ? season.season_number : 'null';
+    const what = season ? 'season' : 'all';
+    let h = '';
+    if (done < eps.length) {
+        h += `<button class="mark-btn" type="button" onclick="markAll(${sn}, 'watched', this)">Mark ${what} watched</button>`;
+    }
+    if (touched > 0) {
+        h += `<button class="mark-btn" type="button" onclick="markAll(${sn}, 'new', this)">Mark ${what} as new</button>`;
+    }
+    return h;
+}
+
+async function markAll(season, state, btn) {
+    const name = currentShow.show_title || showTag;
+    const scope = season == null ? `every episode of ${name}` : `every episode of ${name} season ${season}`;
+    const q = state === 'new'
+        ? `Mark ${scope} as new? Watched marks and saved spots are cleared.`
+        : `Mark ${scope} as watched?`;
+    if (!confirm(q)) return;
+    if (btn) btn.disabled = true;
+    try {
+        const body = { derived_tag: showTag, state };
+        if (season != null) body.season = season;
+        const r = await fetch('/watch-progress/bulk', {
+            method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const mr = await fetch(`/library/tv-shows/${encodeURIComponent(showTag)}/playback-meta`,
+            { credentials: 'same-origin' });
+        const meta = mr.ok ? await mr.json() : null;
+        playbackMeta = (meta && meta.entries) || {};
+        renderHero();
+        renderSeasons();
+    } catch (e) {
+        alert(`Couldn't save that: ${e.message}`);
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function onMarkAsNew(uuid) {
+    if (!confirm('Mark this episode as new (clear watch progress)?')) return;
+    try {
+        await fetch(`/watch-progress/${encodeURIComponent(uuid)}`,
+            { method: 'DELETE', credentials: 'same-origin' });
+        delete playbackMeta[uuid];
+        renderSeasons();
+        renderHero();
+    } catch (e) {
+        alert(`Couldn't clear progress: ${e.message}`);
+    }
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+    const content = `
+      <div id="show-content">
+        <div id="show-hero" class="show-hero"><div class="show-loading">Loading…</div></div>
+        <div id="show-season-tabs" class="season-bar"></div>
+        <div id="show-episodes" class="episode-list"></div>
+      </div>
+    `;
+    if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+        document.body.innerHTML = await window.krevonCommon.createPageLayout('Show', content);
+    } else {
+        document.body.innerHTML = content;
+    }
+    loadShow();
+});
+</script>
+</body>
+</html>

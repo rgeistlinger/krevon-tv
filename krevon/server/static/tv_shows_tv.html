@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<!--
+  TV Shows — ON-TV web channel (10-foot, d-pad). Phase 1 (live data),
+  2026-06-26. Rendered in the player webview (QtWebEngine / WKWebView)
+  as a network_type:"web" station. Sibling detail page = show_tv.html.
+
+  Layout (locked in the prototype):
+    pinned title bar · Continue watching rail · genre rails (D.4.3, by
+    show count) · All shows rail. A show appears in every genre it
+    carries. No billboard, no persistent nav hints (Apple-TV style).
+
+  Sizing is in vh (proportional) so it fills any resolution incl. 4K
+  Linux/QtWebEngine (which renders X11 at DPR 1) — same approach as
+  guide/games. d-pad nav uses getBoundingClientRect (unit-agnostic).
+
+  Data (all same-origin on the master):
+    GET /library/tv-shows?limit=200&offset=N → show list, paged (unauth read)
+    GET /watch-progress/continue?limit=12 → per-user resume rail (cookie;
+                                            hidden if 401/empty)
+  Click/OK → show_tv.html?show=<derived_tag>[&play=<entry_uuid>]
+  Keys forwarded by the player: ArrowUp/Down/Left/Right, Enter.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TV Shows — Krevon</title>
+<link rel="stylesheet" href="/static/vendor/tabler-icons/tabler-icons-subset.css">
+<link rel="stylesheet" href="/static/fonts/inter.css">
+<style>
+:root{--font-sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;--border:#1f2a40}
+html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
+.ktv-wrap{--acc:#46b6e8;--scr:#0e1422;--bar:#121a2c;--txt:#eef2f8;--mut:#9aa6bb;font-family:var(--font-sans);color:var(--txt)}
+.ktv-screen{position:relative;height:100vh;background:var(--scr);overflow:hidden}
+.ktv-scroll{position:absolute;inset:0;overflow:hidden;scroll-behavior:smooth}
+.ktv-scroll::-webkit-scrollbar{width:0;height:0}
+.ktv-bar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:1.6vh;height:7.4vh;padding:0 3.7vh;background:var(--bar);border-bottom:0.093vh solid var(--border)}
+.ktv-ctx{font-size:2.3vh;letter-spacing:.22em}
+.ktv-right{margin-left:auto;display:flex;align-items:center;gap:2vh;color:var(--mut);font-size:2vh}
+.ktv-pill{display:flex;align-items:center;gap:0.9vh;padding:0.8vh 1.7vh;border-radius:92.5vh;border:0.093vh solid #2c3850;font-size:1.9vh}
+.ktv-clock{display:flex;align-items:center;gap:0.9vh}
+.ktv-stack{padding:3vh 3.7vh 4vh;min-height:50vh}
+.rail{margin-bottom:2vh}
+.rail-h{font-size:2.7vh;font-weight:500;margin:0 0 0.3vh;color:var(--txt)}
+.rail-track{position:relative;display:flex;gap:2vh;overflow:visible;padding:2.8vh 0.9vh 1.8vh;will-change:transform;transition:transform .25s ease}
+.cell{flex:0 0 auto;cursor:pointer;border:none;background:none;padding:0;text-align:left;color:inherit;transition:transform .14s ease}
+.cell .art{position:relative;border-radius:1.1vh;overflow:hidden;display:flex;align-items:flex-end;transition:box-shadow .14s ease}
+.cell .art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cell.foc{transform:scale(1.08);z-index:3}
+.cell.foc .art{box-shadow:0 0 0 0.37vh var(--acc),0 0 0 1.111vh rgba(70,182,232,.28)}
+.still{width:30.5vh;height:17.2vh}
+.poster{width:19.5vh;height:29.1vh}
+.art-word{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:1.1vh;font-weight:500;font-size:2.6vh;line-height:1.2;color:rgba(255,255,255,.92);text-shadow:0 0.093vh 0.556vh rgba(0,0,0,.5)}
+.cell .pbar{position:absolute;left:0;bottom:0;height:0.7vh;background:var(--acc);z-index:2}
+.cell .gloss{position:absolute;inset:0;background:linear-gradient(0deg,rgba(0,0,0,.34),rgba(0,0,0,0) 60%);z-index:1}
+.c-meta{padding:1.1vh 0.2vh 0;max-width:30.5vh}
+.c-show{font-size:2vh;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c-ep{font-size:2.2vh;color:var(--txt);line-height:1.3;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.c-left{font-size:1.85vh;color:var(--mut);margin-top:0.35vh}
+.c-left.c-next{color:#7fcdec;font-weight:500}
+.p-meta{padding:1.1vh 0.2vh 0;max-width:19.5vh}
+.p-title{font-size:2.2vh;color:var(--txt);line-height:1.25;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.p-counts{font-size:1.85vh;color:var(--mut);margin-top:0.3vh}
+.ktv-empty{padding:6vh 3.7vh;color:var(--mut);font-size:2.6vh}
+.ktv-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:3.5vh;z-index:9;background:rgba(8,12,20,.96);border:0.093vh solid #2c3850;color:var(--txt);font-size:2.1vh;padding:1.4vh 2.3vh;border-radius:1.1vh;display:flex;align-items:center;gap:1.1vh;opacity:0;transition:opacity .18s ease;pointer-events:none}
+.ktv-toast.on{opacity:1}
+/* Search pill focus (reached by pressing Up from the top rail) */
+.ktv-pill.foc{background:var(--acc);color:#06222f;border-color:var(--acc);box-shadow:0 0 0 0.28vh rgba(70,182,232,.4)}
+/* ---- Search overlay (on-screen keyboard + live results) ---- */
+.sr-ov{position:fixed;inset:0;z-index:20;background:#070b12;display:none;flex-direction:column;color:var(--txt)}
+.sr-ov.on{display:flex}
+.sr-top{display:flex;align-items:center;gap:2.4vh;padding:3vh 3.7vh 2.2vh;border-bottom:0.093vh solid var(--border)}
+.sr-label{font-size:2.4vh;letter-spacing:.14em;color:var(--mut);text-transform:uppercase;white-space:nowrap}
+.sr-q{flex:1;min-height:6.4vh;display:flex;align-items:center;background:var(--scr);border:0.093vh solid #2c3850;border-radius:1.1vh;padding:0.6vh 2vh;font-size:3.8vh;font-weight:500;overflow:hidden;white-space:nowrap}
+.sr-q .ph{color:var(--mut);font-weight:400}
+.sr-cur{display:inline-block;width:0.28vh;height:4.2vh;margin-left:0.3vh;background:var(--acc);animation:srblink 1.05s steps(1) infinite}
+@keyframes srblink{50%{opacity:0}}
+.sr-hint{font-size:1.9vh;color:var(--mut);white-space:nowrap}
+.sr-body{flex:1;display:flex;gap:3vh;padding:2.6vh 3.7vh 3vh;overflow:hidden}
+.sr-kb{width:40%;max-width:80vh;display:flex;flex-direction:column;gap:1.3vh}
+.sr-kbrow{display:flex;gap:1.3vh}
+.key{flex:1;height:8.6vh;display:flex;align-items:center;justify-content:center;background:var(--bar);border:0.093vh solid #2c3850;border-radius:1.1vh;font-size:3.4vh;font-weight:500;color:var(--txt);cursor:pointer}
+.key.key-sp{font-size:2.3vh;letter-spacing:.03em;color:var(--mut)}
+.key.foc{background:var(--acc);color:#06222f;border-color:var(--acc);box-shadow:0 0 0 0.37vh rgba(70,182,232,.32)}
+.sr-results{flex:1;overflow-y:auto;overflow-x:hidden}
+.sr-results::-webkit-scrollbar{width:0;height:0}
+.sr-rhead{font-size:2.2vh;color:var(--mut);margin:0 0 1.6vh 0.9vh}
+.sr-grid{display:flex;flex-wrap:wrap;gap:2vh 2vh;align-content:flex-start;padding:0.9vh}
+.sr-empty{color:var(--mut);font-size:2.6vh;padding:3vh 0.9vh}
+</style>
+</head>
+<body>
+<div class="ktv-wrap">
+  <div class="ktv-screen">
+    <div class="ktv-scroll" id="ktv-scroll">
+      <div class="ktv-bar">
+        <div class="ktv-ctx">TV SHOWS</div>
+        <div class="ktv-right">
+          <span class="ktv-pill" id="ktv-search-pill"><i class="ti ti-search" aria-hidden="true"></i> Search</span>
+          <span class="ktv-clock"><i class="ti ti-clock" aria-hidden="true"></i> <span id="ktv-clock-t">--:--</span></span>
+        </div>
+      </div>
+      <div class="ktv-stack" id="ktv-stack"><div class="ktv-empty">Loading…</div></div>
+    </div>
+    <div class="ktv-toast" id="ktv-toast"><i class="ti ti-player-play" aria-hidden="true"></i><span id="ktv-toast-t"></span></div>
+  </div>
+  <!-- Search overlay: on-screen keyboard (d-pad) + live-filtered results -->
+  <div class="sr-ov" id="sr-ov">
+    <div class="sr-top">
+      <div class="sr-label"><i class="ti ti-search" aria-hidden="true"></i> Search</div>
+      <div class="sr-q" id="sr-q"><span id="sr-qt" class="ph">Type to search…</span><span class="sr-cur"></span></div>
+      <div class="sr-hint">▲▼◀▶ move · OK select · Back close</div>
+    </div>
+    <div class="sr-body">
+      <div class="sr-kb" id="sr-kb"></div>
+      <div class="sr-results" id="sr-results"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  var PAL=['#23415f','#5a3550','#3a5a3f','#6b5a2e','#2e4a6b','#4a2e6b','#5a3a2e','#2e5a55'];
+  function colr(t){var s=0;t=t||'';for(var i=0;i<t.length;i++)s+=t.charCodeAt(i);return PAL[s%PAL.length];}
+  function esc(s){return s==null?'':String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+  // 3-shape still/poster path rule (mirrors now_showing.py / show.html)
+  function resolveImg(p){
+    if(!p) return '';
+    if(p.indexOf('http://')===0||p.indexOf('https://')===0) return p;
+    if(p.indexOf('/library/')===0) return p;
+    return 'https://image.tmdb.org/t/p/w500'+p;
+  }
+  function sxe(s,e){
+    if(s==null||e==null) return '';
+    return 'S'+String(s).padStart(2,'0')+'E'+String(e).padStart(2,'0');
+  }
+  function minsLeft(pos,dur){ return (dur>0)?Math.max(0,Math.round((dur-pos)/60)):0; }
+
+  // ---- real-time clock ----
+  function tick(){
+    var d=new Date(), h=d.getHours(), m=d.getMinutes();
+    var ap=h>=12?'PM':'AM'; h=h%12; if(h===0)h=12;
+    document.getElementById('ktv-clock-t').textContent=h+':'+String(m).padStart(2,'0')+' '+ap;
+  }
+  tick(); setInterval(tick,15000);
+
+  var stack=document.getElementById('ktv-stack');
+  var scroller=document.getElementById('ktv-scroll');
+  var rows=[], r=0, c=0, want=0, first=true;
+  // Header (Search pill) focus: reached by pressing Up from the top rail.
+  var headFocus=false;
+  // Search overlay state. ALLSHOWS is the full library (set in load()) so
+  // typing filters instantly client-side — no per-keystroke round-trip.
+  var ALLSHOWS=[];
+  var srOpen=false, srQuery='', srZone='kb';
+  var srKbR=0, srKbC=0, srKbWant=0;
+  var srResCells=[], srResIdx=0, srResCols=1;
+
+  // <img> with a fallback URL: tries `primary` (player-local cache,
+  // offline-resilient), then `fallback` (TMDB CDN) on error, then drops
+  // to the color+name block. Lazy so only on-screen posters fetch.
+  function imgEl(primary,fallback){
+    primary=primary||''; fallback=(fallback&&fallback!==primary)?fallback:'';
+    if(!primary&&!fallback) return '';
+    var src=primary||fallback, fb=primary?fallback:'';
+    return '<img src="'+esc(src)+'" loading="lazy"'+(fb?' data-fb="'+esc(fb)+'"':'')
+      +' onerror="if(this.dataset.fb){this.src=this.dataset.fb;this.removeAttribute(\'data-fb\')}else{this.remove()}">';
+  }
+
+  function continueCard(it){
+    var still=resolveImg(it.episode_still_path);
+    var pct=(it.duration_seconds>0)?Math.min(100,(it.position_seconds/it.duration_seconds)*100):0;
+    var sn=sxe(it.season_number,it.episode_number);
+    var left=minsLeft(it.position_seconds,it.duration_seconds);
+    var ep=(it.episode_title?((sn?sn+' · ':'')+it.episode_title):(sn||'Episode'));
+    // kind:"next" = synthesized by the server after you FINISHED the
+    // previous episode: the show's next episode, playing from the top
+    // (so a finished-at-the-credits exit still continues in one click).
+    var isNext=(it.kind==='next');
+    var foot=isNext?'▶ Up next':(left>0?left+' min left':'in progress');
+    return '<button class="cell" data-tag="'+esc(it.derived_tag||'')+'" data-uuid="'+esc(it.entry_uuid||'')+'" data-label="'+(isNext?'Up next':'Resume')+' — '+esc(it.show_title||'')+'">'
+      +'<div class="art still" style="background:'+colr(it.show_title)+'"><div class="art-word">'+esc(it.show_title||'')+'</div>'+imgEl(still,'')+'<div class="gloss"></div>'
+      +(pct>0?'<div class="pbar" style="width:'+pct.toFixed(1)+'%"></div>':'')+'</div>'
+      +'<div class="c-meta"><div class="c-show">'+esc(it.show_title||'')+'</div><div class="c-ep">'+esc(ep)+'</div>'
+      +'<div class="c-left'+(isNext?' c-next':'')+'">'+foot+'</div></div></button>';
+  }
+  function posterCell(s){
+    var title=s.show_title||s.derived_tag||'';
+    var pLocal=resolveImg(s.poster_url||s.show_poster_url), pCdn=resolveImg(s.season1_poster_url);
+    var counts=(s.season_count?s.season_count+' season'+(s.season_count===1?'':'s'):'')
+      +(s.season_count&&s.episode_count?' · ':'')
+      +(s.episode_count?s.episode_count+' ep'+(s.episode_count===1?'':'s'):'');
+    return '<button class="cell" data-tag="'+esc(s.derived_tag||'')+'" data-label="Open — '+esc(title)+'">'
+      +'<div class="art poster" style="background:'+colr(title)+'"><div class="art-word">'+esc(title)+'</div>'+imgEl(pLocal,pCdn)+'<div class="gloss"></div></div>'
+      +'<div class="p-meta"><div class="p-title">'+esc(title)+'</div><div class="p-counts">'+esc(counts)+'</div></div></button>';
+  }
+
+  async function getJSON(url){
+    try{ var r=await fetch(url,{credentials:'same-origin'}); if(!r.ok) return null; return await r.json(); }
+    catch(e){ return null; }
+  }
+
+  function rail(title,cells){
+    return '<div class="rail"><div class="rail-h">'+esc(title)+'</div><div class="rail-track">'+cells+'</div></div>';
+  }
+
+  // The server answers at most 200 shows a request: page through.
+  async function fetchAllShows(){
+    var all=[], offset=0, PAGE=200;
+    for(var i=0;i<500;i++){
+      var r=await fetch('/library/tv-shows?offset='+offset+'&limit='+PAGE,{credentials:'same-origin'});
+      if(!r.ok){ if(i===0) return null; break; }
+      var page=((await r.json()).shows)||[];
+      all=all.concat(page);
+      if(page.length<PAGE) break;
+      offset+=PAGE;
+    }
+    return all;
+  }
+
+  async function load(){
+    var contData = await getJSON('/watch-progress/continue?limit=12');   // null if 401/offline
+    var showList = null;
+    try{ showList = await fetchAllShows(); }catch(e){ showList = null; }
+    var showData = showList ? {shows: showList} : null;
+    var html='';
+    var cont=(contData&&contData.items)||[];
+    if(cont.length){
+      html+=rail('Continue watching', cont.map(continueCard).join(''));
+    }
+    var shows=(showData&&showData.shows)||[];
+    ALLSHOWS=shows;   // full list for the search overlay's instant filter
+    // "Recently added" rail: shows whose newest episode row landed in the
+    // last 30 days (covers new shows AND new seasons of old ones), newest
+    // first, capped at 12. last_added is SQLite CURRENT_TIMESTAMP text
+    // ("YYYY-MM-DD HH:MM:SS", UTC) — string sort is chronological, and
+    // the parse skew vs local time is irrelevant at a 30-day window.
+    // Auto-hides when nothing's new.
+    var RECENT_DAYS=30, RECENT_MAX=12;
+    var cutoff=Date.now()-RECENT_DAYS*86400000;
+    var recent=shows.filter(function(s){
+      var t=Date.parse(String(s.last_added||'').replace(' ','T'));
+      return !isNaN(t)&&t>=cutoff;
+    }).sort(function(a,b){
+      return String(b.last_added||'').localeCompare(String(a.last_added||''));
+    }).slice(0,RECENT_MAX);
+    if(recent.length){
+      html+=rail('Recently added', recent.map(posterCell).join(''));
+    }
+    if(shows.length){
+      // Genre rails (D.4.3): bucket shows by genre — a show appears in
+      // EVERY genre it carries (Netflix behavior). Shows arrive A-Z, so
+      // each bucket stays A-Z. Rails order by show count (biggest first),
+      // ties alpha. "All shows" stays as the final complete-browse rail
+      // (also the home for any genre-less show).
+      var byGenre={};
+      shows.forEach(function(s){
+        (s.genres||[]).forEach(function(g){
+          if(g){ (byGenre[g]=byGenre[g]||[]).push(s); }
+        });
+      });
+      Object.keys(byGenre).sort(function(a,b){
+        return (byGenre[b].length-byGenre[a].length) || a.localeCompare(b);
+      }).forEach(function(g){
+        html+=rail(g, byGenre[g].map(posterCell).join(''));
+      });
+      html+=rail('All shows', shows.map(posterCell).join(''));
+    }
+    if(!html){
+      stack.innerHTML='<div class="ktv-empty">'+(showData?'No TV shows in the library yet.':'Couldn’t reach the library.')+'</div>';
+      return;
+    }
+    stack.innerHTML=html;
+    buildRows();
+    if(rows.length){ r=0; c=0; want=0; first=true; paint(); }
+  }
+
+  function buildRows(){
+    rows=[];
+    Array.prototype.slice.call(document.querySelectorAll('.rail-track')).forEach(function(rt){
+      rows.push(Array.prototype.slice.call(rt.querySelectorAll('.cell')));
+    });
+    // wire activation (click or OK)
+    rows.forEach(function(row,ri){ row.forEach(function(el,ci){
+      el.addEventListener('click',function(){ r=ri;c=ci;want=ci;first=false;paint();activate(); });
+    }); });
+  }
+
+  function paint(){
+    rows.forEach(function(row){row.forEach(function(el){el.classList.remove('foc');});});
+    var el=rows[r][c]; el.classList.add('foc');
+    var track=el.closest('.rail-track');
+    if(track){
+      var cur=parseFloat(track.dataset.tx||'0');
+      var tr=el.getBoundingClientRect(), srx=scroller.getBoundingClientRect();
+      var next=cur+(srx.left+srx.width/2)-(tr.left+tr.width/2);
+      if(next>0)next=0;
+      track.dataset.tx=next;
+      track.style.transition=first?'none':'transform .25s ease';
+      track.style.transform='translateX('+next+'px)';
+    }
+    var top=0;
+    // Park the focused row ~15% down the screen so its covers + the
+    // focus glow ring clear the (taller) sticky bar at the top. Was
+    // 0.082, tuned for the old shorter bar — that clipped the top of
+    // the highlight box once the bar grew.
+    if(r>0){var er=el.getBoundingClientRect(),sr=scroller.getBoundingClientRect();top=er.top-sr.top+scroller.scrollTop-(scroller.clientHeight*0.15);}
+    var maxT=scroller.scrollHeight-scroller.clientHeight;
+    top=Math.max(0,Math.min(maxT,top));
+    scroller.scrollTo({top:top,behavior:first?'auto':'smooth'});
+    first=false;
+  }
+  function move(dr,dc){
+    if(!rows.length) return;
+    if(dc){c=Math.max(0,Math.min(rows[r].length-1,c+dc));want=c;}
+    // Up/Down land on the FIRST item of the new row (each genre rail is
+    // its own list — you expect to start at its beginning, not carry
+    // your horizontal spot down/up). Resetting c also re-centers the
+    // new row's track at item 0.
+    if(dr){r=Math.max(0,Math.min(rows.length-1,r+dr));c=0;want=0;}
+    paint();
+  }
+  var toast=document.getElementById('ktv-toast'),toastT=document.getElementById('ktv-toast-t'),tmr;
+  function say(txt){toastT.textContent=txt;toast.classList.add('on');clearTimeout(tmr);tmr=setTimeout(function(){toast.classList.remove('on');},1500);}
+  function activate(){
+    if(!rows.length) return;
+    var el=rows[r][c];
+    var tag=el.getAttribute('data-tag'); var uuid=el.getAttribute('data-uuid');
+    if(!tag) return;
+    var url='show_tv.html?show='+encodeURIComponent(tag)+(uuid?'&play='+encodeURIComponent(uuid):'');
+    say('Opening '+(el.getAttribute('data-label')||''));
+    location.href=url;
+  }
+
+  // ---------------- Header (Search pill) focus ----------------
+  // Reached by pressing Up from the top rail (the pill lives in the bar).
+  var searchPill=document.getElementById('ktv-search-pill');
+  function setHead(on){
+    headFocus=on;
+    if(searchPill) searchPill.classList.toggle('foc',on);
+    if(on){
+      rows.forEach(function(row){row.forEach(function(el){el.classList.remove('foc');});});
+      scroller.scrollTo({top:0,behavior:'smooth'});
+    }
+  }
+  if(searchPill) searchPill.addEventListener('click',openSearch);
+
+  // ---------------- Search overlay ----------------
+  var srOv=document.getElementById('sr-ov');
+  var srKbEl=document.getElementById('sr-kb');
+  var srResEl=document.getElementById('sr-results');
+  var srQt=document.getElementById('sr-qt');
+  // On-screen keyboard grid — the remote only forwards arrows/OK/Back, so
+  // the user types by d-pad. Special keys: SPACE / DEL (backspace) / CLEAR.
+  var KB=[
+    ['A','B','C','D','E','F','G'],
+    ['H','I','J','K','L','M','N'],
+    ['O','P','Q','R','S','T','U'],
+    ['V','W','X','Y','Z','0','1'],
+    ['2','3','4','5','6','7','8'],
+    ['9','SPACE','DEL','CLEAR']
+  ];
+  var KBLBL={SPACE:'space',DEL:'⌫',CLEAR:'clear'};
+
+  function renderKb(){
+    var html='';
+    KB.forEach(function(row,ri){
+      html+='<div class="sr-kbrow">';
+      row.forEach(function(key,ci){
+        var sp=KBLBL[key];
+        html+='<div class="key'+(sp?' key-sp':'')+'" data-r="'+ri+'" data-c="'+ci+'">'+esc(sp||key)+'</div>';
+      });
+      html+='</div>';
+    });
+    srKbEl.innerHTML=html;
+    Array.prototype.slice.call(srKbEl.querySelectorAll('.key')).forEach(function(el){
+      el.addEventListener('click',function(){
+        srKbR=+el.dataset.r; srKbC=+el.dataset.c; srKbWant=srKbC; srZone='kb';
+        pressKey(KB[srKbR][srKbC]);
+      });
+    });
+  }
+
+  function updateQ(){
+    if(srQuery){ srQt.textContent=srQuery; srQt.classList.remove('ph'); }
+    else { srQt.textContent='Type to search…'; srQt.classList.add('ph'); }
+  }
+
+  // Columns in the wrapped results grid = cells sharing row-0's offsetTop.
+  // Computed from the live layout so up/down works at any resolution.
+  function gridCols(cells){
+    if(!cells.length) return 1;
+    var t=cells[0].offsetTop, n=0;
+    for(var i=0;i<cells.length;i++){ if(cells[i].offsetTop===t) n++; else break; }
+    return Math.max(1,n);
+  }
+
+  function renderResults(){
+    var q=srQuery.trim().toLowerCase();
+    var list = q ? ALLSHOWS.filter(function(s){
+      return (s.show_title||s.derived_tag||'').toLowerCase().indexOf(q)>=0;
+    }) : ALLSHOWS;
+    var head = q ? (list.length+' result'+(list.length===1?'':'s'))
+                 : (ALLSHOWS.length+' show'+(ALLSHOWS.length===1?'':'s'));
+    // Result posters load EAGERLY (strip the lazy attr posterCell adds): the
+    // overlay was hidden until a moment ago and WKWebView can skip images that
+    // were first laid out hidden. Result sets are small (filtered), so fine.
+    var cells = list.map(posterCell).join('').replace(/ loading="lazy"/g,'');
+    var grid = list.length ? '<div class="sr-grid" id="sr-grid">'+cells+'</div>'
+                           : '<div class="sr-empty">No shows match “'+esc(srQuery)+'”</div>';
+    srResEl.innerHTML='<div class="sr-rhead">'+esc(head)+'</div>'+grid;
+    srResEl.scrollTop=0;
+    srResCells=Array.prototype.slice.call(srResEl.querySelectorAll('.cell'));
+    srResCells.forEach(function(el,i){
+      el.addEventListener('click',function(){ srResIdx=i; srZone='results'; srActivate(); });
+    });
+    srResIdx=0;
+    srResCols=gridCols(srResCells);
+  }
+
+  function paintSearch(){
+    Array.prototype.slice.call(srKbEl.querySelectorAll('.key')).forEach(function(el){el.classList.remove('foc');});
+    if(srZone==='kb'){
+      var kel=srKbEl.querySelector('.key[data-r="'+srKbR+'"][data-c="'+srKbC+'"]');
+      if(kel) kel.classList.add('foc');
+    }
+    srResCells.forEach(function(el){el.classList.remove('foc');});
+    if(srZone==='results' && srResCells[srResIdx]){
+      var rel=srResCells[srResIdx];
+      rel.classList.add('foc');
+      rel.scrollIntoView({block:'nearest',behavior:'smooth'});
+    }
+  }
+
+  function openSearch(){
+    setHead(false);
+    srOpen=true; srQuery=''; srZone='kb'; srKbR=0; srKbC=0; srKbWant=0;
+    // Show the overlay BEFORE rendering: gridCols() reads offsetTop (needs
+    // layout) and result <img>s must be created in a VISIBLE container or
+    // WKWebView's lazy-load skips images first laid out while hidden.
+    srOv.classList.add('on');
+    renderKb(); updateQ(); renderResults();
+    paintSearch();
+  }
+  function closeSearch(){
+    srOpen=false; srOv.classList.remove('on');
+    paint();   // restore the rail focus we left behind
+  }
+
+  function pressKey(key){
+    if(key==='SPACE') srQuery+=' ';
+    else if(key==='DEL') srQuery=srQuery.slice(0,-1);
+    else if(key==='CLEAR') srQuery='';
+    else srQuery+=key;
+    updateQ();
+    renderResults();     // resets srResIdx to 0
+    paintSearch();
+  }
+
+  function toResults(){
+    if(!srResCells.length) return;
+    srZone='results';
+    srResIdx=Math.max(0,Math.min(srResIdx,srResCells.length-1));
+    paintSearch();
+  }
+
+  function srActivate(){
+    var el=srResCells[srResIdx]; if(!el) return;
+    var tag=el.getAttribute('data-tag'); if(!tag) return;
+    location.href='show_tv.html?show='+encodeURIComponent(tag);
+  }
+
+  function srKey(k){
+    if(k==='Escape'){ closeSearch(); return; }
+    if(srZone==='kb'){
+      var rowLen=KB[srKbR].length;
+      if(k==='ArrowUp'){ if(srKbR>0){srKbR--; srKbC=Math.min(srKbWant,KB[srKbR].length-1); paintSearch();} }
+      else if(k==='ArrowDown'){ if(srKbR<KB.length-1){srKbR++; srKbC=Math.min(srKbWant,KB[srKbR].length-1); paintSearch();} }
+      else if(k==='ArrowLeft'){ if(srKbC>0){srKbC--; srKbWant=srKbC; paintSearch();} }
+      else if(k==='ArrowRight'){ if(srKbC<rowLen-1){srKbC++; srKbWant=srKbC; paintSearch();} else { toResults(); } }
+      else if(k==='Enter'||k===' '){ pressKey(KB[srKbR][srKbC]); }
+      else if(k==='PageDown'){ toResults(); }
+    } else {
+      var cols=srResCols, n=srResCells.length;
+      if(!n){ srZone='kb'; paintSearch(); return; }
+      if(k==='ArrowLeft'){ if(srResIdx%cols===0){ srZone='kb'; paintSearch(); } else { srResIdx--; paintSearch(); } }
+      else if(k==='ArrowRight'){ if(srResIdx%cols!==cols-1 && srResIdx<n-1){ srResIdx++; paintSearch(); } }
+      else if(k==='ArrowUp'){ if(srResIdx-cols>=0){ srResIdx-=cols; paintSearch(); } else { srZone='kb'; paintSearch(); } }
+      else if(k==='ArrowDown'){ if(srResIdx+cols<n){ srResIdx+=cols; paintSearch(); } }
+      else if(k==='Enter'||k===' '){ srActivate(); }
+      else if(k==='PageUp'){ srZone='kb'; paintSearch(); }
+    }
+  }
+
+  document.addEventListener('keydown',function(e){
+    var k=e.key;
+    if(srOpen){ srKey(k); e.preventDefault(); return; }
+    if(headFocus){
+      if(k==='ArrowDown'){ setHead(false); r=0;c=0;want=0;first=false; paint(); }
+      else if(k==='Enter'||k===' '){ openSearch(); }
+      else if(k==='Escape'){ setHead(false); paint(); }
+      else { return; }
+      e.preventDefault(); return;
+    }
+    if(k==='ArrowRight'){move(0,1);}
+    else if(k==='ArrowLeft'){move(0,-1);}
+    else if(k==='ArrowDown'){move(1,0);}
+    else if(k==='ArrowUp'){ if(rows.length && r===0){ setHead(true); } else { move(-1,0); } }
+    else if(k==='Enter'||k===' '){activate();}
+    else if(k==='PageUp'){ openSearch(); }
+    else return;
+    e.preventDefault();
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>

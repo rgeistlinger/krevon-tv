@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<!-- The page of the example add-on (docs/add-ons.md). A Linux player adds
+     ?tv=<its name>; any other player shows the plain greeting. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Hello — Krevon</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: #0b1220; color: #e6edf3;
+         font: 700 8vh/1.2 ui-sans-serif, system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<div id="greeting">Hello</div>
+<script>
+  var tv = new URLSearchParams(location.search).get('tv');
+  if (tv) document.getElementById('greeting').textContent = 'Hello, ' + tv;
+</script>
+</body>
+</html>

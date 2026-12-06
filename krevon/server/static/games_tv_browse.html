@@ -1,0 +1,3166 @@
+<!DOCTYPE html>
+<!--
+  Game Rentals — TV browse page (M-GR-3).
+
+  Loaded by the "Games" channel (ch 900, network_type=web). Single-
+  item-focus carousel UI lifted from PPV's nav model:
+
+    NEXT        single-tap → advance to next item
+                double-tap (<400ms) → first item of NEXT LETTER (game picker only)
+    SELECT      → advance state machine (pick → confirm → rent)
+    BACK        → step back one state (game→system, confirm→game)
+
+  Three buttons total. NO grid, NO d-pad, NO new keys — same three
+  the PPV remote already ships.
+
+  Keyboard mapping (so the page works whether the player drives via
+  remote-translated synthetic keys, the iOS remote, or a USB
+  keyboard during dev):
+
+    PageUp         = NEXT
+    PageDown       = BACK (the BACK affordance — separate from
+                     master's /player/ppv/back which tunes home)
+    Enter / Space  = SELECT
+
+  States:
+    system_picker  — choose NES / SNES / Genesis / …
+    game_picker    — choose a game within a system
+    confirm        — "Rent <Title> for 1 credit?" prompt
+    loading        — splash while master claims slot + sync + tune
+    error          — recoverable failure (slot pool full, etc.)
+                     SELECT returns to game_picker
+    rented         — "Now playing on ch X" — only briefly visible
+                     before tune-in fires
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Games</title>
+    <!-- Shared "fade in from black" loader — see web_channel_loader.css/js
+         for what this does. Loaded first so the page's own CSS can
+         override anything except the opacity/transition we own.
+         Opt out of the 200ms early-reveal so the page stays black
+         until our DOMContentLoaded handler resolves resolveMasterBase /
+         discoverLocalPlayer / loadCredits / loadSystems and explicitly
+         calls window.krevonPageReady(). -->
+    <link rel="stylesheet" href="/static/web_channel_loader.css?v=portal8">
+    <link rel="stylesheet" href="/static/fonts/inter.css">
+    <script>window.krevonAwaitPageReady = true;</script>
+    <script defer src="/static/web_channel_loader.js?v=portal8"></script>
+    <style>
+        :root {
+            --tv-bg:        #0b1220;
+            --tv-fg:        #e6edf3;
+            --tv-muted:     #8b949e;
+            --tv-accent:    #79b8ff;
+            --tv-success:   #6fdb6f;
+            --tv-danger:    #ff7b72;
+            --tv-warning:   #ff9357;
+            --tv-card-bg:   rgba(255,255,255,0.06);
+            --tv-card-bdr:  rgba(255,255,255,0.12);
+        }
+        html, body {
+            margin: 0; padding: 0;
+            background: var(--tv-bg); color: var(--tv-fg);
+            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            height: 100%; overflow: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+        .tv-shell {
+            display: grid;
+            grid-template-rows: auto 1fr auto;
+            height: 100vh;
+            padding: 4vh 6vw;
+            box-sizing: border-box;
+        }
+
+        /* Top breadcrumb / state header */
+        .tv-header {
+            display: flex; justify-content: space-between; align-items: center;
+            font-size: 1.6vh;
+            text-transform: uppercase; letter-spacing: 0.2em;
+            color: var(--tv-muted);
+        }
+        .tv-header .tv-crumbs strong { color: var(--tv-accent); margin: 0 0.4em; }
+        .tv-header .tv-pool {
+            font-family: ui-monospace, monospace;
+            background: rgba(121,184,255,0.12); color: var(--tv-accent);
+            border-radius: 999px; padding: 0.25em 0.85em;
+            border: 1px solid rgba(121,184,255,0.3);
+        }
+        .tv-header .tv-pool.full {
+            background: rgba(248,123,114,0.12); color: var(--tv-danger);
+            border-color: rgba(248,123,114,0.4);
+        }
+        .tv-header .tv-credits {
+            font-family: ui-monospace, monospace;
+            background: rgba(255,147,87,0.12); color: var(--tv-warning);
+            border-radius: 999px; padding: 0.25em 0.85em;
+            border: 1px solid rgba(255,147,87,0.3);
+            margin-left: 0.6em;
+        }
+        .tv-header .tv-credits.empty {
+            background: rgba(248,123,114,0.12); color: var(--tv-danger);
+            border-color: rgba(248,123,114,0.4);
+        }
+        .tv-header .tv-pills {
+            display: flex; align-items: center;
+        }
+
+        /* Main focus area — single-item display */
+        .tv-main {
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            text-align: center;
+            position: relative;
+        }
+        /* Cover-centric views (system picker, rent confirm, playing
+           options, loading). All flex-center their content vertically.
+           The picker view is special: it has only a title + tiny
+           subtitle, so we use a height:0 labels wrapper to keep just
+           the cover visually centered (labels overflow downward
+           harmlessly). Heavier views (playing options has title +
+           status + 2 buttons + prompt) just flex-center the whole
+           stack — the height:0 trick would push their labels into
+           the footer. */
+        #tv-pick-view,
+        .tv-cover-view {
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            width: 100%; height: 100%;
+            position: relative;
+        }
+        #tv-pick-view .tv-pick-labels {
+            height: 0;
+            overflow: visible;
+            width: 100%;
+            display: flex; flex-direction: column; align-items: center;
+        }
+        .tv-cover-view .tv-pick-labels {
+            display: flex; flex-direction: column; align-items: center;
+            width: 100%;
+        }
+        .tv-cover {
+            /* 5:7 box-art aspect (matches the tile grid). Wider canvas
+               than the old 1:1 square so portrait covers like NES box
+               art aren't crammed; `contain` shows the full image with
+               the dark card bg filling any letterbox space. */
+            width: calc(36vh * 5 / 7); height: 36vh;
+            background-color: var(--tv-card-bg);
+            background-position: center;
+            background-repeat: no-repeat;
+            background-size: contain;
+            border: 1px solid var(--tv-card-bdr);
+            border-radius: 14px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 12vh; color: rgba(255,255,255,0.18);
+            box-shadow: 0 30px 80px rgba(0,0,0,0.6);
+            transition: opacity 0.18s, transform 0.18s;
+        }
+        .tv-cover.banner {
+            width: 56vh; height: 17.5vh;       /* 16/5 like the admin banner */
+            font-size: 6vh;
+        }
+        .tv-title {
+            margin-top: 4vh;
+            font-size: 5vh; font-weight: 700;
+            letter-spacing: -0.01em;
+            line-height: 1.1;
+            max-width: 86vw;
+            text-shadow: 0 4px 24px rgba(0,0,0,0.5);
+        }
+        .tv-subtitle {
+            margin-top: 1.6vh;
+            color: var(--tv-muted);
+            font-size: 2vh;
+            text-transform: uppercase; letter-spacing: 0.18em;
+        }
+        .tv-letter-pill {
+            display: inline-block; min-width: 1.6em; text-align: center;
+            background: var(--tv-card-bg);
+            border: 1px solid var(--tv-card-bdr);
+            border-radius: 6px;
+            margin-left: 0.6em; padding: 0.05em 0.45em;
+            font-family: ui-monospace, monospace;
+            color: var(--tv-fg);
+        }
+
+        /* Confirm + loading + error overlays inherit .tv-main but
+           swap the content. Only one visible at a time per state. */
+        .tv-state-hidden { display: none !important; }
+
+        .tv-confirm-cost {
+            margin-top: 3vh;
+            font-size: 2.4vh;
+            color: var(--tv-fg);
+        }
+        .tv-confirm-cost strong { color: var(--tv-warning); }
+
+        /* PLAYING_OPTIONS — two-button picker (Resume / Check in)
+           shown when SELECT lands on an already-rented tile. */
+        .tv-playing-status {
+            margin-top: 2.4vh;
+            font-size: 1.8vh;
+            color: var(--tv-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.18em;
+        }
+        .tv-playing-status strong {
+            color: rgba(56, 178, 99, 1);
+            font-family: ui-monospace, monospace;
+            margin-left: 0.4em;
+        }
+        .tv-playing-options {
+            display: flex;
+            gap: 3vw;
+            margin-top: 3vh;
+            justify-content: center;
+        }
+        .tv-playing-opt {
+            display: flex; flex-direction: column; align-items: center;
+            min-width: 18vh;
+            padding: 2.4vh 3vh;
+            background: var(--tv-card-bg);
+            border: 2px solid var(--tv-card-bdr);
+            border-radius: 12px;
+            opacity: 0.65;
+            transition: transform 0.12s, opacity 0.12s, border-color 0.12s, box-shadow 0.12s;
+        }
+        .tv-playing-opt.focused {
+            opacity: 1;
+            transform: scale(1.05);
+            border-color: var(--tv-accent);
+            box-shadow: 0 12px 30px rgba(121,184,255,0.3);
+        }
+        .tv-playing-opt[data-opt="checkin"].focused {
+            border-color: rgba(255, 120, 120, 0.95);
+            box-shadow: 0 12px 30px rgba(255, 90, 90, 0.3);
+        }
+        .tv-playing-opt-icon {
+            font-size: 4.5vh;
+            line-height: 1;
+            margin-bottom: 1vh;
+            color: var(--tv-fg);
+        }
+        .tv-playing-opt[data-opt="checkin"] .tv-playing-opt-icon {
+            color: rgba(255, 140, 140, 0.95);
+        }
+        .tv-playing-opt-label {
+            font-size: 2vh;
+            text-transform: uppercase;
+            letter-spacing: 0.16em;
+            color: var(--tv-fg);
+        }
+        .tv-confirm-prompt {
+            margin-top: 2.2vh;
+            font-size: 2.2vh; color: var(--tv-muted);
+        }
+        .tv-confirm-prompt strong { color: var(--tv-accent); }
+
+        .tv-loading-spinner {
+            margin-top: 3vh;
+            width: 5vh; height: 5vh;
+            border: 4px solid rgba(255,255,255,0.15);
+            border-top-color: var(--tv-accent);
+            border-radius: 50%;
+            animation: tv-spin 1s linear infinite;
+        }
+        @keyframes tv-spin { to { transform: rotate(360deg); } }
+        .tv-loading-status {
+            margin-top: 2vh;
+            color: var(--tv-muted); font-size: 2vh;
+        }
+
+        .tv-error-msg {
+            margin-top: 3vh;
+            color: var(--tv-danger);
+            font-size: 2.4vh;
+            max-width: 70vw;
+        }
+        .tv-error-hint {
+            margin-top: 2vh;
+            color: var(--tv-muted); font-size: 1.8vh;
+        }
+
+        /* Settings menu / controller list — single-item-focus rows
+           that use the same NEXT/BACK/SELECT vocabulary as the picker. */
+        .tv-settings-list {
+            display: flex; flex-direction: column; gap: 1.4vh;
+            max-width: 70vw; margin: 0 auto;
+        }
+        .tv-settings-row {
+            background: var(--tv-card-bg);
+            border: 2px solid var(--tv-card-bdr);
+            border-radius: 12px;
+            padding: 2.2vh 2.8vh;
+            display: flex; align-items: center; gap: 1.6vw;
+            color: var(--tv-fg);
+            font-size: 2.4vh;
+            transition: border-color 120ms ease, background 120ms ease;
+        }
+        .tv-settings-row.focused {
+            border-color: var(--tv-accent);
+            background: rgba(121,184,255,0.12);
+        }
+        .tv-settings-row .tv-settings-icon {
+            font-size: 3.2vh; line-height: 1;
+            opacity: 0.85; min-width: 1.6em; text-align: center;
+        }
+        .tv-settings-row .tv-settings-meta {
+            margin-left: auto;
+            color: var(--tv-muted); font-size: 1.7vh;
+        }
+        .tv-settings-row.focused .tv-settings-meta { color: var(--tv-accent); }
+
+        /* Calibration wizard prompt + SVG. Prompt is a big blue pill
+           sized for couch-distance TV viewing; SVG sits beneath at
+           a similar generous size. Calibrated 2026-04-27 to feel
+           in-proportion on a 4K TV — the previous values rendered
+           legibly but uncomfortably small. */
+        .tv-wiz-prompt {
+            background: linear-gradient(180deg, #1e3a8a, #1e40af);
+            border-radius: 18px;
+            padding: 4vh 5vw;
+            margin: 1.5vh auto 2.5vh;
+            max-width: 84vw;
+            text-align: center;
+            color: #fff;
+            font-size: 5.2vh; font-weight: 700;
+            line-height: 1.15;
+        }
+        /* Force SVG to grow with the container — the embedded SVG
+           markup carries width="520" which would otherwise cap it
+           at 520px regardless of viewport. min() keeps it from
+           overflowing in extreme aspect ratios. */
+        #tv-wiz-svg svg {
+            width: min(72vw, 50vh);
+            height: auto;
+            display: inline-block;
+        }
+        /* Wizard view bumps for couch-distance TV legibility — base
+           .tv-subtitle (2vh) reads small at 4K, .tv-error-hint at
+           13px is fixed-pixel and even smaller. Done-view "Saved"
+           subtitle gets the same treatment. */
+        #tv-wiz-progress { font-size: 2.6vh; margin-top: 4vh; }
+        #tv-controller-wizard-view .tv-error-hint {
+            font-size: 1.9vh;
+            line-height: 1.4;
+            margin-top: 3vh;
+            max-width: 70vw;
+            margin-left: auto;
+            margin-right: auto;
+        }
+        #tv-controller-done-view .tv-subtitle { font-size: 2.6vh; }
+
+        /* "Connect a controller" overlay — full screen, dismissable
+           only by actually connecting a controller. */
+        #tv-no-pad {
+            position: fixed; inset: 0;
+            background: rgba(8,12,24,0.96);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 10000;
+        }
+        .tv-no-pad-card {
+            text-align: center; max-width: 60vw;
+            padding: 6vh 5vw;
+        }
+        .tv-no-pad-icon {
+            font-size: 12vh; line-height: 1;
+            margin-bottom: 3vh;
+            animation: padPulse 2s ease-in-out infinite;
+        }
+        @keyframes padPulse {
+            0%, 100% { opacity: 0.9; transform: scale(1); }
+            50%      { opacity: 1.0; transform: scale(1.06); }
+        }
+        .tv-no-pad-title {
+            font-size: 4.4vh; font-weight: 600; color: var(--tv-fg);
+            margin-bottom: 1.6vh;
+        }
+        .tv-no-pad-sub {
+            font-size: 2.4vh; color: var(--tv-fg);
+            margin-bottom: 2vh;
+        }
+        .tv-no-pad-hint {
+            font-size: 1.8vh; color: var(--tv-muted);
+        }
+
+        /* Bottom hint bar */
+        .tv-footer {
+            display: flex; justify-content: center; gap: 5vw;
+            color: var(--tv-muted);
+            font-size: 1.7vh; text-transform: uppercase;
+            letter-spacing: 0.18em;
+        }
+        .tv-footer .tv-key {
+            display: inline-flex; align-items: center; gap: 0.6em;
+        }
+        .tv-footer .tv-key kbd {
+            background: rgba(255,255,255,0.08);
+            border: 1px solid var(--tv-card-bdr);
+            border-radius: 6px;
+            padding: 0.15em 0.7em;
+            font-family: ui-monospace, monospace;
+            font-size: 1.5vh;
+            color: var(--tv-fg);
+        }
+
+        /* Card slide animation when advancing to next/prev item */
+        .tv-cover.is-advancing { opacity: 0.3; transform: translateY(-1vh); }
+
+        /* Tile-grid view (T1.1, paginated 2026-04-25 evening) — game
+           picker switches to this when there are games to show.
+           4 wide × 2 rows = 8 tiles per page. PAGE-BASED, not scroll
+           based: L/R shoulders flip pages, < > chevrons on the sides
+           tell you whether more pages exist.
+           IMPORTANT: tile size is derived from AVAILABLE VIEWPORT
+           HEIGHT, not from grid width. Mixing vw + vh broke at non-
+           16:9 aspect ratios. Now everything's in vh, grid is
+           `max-content` wide and centered, fits exactly the configured
+           rows cleanly at any aspect ratio. */
+        :root {
+            --grid-rows: 2;
+            --grid-cols: 4;
+            --tile-aspect-w: 5;            /* NES box art ≈ 5:7. Most cover */
+            --tile-aspect-h: 7;            /* art fits comfortably in this. */
+            --grid-row-gap: 2.4vh;
+            --grid-col-gap: 2vh;
+            --grid-chrome: 26vh;           /* header + meta + footer + padding budget */
+            --grid-w-budget-pct: 86vw;     /* horizontal budget for the grid */
+            --tile-title-h: 6.2vh;         /* 3 lines for long titles when focused */
+            --tile-scale-pad: 1.5vh;       /* inner padding so focused scale fits */
+            /* Per-tile budgets: how big can the cover be in each axis if
+               nothing else constrained it? Whichever is SMALLER wins —
+               that prevents side-clipping on narrow windows AND vertical
+               clipping on wide ones. Aspect ratio stays locked to 5:7. */
+            --tile-h-budget: calc(
+                (100vh - var(--grid-chrome)
+                       - (var(--grid-rows) - 1) * var(--grid-row-gap)
+                       - var(--grid-rows) * var(--tile-title-h)
+                ) / var(--grid-rows)
+            );
+            --tile-w-budget: calc(
+                (var(--grid-w-budget-pct) - 2 * var(--tile-scale-pad)
+                                          - (var(--grid-cols) - 1) * var(--grid-col-gap)
+                ) / var(--grid-cols)
+            );
+            --tile-w-from-h: calc(var(--tile-h-budget) * var(--tile-aspect-w) / var(--tile-aspect-h));
+            --tile-cover-w: min(var(--tile-w-budget), var(--tile-w-from-h));
+            --tile-cover-h: calc(var(--tile-cover-w) * var(--tile-aspect-h) / var(--tile-aspect-w));
+        }
+
+        .tv-grid-wrap {
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: flex-start;
+            text-align: left;
+            width: 100%; height: 100%;
+            position: relative;
+        }
+        .tv-grid-meta {
+            display: flex; justify-content: space-between; align-items: baseline;
+            /* Match grid width exactly so meta + grid line up. */
+            width: calc(var(--tile-cover-w) * var(--grid-cols)
+                     + var(--grid-col-gap) * (var(--grid-cols) - 1));
+            max-width: 95vw;
+            margin-bottom: 1.5vh;
+            font-size: 1.6vh; text-transform: uppercase; letter-spacing: 0.18em;
+            color: var(--tv-muted);
+        }
+        .tv-grid-meta .tv-grid-title { color: var(--tv-fg); font-size: 2.2vh; letter-spacing: 0.04em; text-transform: none; font-weight: 600; }
+        .tv-grid-meta .tv-letter-pill {
+            margin-left: 0; background: var(--tv-card-bg);
+            border: 1px solid var(--tv-card-bdr);
+            font-family: ui-monospace, monospace;
+        }
+        /* Page row holds: <-chevron, viewport, ->chevron — chevrons
+           sit just outside the grid, vertically centered, dim/hide
+           when no more pages exist on that side. */
+        .tv-grid-row {
+            display: flex; align-items: center; gap: 1.4vh;
+        }
+        .tv-grid-chev {
+            font-size: 6vh; line-height: 1;
+            color: var(--tv-muted);
+            opacity: 0.65;
+            user-select: none;
+            transition: opacity 0.18s, color 0.18s, transform 0.18s;
+            min-width: 4vh; text-align: center;
+        }
+        .tv-grid-chev.disabled { opacity: 0.12; }
+        .tv-grid-chev.flash    { color: var(--tv-accent); transform: scale(1.25); opacity: 1; }
+        .tv-grid-viewport {
+            /* Exact viewport height = exactly --grid-rows rows + side
+               padding so the focused tile's 1.04 scale has somewhere
+               to grow into without clipping at the edges. */
+            height: calc(
+                var(--grid-rows) * (var(--tile-cover-h) + var(--tile-title-h))
+                + (var(--grid-rows) - 1) * var(--grid-row-gap)
+                + 2 * var(--tile-scale-pad)
+            );
+            width: calc(var(--tile-cover-w) * var(--grid-cols)
+                     + var(--grid-col-gap) * (var(--grid-cols) - 1)
+                     + 2 * var(--tile-scale-pad));
+            max-width: var(--grid-w-budget-pct);
+            padding: var(--tile-scale-pad);
+            box-sizing: border-box;
+            /* visible — focused tile scales 1.04 and we WANT that visible.
+               Padding above gives it room without clipping siblings. */
+            overflow: visible;
+        }
+        .tv-grid {
+            display: grid;
+            grid-template-columns: repeat(var(--grid-cols), var(--tile-cover-w));
+            grid-auto-rows: calc(var(--tile-cover-h) + var(--tile-title-h));
+            gap: var(--grid-row-gap) var(--grid-col-gap);
+            width: 100%;
+            /* Cross-fade between pages so the swap doesn't feel snappy. */
+            transition: opacity 0.16s ease;
+        }
+        .tv-grid.fade-out { opacity: 0; }
+        .tv-tile {
+            display: flex; flex-direction: column;
+            cursor: pointer;
+            transition: transform 0.12s, opacity 0.12s;
+            opacity: 0.78;
+        }
+        .tv-tile.focused {
+            transform: scale(1.04);
+            opacity: 1;
+            z-index: 2;
+        }
+        .tv-tile-cover {
+            width: var(--tile-cover-w);
+            height: var(--tile-cover-h);
+            background: var(--tv-card-bg) center / cover no-repeat;
+            border: 1px solid var(--tv-card-bdr);
+            border-radius: 8px;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 5vh; color: rgba(255,255,255,0.18);
+            font-weight: 700;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+            overflow: hidden;
+            position: relative;       /* for absolute-positioned badge */
+        }
+        /* "PLAYING · CH N" badge on tiles whose game is currently
+           rented + occupying a slot channel. Selecting that tile
+           tunes to the existing channel instead of re-renting. */
+        .tv-tile-badge {
+            position: absolute;
+            top: 0.6vh; left: 0.6vh; right: 0.6vh;
+            background: rgba(56, 178, 99, 0.92);   /* green = "live" */
+            color: #fff;
+            font-size: 1.3vh;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            padding: 0.4vh 0.6vh;
+            border-radius: 4px;
+            text-align: center;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+            text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+        }
+        .tv-tile.rented .tv-tile-cover {
+            border-color: rgba(56, 178, 99, 0.55);
+            box-shadow: 0 4px 14px rgba(0,0,0,0.4),
+                        0 0 0 1px rgba(56, 178, 99, 0.35) inset;
+        }
+        .tv-tile.rented.focused .tv-tile-cover {
+            border: 2px solid rgba(56, 178, 99, 1);
+            box-shadow: 0 12px 36px rgba(56, 178, 99, 0.4),
+                        0 0 0 4px rgba(56, 178, 99, 0.18);
+        }
+        .tv-tile.focused .tv-tile-cover {
+            border: 2px solid var(--tv-accent);
+            box-shadow: 0 12px 36px rgba(121,184,255,0.35), 0 0 0 4px rgba(121,184,255,0.15);
+        }
+        .tv-tile-title {
+            margin-top: 0.6vh;
+            font-size: 1.55vh;
+            color: var(--tv-fg);
+            line-height: 1.25;
+            max-height: var(--tile-title-h);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            display: -webkit-box;
+            -webkit-line-clamp: 3;
+            -webkit-box-orient: vertical;
+            width: var(--tile-cover-w);
+        }
+        .tv-tile.focused .tv-tile-title {
+            color: var(--tv-accent);
+            font-weight: 600;
+        }
+
+        /* Gamepad calibration overlay — runs once per new controller
+           (keyed by gamepad.id in localStorage). Same UX shape as the
+           libretro per-pad calibration: ask user to press each named
+           input one at a time. */
+        #tv-cal-overlay {
+            position: fixed; inset: 0;
+            background: rgba(0,0,0,0.85);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 9999;
+            backdrop-filter: blur(6px);
+        }
+        .tv-cal-card {
+            background: #14233b;
+            border: 2px solid var(--tv-accent);
+            border-radius: 14px;
+            padding: 4vh 5vw;
+            text-align: center;
+            max-width: 70vw;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.7);
+        }
+        .tv-cal-title {
+            font-size: 4vh; font-weight: 700; color: var(--tv-fg);
+            margin-bottom: 1.2vh;
+        }
+        .tv-cal-sub {
+            font-size: 1.7vh; color: var(--tv-muted);
+            font-family: ui-monospace, monospace;
+            margin-bottom: 3vh;
+            text-transform: uppercase; letter-spacing: 0.1em;
+            word-break: break-all;
+        }
+        .tv-cal-step {
+            font-size: 3vh; color: var(--tv-fg);
+            margin-bottom: 1.5vh;
+        }
+        .tv-cal-step strong {
+            color: var(--tv-warning);
+            background: rgba(255,147,87,0.1);
+            border: 1px solid rgba(255,147,87,0.4);
+            padding: 0.1em 0.5em;
+            border-radius: 6px;
+            font-weight: 700;
+        }
+        .tv-cal-progress {
+            font-size: 1.6vh; color: var(--tv-muted);
+            text-transform: uppercase; letter-spacing: 0.18em;
+            margin-bottom: 3vh;
+        }
+        .tv-cal-hint {
+            font-size: 1.5vh; color: var(--tv-muted);
+            line-height: 1.5;
+            max-width: 50vw; margin: 0 auto;
+        }
+        .tv-cal-keys {
+            margin-top: 2vh;
+            font-size: 1.4vh; color: var(--tv-muted);
+            text-transform: uppercase; letter-spacing: 0.18em;
+        }
+        .tv-cal-keys kbd {
+            background: rgba(255,255,255,0.08);
+            border: 1px solid var(--tv-card-bdr);
+            border-radius: 4px; padding: 0.1em 0.5em;
+            font-family: ui-monospace, monospace;
+            margin: 0 0.2em;
+        }
+    </style>
+    <!-- Shared slug → label map for game systems. Standalone module
+         (no krevon_client / common dependencies) so this page can
+         keep its zero-deps posture. -->
+    <script src="/static/games_systems.js"></script>
+</head>
+<body>
+    <div class="tv-shell">
+        <div class="tv-header">
+            <div class="tv-crumbs" id="tv-crumbs">Games</div>
+            <div class="tv-pills">
+                <div class="tv-pool" id="tv-pool" style="visibility:hidden;">— / — slots</div>
+                <div class="tv-credits" id="tv-credits" style="display:none;">— credits</div>
+            </div>
+        </div>
+
+        <div class="tv-main" id="tv-main">
+            <!-- All states render into this region. Children swap based on state. -->
+            <!-- System picker: stays single-item-focus (only ever a
+                 handful of systems; no need for a grid for that). -->
+            <div id="tv-pick-view">
+                <div class="tv-cover" id="tv-cover">▦</div>
+                <!-- Labels wrap is height:0 so the cover alone is what
+                     flex-centers in tv-main; title/subtitle overflow
+                     downward without pulling the cover off-center. -->
+                <div class="tv-pick-labels">
+                    <div class="tv-title" id="tv-title">Loading…</div>
+                    <div class="tv-subtitle" id="tv-subtitle"></div>
+                </div>
+            </div>
+
+            <!-- Game picker: tile grid with 2D D-pad navigation.
+                 Only used in State.GAME_PICKER. The viewport clips
+                 the inner grid; JS slides .tv-grid via translateY
+                 to keep the focused row visible. -->
+            <div id="tv-grid-view" class="tv-state-hidden">
+                <div class="tv-grid-wrap">
+                    <div class="tv-grid-meta">
+                        <div class="tv-grid-title" id="tv-grid-title">—</div>
+                        <div>
+                            <span id="tv-grid-pos">0 / 0</span>
+                            <span class="tv-letter-pill" id="tv-grid-letter">#</span>
+                            <span class="tv-letter-pill" id="tv-grid-page">PG 1/1</span>
+                        </div>
+                    </div>
+                    <div class="tv-grid-row">
+                        <div class="tv-grid-chev disabled" id="tv-chev-prev">‹</div>
+                        <div class="tv-grid-viewport" id="tv-grid-viewport">
+                            <div class="tv-grid" id="tv-grid"></div>
+                        </div>
+                        <div class="tv-grid-chev disabled" id="tv-chev-next">›</div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="tv-confirm-view" class="tv-state-hidden tv-cover-view">
+                <div class="tv-cover" id="tv-confirm-cover">▦</div>
+                <div class="tv-pick-labels">
+                    <div class="tv-title" id="tv-confirm-title"></div>
+                    <div class="tv-confirm-cost">Rent for <strong>1 credit</strong></div>
+                    <div class="tv-confirm-prompt"><strong>A</strong> to choose · <strong>B</strong> to cancel</div>
+                </div>
+            </div>
+
+            <!-- Shown when CHOOSE lands on a tile that's already rented.
+                 Two-option choice: tune to the existing channel, OR
+                 check the game in (free the slot, refund credit if
+                 within the 10-min grace window). -->
+            <div id="tv-playing-view" class="tv-state-hidden tv-cover-view">
+                <div class="tv-cover" id="tv-playing-cover">▦</div>
+                <div class="tv-pick-labels">
+                    <div class="tv-title" id="tv-playing-title"></div>
+                    <div class="tv-playing-status">PLAYING ON CHANNEL <strong id="tv-playing-ch">—</strong></div>
+                    <div class="tv-playing-options">
+                        <div class="tv-playing-opt focused" data-opt="resume">
+                            <div class="tv-playing-opt-icon">▶</div>
+                            <div class="tv-playing-opt-label">Resume</div>
+                        </div>
+                        <div class="tv-playing-opt" data-opt="checkin">
+                            <div class="tv-playing-opt-icon">✕</div>
+                            <div class="tv-playing-opt-label">Check in</div>
+                        </div>
+                    </div>
+                    <div class="tv-confirm-prompt"><strong>D-PAD ◄ ►</strong> switch · <strong>A</strong> choose · <strong>B</strong> cancel</div>
+                </div>
+            </div>
+
+            <div id="tv-loading-view" class="tv-state-hidden tv-cover-view">
+                <div class="tv-cover" id="tv-loading-cover">▦</div>
+                <div class="tv-pick-labels">
+                    <div class="tv-title" id="tv-loading-title">Loading…</div>
+                    <div class="tv-loading-spinner"></div>
+                    <div class="tv-loading-status" id="tv-loading-status">Reserving slot…</div>
+                </div>
+            </div>
+
+            <div id="tv-error-view" class="tv-state-hidden">
+                <div class="tv-title" id="tv-error-title">Couldn't rent</div>
+                <div class="tv-error-msg" id="tv-error-msg"></div>
+                <div class="tv-error-hint">A to try again · B to choose another game</div>
+            </div>
+
+            <div id="tv-empty-view" class="tv-state-hidden">
+                <div class="tv-title">No games here yet</div>
+                <div class="tv-error-hint" id="tv-empty-hint">
+                    Games appear here once they are in the server's Games folder.
+                </div>
+            </div>
+
+            <!-- Settings menu — single-item-focus list of options.
+                 Same NEXT/BACK/SELECT 3-button vocabulary as the rest
+                 of the page. Add new entries by appending to
+                 SETTINGS_OPTIONS in JS; markup is rendered there. -->
+            <div id="tv-settings-menu-view" class="tv-state-hidden">
+                <div class="tv-title" style="margin-bottom:24px">Settings</div>
+                <div id="tv-settings-list" class="tv-settings-list"></div>
+                <div class="tv-error-hint" style="margin-top:24px">
+                    <strong>D-PAD ◄ ►</strong> select option · <strong>A</strong> open · <strong>B</strong> back to systems
+                </div>
+            </div>
+
+            <!-- Controllers list — shows attached HID gamepads on the
+                 local player. SELECT enters the calibration wizard for
+                 the focused controller. -->
+            <div id="tv-controller-list-view" class="tv-state-hidden">
+                <div class="tv-title" style="margin-bottom:8px">Controllers</div>
+                <div class="tv-subtitle" id="tv-controller-list-sub" style="margin-bottom:24px">—</div>
+                <div id="tv-controller-list" class="tv-settings-list"></div>
+                <div class="tv-error-hint" style="margin-top:24px">
+                    <strong>D-PAD ◄ ►</strong> switch controller · <strong>A</strong> calibrate · <strong>B</strong> back
+                </div>
+            </div>
+
+            <!-- Calibration wizard — shows the prompt for the current
+                 step + the RetroPad SVG with the active button glowing.
+                 Capture is driven by the player's /player/emulator/
+                 controllers/{port}/last-press endpoint, polled 4×/sec. -->
+            <div id="tv-controller-wizard-view" class="tv-state-hidden">
+                <div class="tv-subtitle" id="tv-wiz-progress" style="text-align:center">Step 1 of 16</div>
+                <div class="tv-wiz-prompt" id="tv-wiz-prompt">Press the A button</div>
+                <div id="tv-wiz-svg" style="text-align:center"></div>
+                <div class="tv-error-hint" style="text-align:center">
+                    Calibrating against the abstract <strong>RetroPad</strong> layout —
+                    works for every console afterward. <strong>A</strong> skip optional · <strong>B</strong> cancel
+                </div>
+            </div>
+
+            <!-- Done — brief "Saved" splash before returning to controller list. -->
+            <div id="tv-controller-done-view" class="tv-state-hidden">
+                <div class="tv-title" style="text-align:center">✓ Saved</div>
+                <div class="tv-subtitle" style="text-align:center">Controller mapping saved. <strong>A</strong> to continue.</div>
+            </div>
+        </div>
+
+        <div class="tv-footer" id="tv-footer">
+            <div class="tv-key"><kbd>B</kbd><span>back</span></div>
+            <div class="tv-key"><kbd>D-pad</kbd><span>navigate</span></div>
+            <div class="tv-key"><kbd>L</kbd> <kbd>R</kbd><span>page</span></div>
+            <div class="tv-key"><kbd>A</kbd><span>choose</span></div>
+        </div>
+    </div>
+
+
+    <script>
+    // Local HTML-escape helper. The on-TV browse page is intentionally
+    // lean and does NOT load /static/common.js (the portal-shell
+    // module), so the canonical window.escapeHtml from common.js
+    // isn't available here. Tile + name rendering uses this; without
+    // it the whole render path throws and the grid stays empty.
+    function escapeHtml(s) {
+        if (s == null) return '';
+        return String(s)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+    // ====================================================================
+    // State + data
+    // ====================================================================
+
+    const State = {
+        SYSTEM_PICKER:   'system_picker',
+        GAME_PICKER:     'game_picker',
+        CONFIRM:         'confirm',
+        PLAYING_OPTIONS: 'playing_options',  // SELECT on a rented tile
+        LOADING:         'loading',
+        ERROR:           'error',
+        EMPTY:           'empty',
+        // Settings sub-tree. Reached by SELECT on the synthetic
+        // "Settings" tile in the system picker (see SETTINGS_SLUG).
+        SETTINGS_MENU:     'settings_menu',
+        CONTROLLER_LIST:   'controller_list',
+        CONTROLLER_WIZARD: 'controller_wizard',
+        CONTROLLER_DONE:   'controller_done',
+    };
+
+    // Synthetic system slug for the Settings tile — kept distinct from
+    // any real system identifier so currentSystemSlug() callers can
+    // route on it without false matches.
+    const SETTINGS_SLUG = '__settings__';
+
+    // Settings menu options. Add new entries here — they render
+    // automatically into tv-settings-list. `kind` drives what SELECT
+    // does (controllers → CONTROLLER_LIST; future kinds get their own
+    // sub-states).
+    const SETTINGS_OPTIONS = [
+        { kind: 'controllers', icon: '🎮', label: 'Controller Calibration',
+          meta: 'Map your gamepad to RetroPad slots' },
+    ];
+    let settingsIdx = 0;          // selected SETTINGS_OPTIONS row
+
+    // Controller list state — populated from the local player's
+    // /player/emulator/controllers when the user enters CONTROLLER_LIST.
+    let controllers = [];
+    let controllerIdx = 0;
+
+    // Wizard state — populated when the user enters CONTROLLER_WIZARD.
+    let wizPort = 0;              // 1 or 2 (port on the player)
+    let wizStep = 0;              // index into WIZARD_BUTTONS
+    let wizCaptured = [];         // [[name, usage|null], …]
+    let wizDpadCaptured = {};     // {UP: usage, DOWN: usage, …} for d-pad-as-buttons
+    let wizPollTimer = null;
+    // 'auto'   = launched by maybeAutoLaunchCalibration (return to carousel
+    //            on done — user came to play games, not manage settings)
+    // 'manual' = launched from Settings → Controllers → SELECT (return to
+    //            controller list on done — user was intentionally there)
+    let wizEntryPath = 'manual';
+
+    // Local player base URL — discovered at boot by probing localhost
+    // ports for /system/health (CORS-enabled on the player). Empty
+    // string means "not discovered yet" — calibration UI shows a
+    // friendly error in that case.
+    let LOCAL_PLAYER_BASE = '';
+    let playingOpt = 'resume';   // 'resume' | 'checkin'
+
+    let state = State.SYSTEM_PICKER;
+    let systems = [];          // [{system, image_url, total, used, available, label}]
+    let systemIdx = 0;
+    let games = [];            // [{id, title, image_url, system, ...}]
+    let gameIdx = 0;
+    // (double-tap-NEXT for letter-jump removed 2026-04-25 — moved to
+    // shoulder buttons in the bridge path, see BRIDGE_NAV_ACTIONS.)
+
+    // Master URL resolved at boot. When the page loads on a player
+    // (Mac KrevonPlayer.app or Linux), the player's local API doesn't
+    // have /games/* / /library/* / /system/sync-from-master endpoints
+    // — those live on master. We resolve master_url from the player's
+    // /stations/server-info and route every cross-cutting call there.
+    // On master itself master_url is empty and we use relative URLs.
+    let MASTER_BASE = '';      // empty = same-origin (master); set to "http://X:Y" on player
+    let PLAYER_BASE = '';      // for player-local calls (tune): always same-origin
+    let creditsStatus = null;  // {remaining, total_allowance, enabled, ...} or null
+
+    // ====================================================================
+    // Boot
+    // ====================================================================
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        try {
+            bindKeys();
+            await resolveMasterBase();
+            // Player discovery in parallel with credits — both are
+            // independent and we don't want to slow the boot path.
+            await Promise.all([
+                discoverLocalPlayer(),
+                loadCredits(),
+            ]);
+            await loadSystems();
+        } finally {
+            // Reveal AFTER the carousel has its data — even if a
+            // fetch threw, we'd rather show the error state than
+            // leave the user staring at black. Auto-launch wizard
+            // (below) runs after the reveal so the user sees the
+            // overlay popping over a populated background.
+            window.krevonPageReady();
+        }
+        // After everything else is set up: if there's a connected
+        // controller that isn't calibrated yet, jump straight into
+        // the in-app wizard for it. Otherwise the user might never
+        // be able to figure out how to reach Settings (especially on
+        // a Switch-layout pad whose face-button HID usages don't
+        // match our default Xbox-layout mapping table). After they
+        // complete the wizard, normal flow resumes.
+        await maybeAutoLaunchCalibration();
+    });
+
+    async function maybeAutoLaunchCalibration() {
+        if (!LOCAL_PLAYER_BASE) return;   // no player → nothing to calibrate against
+        // Don't re-launch if the user is mid-something else (already in
+        // wizard, in the middle of renting a game, in error state, etc.).
+        // Don't touch the no-pad overlay either — if state is anything
+        // other than SYSTEM_PICKER it means we already passed the
+        // "no controllers" gate (a wizard wouldn't be running without
+        // a controller), so the overlay should stay hidden.
+        if (state !== State.SYSTEM_PICKER) return;
+        try {
+            const r = await fetch(PLURL('/player/emulator/controllers'), { cache: 'no-store' });
+            const list = await r.json();
+            updateNoControllerOverlay(list || []);
+            const uncal = (list || []).find(c => !c.hasCustomProfile);
+            if (!uncal) return;   // every connected pad already has a profile
+            controllers = list;
+            controllerIdx = list.indexOf(uncal);
+            // Mark this as an auto-launch so finishWizard knows to
+            // drop the user back at the carousel (they came to play
+            // games, not manage settings).
+            wizEntryPath = 'auto';
+            // Open the controllers list for context, then jump into the wizard.
+            showState(State.CONTROLLER_LIST);
+            renderControllerList();
+            await startInAppCalibration(uncal.port);
+        } catch (e) {
+            console.warn('maybeAutoLaunchCalibration failed', e);
+        }
+    }
+
+    // "Connect a controller" full-screen overlay — appears when the
+    // page boots with zero controllers attached, dismisses the moment
+    // a controller is detected. Real-world deploy: user opens the
+    // game channel before turning on / pairing their pad. Without
+    // this, the carousel is browsable via keyboard but the user has
+    // no way to know the games channel needs a controller at all.
+    function updateNoControllerOverlay(list) {
+        const have = (list && list.length > 0);
+        let el = document.getElementById('tv-no-pad');
+        if (have) {
+            if (el) el.remove();
+            return;
+        }
+        // Hard guard: never show the overlay when the user is inside
+        // the calibration sub-tree. By definition we have a controller
+        // there (otherwise the wizard wouldn't be running), and
+        // popping the overlay on top would cover the wizard.
+        if (state === State.SETTINGS_MENU
+            || state === State.CONTROLLER_LIST
+            || state === State.CONTROLLER_WIZARD
+            || state === State.CONTROLLER_DONE) {
+            return;
+        }
+        if (el) return;   // already shown
+        el = document.createElement('div');
+        el.id = 'tv-no-pad';
+        el.innerHTML = `
+            <div class="tv-no-pad-card">
+                <div class="tv-no-pad-icon">🎮</div>
+                <div class="tv-no-pad-title">Connect a Game Controller</div>
+                <div class="tv-no-pad-sub">Plug in or pair a controller to use the Games channel.</div>
+                <div class="tv-no-pad-hint">This message will close automatically when a controller is detected.</div>
+            </div>
+        `;
+        document.body.appendChild(el);
+    }
+
+    // Re-check for uncalibrated controllers whenever a new gamepad
+    // connects via the W3C Gamepad API. Bluetooth pads commonly take
+    // a few hundred ms to a few seconds to enumerate after the page
+    // loads, so the boot-time auto-launch can miss them. The
+    // gamepadconnected event fires once the OS exposes the pad to
+    // WebKit, which is well after IOHID has it on the player side.
+    window.addEventListener('gamepadconnected', () => {
+        // Small delay to let the player's IOHIDManager attach + the
+        // page's first /controllers fetch see it.
+        setTimeout(() => { maybeAutoLaunchCalibration(); }, 500);
+    });
+
+    // Also retry once after a longer delay in case both the boot-time
+    // launch AND the gamepadconnected listener missed (some macOS HID
+    // routing modes don't fire gamepadconnected until the user presses
+    // a button on the pad — the IOHID side has it, but W3C Gamepad
+    // doesn't surface it until activity).
+    setTimeout(() => { maybeAutoLaunchCalibration(); }, 4000);
+
+    // Periodic background poll for newly-attached uncalibrated
+    // controllers. Catches USB pads plugged in mid-session, BT pads
+    // that took longer than 4s to enumerate, and second-controller
+    // hot-adds after the user already calibrated their first.
+    // The maybeAutoLaunchCalibration function gates on state ===
+    // SYSTEM_PICKER, so this won't yank the user out of a game or
+    // a rent confirmation. Cheap (a single GET every 6s).
+    setInterval(() => { maybeAutoLaunchCalibration(); }, 6000);
+
+    // Probe localhost ports for the local player's HTTP API. Same
+    // approach as pageLocalhostTune — fan out, take the first port
+    // that responds with role=player from /system/health. Needed
+    // because the games page is master-served (origin = master) and
+    // the player API (calibration etc.) lives on a different port,
+    // so we can't infer it from window.location. CORS is enabled on
+    // the player for this exact reason.
+    async function discoverLocalPlayer() {
+        const PORTS = [7978, 7979, 4243, 4244, 4245, 4246, 4247, 4248, 4249, 4250];
+        const probes = PORTS.map(async (port) => {
+            try {
+                const ctl = new AbortController();
+                setTimeout(() => ctl.abort(), 1500);
+                const r = await fetch(`http://127.0.0.1:${port}/system/health`, {
+                    cache: 'no-store', signal: ctl.signal,
+                });
+                if (!r.ok) return null;
+                const j = await r.json();
+                // Only a TV's own API counts: a server (or anything else)
+                // answering on one of these ports must not be mistaken
+                // for the local player. The Mac player puts role in its
+                // health answer; Linux and Windows TVs (port 7978) report
+                // it from /system/sync-status.
+                if (j && j.role === 'player') return port;
+                if (j && j.role) return null;
+                const ctl2 = new AbortController();
+                setTimeout(() => ctl2.abort(), 1500);
+                const r2 = await fetch(`http://127.0.0.1:${port}/system/sync-status`, {
+                    cache: 'no-store', signal: ctl2.signal,
+                });
+                if (!r2.ok) return null;
+                const s2 = await r2.json();
+                return (s2 && s2.role === 'player') ? port : null;
+            } catch (e) { return null; }
+        });
+        const results = await Promise.all(probes);
+        const winner = results.find(p => p != null);
+        if (winner) {
+            LOCAL_PLAYER_BASE = `http://127.0.0.1:${winner}`;
+            console.log('[games-tv] local player discovered at', LOCAL_PLAYER_BASE);
+        } else {
+            console.warn('[games-tv] no local player responded to /system/health probe — calibration UI disabled');
+        }
+    }
+    function PLURL(path) { return (LOCAL_PLAYER_BASE || '') + path; }
+
+    async function loadCredits() {
+        try {
+            // /games/credits, NOT /ppv/credits — game rentals were
+            // moved to a separate ledger 2026-04-25 (design decision)
+            // so PPV and Games don't conflate. Querying the wrong
+            // pool here meant the badge never decremented when
+            // games were rented, since /ppv was untouched.
+            creditsStatus = await fetchJSON(MURL('/games/credits/status'));
+        } catch (e) {
+            console.warn('credits status failed:', e);
+            creditsStatus = null;
+        }
+    }
+
+    async function resolveMasterBase() {
+        // Hit local /stations/server-info to learn whether we're on a
+        // player (and if so, where master is). On master itself this
+        // returns role=master + master_url=null and we fall through
+        // to same-origin requests.
+        try {
+            const info = await fetchJSON('/stations/server-info');
+            if (info && info.role === 'player' && info.master_url) {
+                MASTER_BASE = String(info.master_url).replace(/\/+$/, '');
+            }
+        } catch (e) {
+            // Non-fatal; fall back to same-origin and hope.
+            console.warn('resolveMasterBase failed:', e);
+        }
+    }
+
+    // Master-routed endpoints (game rentals + library + sync). On
+    // master MASTER_BASE is empty, so these are same-origin.
+    function MURL(path) { return (MASTER_BASE || '') + path; }
+    // Player-local endpoints (tune). Always same-origin.
+    function PURL(path) { return path; }
+
+    async function loadSystems() {
+        showState(State.SYSTEM_PICKER);
+        renderTitle('Loading systems…', '');
+        try {
+            const sysList = await fetchJSON(MURL('/library/games/systems'));
+            // Cross-reference each system with its rental pool status —
+            // skip any system that doesn't have rental slots configured.
+            const enriched = [];
+            for (const s of (sysList || [])) {
+                let pool = null;
+                try {
+                    pool = await fetchJSON(MURL(`/games/rentals/available-slots/${encodeURIComponent(s.system)}`));
+                } catch (e) {
+                    // 404 = system has no slots → skip silently
+                    // 503 = rentals temporarily disabled (e.g. master
+                    //       still booting) → show a soft retry hint.
+                    //       The "configure games_rentals" message was
+                    //       removed when rentals became always-on by
+                    //       default 2026-05-01.
+                    if (e && e.status === 503) {
+                        renderError("Game rentals aren't ready yet — try again in a moment.");
+                        return;
+                    }
+                    continue;
+                }
+                enriched.push({
+                    system:    s.system,
+                    label:     systemDisplayName(s.system),
+                    image_url: s.image_url || null,
+                    total:     pool.total,
+                    used:      pool.used,
+                    available: pool.available,
+                });
+            }
+            // Append the Settings synthetic system tile at the end of
+            // the carousel. Real systems first (so single-system users
+            // don't have to NEXT past Settings to reach their console),
+            // Settings last so it's always at a predictable position.
+            // Skipped if local-player discovery failed — there's nothing
+            // calibration can do without the player API.
+            if (LOCAL_PLAYER_BASE) {
+                enriched.push({
+                    system:    SETTINGS_SLUG,
+                    label:     'Settings',
+                    image_url: null,
+                    total: 0, used: 0, available: 0,
+                });
+            }
+            systems = enriched;
+            if (!systems.length) {
+                showState(State.EMPTY);
+                document.getElementById('tv-empty-hint').textContent =
+                    'No games are set up yet. On a phone or computer, open the portal\'s Games page to add games, and make sure Game Rentals is on under Features.';
+                return;
+            }
+            systemIdx = 0;
+            showState(State.SYSTEM_PICKER);
+            renderSystemFocus();
+        } catch (e) {
+            renderError(`Couldn't load systems: ${e.message || e}`);
+        }
+    }
+
+    // Map: library_entry_id → slot_channel for games CURRENTLY actively
+    // rented in the focused system. Loaded alongside games when the
+    // user picks a system; refreshed any time we re-enter GAME_PICKER.
+    // Drives the "RENTED" badge in the tile grid AND the tune-instead-
+    // of-rent shortcut on SELECT.
+    let rentedByEntry = new Map();
+
+    async function loadGames(systemSlug) {
+        try {
+            // Big page size — for v1 we just pull every game in the
+            // system once. NES has ~858; that's a single ~200KB JSON
+            // payload and avoids the complexity of paginating during
+            // remote-driven nav.
+            const resp = await fetchJSON(MURL(`/library/games?system=${encodeURIComponent(systemSlug)}&limit=5000`));
+            games = (resp && resp.games) || [];
+            gameIdx = 0;
+        } catch (e) {
+            renderError(`Couldn't load games for ${systemSlug}: ${e.message || e}`);
+            games = [];
+        }
+    }
+
+    async function loadActiveRentals(systemSlug) {
+        rentedByEntry = new Map();
+        try {
+            const resp = await fetchJSON(MURL(`/games/rentals/by-system/${encodeURIComponent(systemSlug)}`));
+            const rentals = (resp && resp.rentals) || resp || [];
+            for (const r of rentals) {
+                const eid = r.library_entry_id;
+                if (eid != null) {
+                    rentedByEntry.set(Number(eid), {
+                        rental_id:    r.id,
+                        slot_channel: r.slot_channel,
+                    });
+                }
+            }
+        } catch (e) {
+            // Non-fatal — empty map = nothing marked rented; the user
+            // can still try to rent. Server-side dedupe will catch a
+            // double-rent attempt and return the existing slot.
+            console.warn('loadActiveRentals failed:', e);
+        }
+    }
+
+    // Sort the games list so currently-rented entries float to the
+    // top. Design decision 2026-04-25: rented games should always show
+    // first so the user can find their active sessions instantly.
+    // Within each group (rented vs not) we preserve title order.
+    function sortGamesRentedFirst() {
+        games.sort((a, b) => {
+            const aR = rentedByEntry.has(Number(a.id)) ? 0 : 1;
+            const bR = rentedByEntry.has(Number(b.id)) ? 0 : 1;
+            if (aR !== bR) return aR - bR;
+            return (a.title || '').localeCompare(b.title || '');
+        });
+    }
+
+    // ====================================================================
+    // State machine + rendering
+    // ====================================================================
+
+    function showState(next) {
+        state = next;
+        // System picker stays single-item-focus; game picker uses
+        // the tile grid (T1.1).
+        document.getElementById('tv-pick-view').classList.toggle('tv-state-hidden', next !== State.SYSTEM_PICKER);
+        document.getElementById('tv-grid-view').classList.toggle('tv-state-hidden', next !== State.GAME_PICKER);
+        document.getElementById('tv-confirm-view').classList.toggle('tv-state-hidden', next !== State.CONFIRM);
+        document.getElementById('tv-playing-view').classList.toggle('tv-state-hidden', next !== State.PLAYING_OPTIONS);
+        document.getElementById('tv-loading-view').classList.toggle('tv-state-hidden', next !== State.LOADING);
+        document.getElementById('tv-error-view').classList.toggle('tv-state-hidden', next !== State.ERROR);
+        document.getElementById('tv-empty-view').classList.toggle('tv-state-hidden', next !== State.EMPTY);
+        document.getElementById('tv-settings-menu-view').classList.toggle('tv-state-hidden', next !== State.SETTINGS_MENU);
+        document.getElementById('tv-controller-list-view').classList.toggle('tv-state-hidden', next !== State.CONTROLLER_LIST);
+        document.getElementById('tv-controller-wizard-view').classList.toggle('tv-state-hidden', next !== State.CONTROLLER_WIZARD);
+        document.getElementById('tv-controller-done-view').classList.toggle('tv-state-hidden', next !== State.CONTROLLER_DONE);
+        updateBreadcrumb();
+        updatePoolBadge();
+    }
+
+    // Tile-grid layout — paginated 4×2 = 8 tiles per page.
+    // Design decision 2026-04-25 evening: 15-tile scrolling grid felt
+    // too dense + the third row clipped on non-16:9 windows. Switched
+    // to fixed 8-per-page with explicit page nav on L/R shoulders +
+    // < > chevrons on the sides showing page-availability.
+    const GRID_COLS = 4;
+    const GRID_ROWS = 2;
+    const PAGE_SIZE = GRID_COLS * GRID_ROWS;   // 8
+
+    function pageCount() {
+        return Math.max(1, Math.ceil(games.length / PAGE_SIZE));
+    }
+    function pageOfIdx(idx) {
+        return Math.floor(idx / PAGE_SIZE);
+    }
+    function clampIdxToPage(idx, page) {
+        const start = page * PAGE_SIZE;
+        const end = Math.min(games.length, start + PAGE_SIZE) - 1;
+        return Math.max(start, Math.min(end, idx));
+    }
+
+    let _renderedPage = -1;          // tracks which page slice the DOM currently holds
+    let _focusUpdatePending = false;
+    let _lastFocusedTile = null;
+
+    function renderGameGrid() {
+        // Build / rebuild the DOM for the page that contains gameIdx.
+        // Only re-renders if the target page changed since last call —
+        // intra-page nav (PREV/NEXT/ROW_*) just toggles .focused.
+        const grid = document.getElementById('tv-grid');
+        if (!games.length) { grid.innerHTML = ''; _renderedPage = -1; return; }
+        const page = pageOfIdx(gameIdx);
+        if (page === _renderedPage) { applyGridFocus(); return; }
+
+        const start = page * PAGE_SIZE;
+        const slice = games.slice(start, start + PAGE_SIZE);
+        const html = slice.map((g, i) => {
+            const realIdx = start + i;
+            const cover = g.image_url
+                ? `<img src="${escapeHtml(g.image_url)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:contain;">`
+                : (g.title || '?').charAt(0).toUpperCase();
+            const rental = rentedByEntry.get(Number(g.id));
+            const rentedCls = rental ? ' rented' : '';
+            const rentedBadge = rental
+                ? `<div class="tv-tile-badge">PLAYING · CH ${rental.slot_channel}</div>`
+                : '';
+            return `
+                <div class="tv-tile${rentedCls}" data-idx="${realIdx}">
+                    <div class="tv-tile-cover">${cover}${rentedBadge}</div>
+                    <div class="tv-tile-title">${escapeHtml(g.title || '(untitled)')}</div>
+                </div>
+            `;
+        }).join('');
+        grid.innerHTML = html;
+        _lastFocusedTile = null;
+        _renderedPage = page;
+        applyGridFocus();
+    }
+
+    // Toggles the .focused class to the current tile + updates meta
+    // line + chevron states. rAF-batched so a flurry of D-pad presses
+    // coalesces to one DOM update per frame (avoided 1→2→3→7→8→49
+    // batch-jumping symptom seen on a Mac 2026-04-25).
+    function applyGridFocus() {
+        if (_focusUpdatePending) return;
+        _focusUpdatePending = true;
+        requestAnimationFrame(_doApplyGridFocus);
+    }
+
+    function _doApplyGridFocus() {
+        _focusUpdatePending = false;
+        const grid = document.getElementById('tv-grid');
+        if (!grid) return;
+        if (_lastFocusedTile) _lastFocusedTile.classList.remove('focused');
+        const focused = grid.querySelector(`.tv-tile[data-idx="${gameIdx}"]`);
+        if (focused) {
+            focused.classList.add('focused');
+            _lastFocusedTile = focused;
+        }
+
+        // Meta line + chevrons.
+        const g = games[gameIdx];
+        const posEl    = document.getElementById('tv-grid-pos');
+        const letterEl = document.getElementById('tv-grid-letter');
+        const pageEl   = document.getElementById('tv-grid-page');
+        const titleEl  = document.getElementById('tv-grid-title');
+        const totalPages = pageCount();
+        const curPage = pageOfIdx(gameIdx);
+        if (posEl)    posEl.textContent    = `${gameIdx + 1} / ${games.length}`;
+        if (letterEl) letterEl.textContent = letterOf(g);
+        if (pageEl)   pageEl.textContent   = `PG ${curPage + 1}/${totalPages}`;
+        if (titleEl)  titleEl.textContent  = (g && g.title) || '';
+
+        const prevChev = document.getElementById('tv-chev-prev');
+        const nextChev = document.getElementById('tv-chev-next');
+        if (prevChev) prevChev.classList.toggle('disabled', curPage <= 0);
+        if (nextChev) nextChev.classList.toggle('disabled', curPage >= totalPages - 1);
+    }
+
+    // Briefly flash a chevron (visual ack on page-flip).
+    function flashChev(which) {
+        const el = document.getElementById(which === 'prev' ? 'tv-chev-prev' : 'tv-chev-next');
+        if (!el) return;
+        el.classList.add('flash');
+        setTimeout(() => el.classList.remove('flash'), 180);
+    }
+
+    function updateBreadcrumb() {
+        const crumbs = document.getElementById('tv-crumbs');
+        if (state === State.SYSTEM_PICKER) {
+            crumbs.textContent = 'Games';
+        } else if (state === State.GAME_PICKER) {
+            crumbs.innerHTML = `Games · <strong>${escapeHtml(currentSystemLabel())}</strong>`;
+        } else if (state === State.CONFIRM || state === State.LOADING) {
+            const sys = currentSystemLabel();
+            const g = games[gameIdx] || {};
+            crumbs.innerHTML = `Games · <strong>${escapeHtml(sys)}</strong> · ${escapeHtml(g.title || '')}`;
+        } else {
+            crumbs.textContent = 'Games';
+        }
+    }
+
+    function updatePoolBadge() {
+        const pool = document.getElementById('tv-pool');
+        if (state === State.SYSTEM_PICKER && systems[systemIdx]) {
+            const s = systems[systemIdx];
+            // Settings tile has no rental slots — hide the pool badge
+            // entirely (showing "0/0 slots" would just be confusing).
+            if (s.system === SETTINGS_SLUG) {
+                pool.style.visibility = 'hidden';
+            } else {
+                pool.style.visibility = '';
+                pool.textContent = `${s.used} / ${s.total} slots in use`;
+                pool.classList.toggle('full', s.available === 0);
+            }
+        } else if (state === State.GAME_PICKER) {
+            const sys = systems.find(s => s.system === currentSystemSlug());
+            if (sys) {
+                pool.style.visibility = '';
+                pool.textContent = `${sys.used} / ${sys.total} ${sys.label.split(' ')[0]} slots`;
+                pool.classList.toggle('full', sys.available === 0);
+            }
+        } else {
+            pool.style.visibility = 'hidden';
+        }
+        updateCreditsBadge();
+    }
+
+    function updateCreditsBadge() {
+        const el = document.getElementById('tv-credits');
+        if (!el) return;
+        if (!creditsStatus || creditsStatus.enabled === false) {
+            el.style.display = 'none';
+            return;
+        }
+        const remaining = Number(creditsStatus.remaining ?? 0);
+        const total = Number(creditsStatus.total_allowance ?? 0);
+        // Hide the credits pill on confirm/loading/etc — they have
+        // their own cost messaging. Only show during browse.
+        if (state === State.SYSTEM_PICKER || state === State.GAME_PICKER) {
+            el.style.display = '';
+            el.textContent = `${remaining} / ${total} credits`;
+            el.classList.toggle('empty', remaining <= 0);
+        } else {
+            el.style.display = 'none';
+        }
+    }
+
+    function currentSystemSlug() {
+        return systems[systemIdx]?.system || '';
+    }
+    function currentSystemLabel() {
+        return systems[systemIdx]?.label || '';
+    }
+
+    function renderTitle(title, subtitle) {
+        document.getElementById('tv-title').textContent = title;
+        document.getElementById('tv-subtitle').textContent = subtitle || '';
+    }
+
+    function renderSystemFocus() {
+        const s = systems[systemIdx];
+        const cover = document.getElementById('tv-cover');
+        cover.classList.toggle('banner', !!s.image_url);
+        if (s.image_url) {
+            cover.style.backgroundImage = `url('${s.image_url}')`;
+            cover.textContent = '';
+        } else {
+            cover.style.backgroundImage = '';
+            // Settings tile gets a gear glyph; real systems get the
+            // generic "no art" placeholder.
+            cover.textContent = (s.system === SETTINGS_SLUG) ? '⚙' : '▦';
+        }
+        renderTitle(s.label, `${systemIdx + 1} of ${systems.length}`);
+        updatePoolBadge();
+    }
+
+    // ====================================================================
+    // Settings menu / Controller calibration
+    // ====================================================================
+
+    function renderSettingsMenu() {
+        const list = document.getElementById('tv-settings-list');
+        list.innerHTML = SETTINGS_OPTIONS.map((opt, i) => `
+            <div class="tv-settings-row${i === settingsIdx ? ' focused' : ''}" data-idx="${i}">
+                <div class="tv-settings-icon">${escapeHtml(opt.icon)}</div>
+                <div class="tv-settings-label-wrap">
+                    <div>${escapeHtml(opt.label)}</div>
+                    <div style="color:var(--tv-muted);font-size:1.6vh;margin-top:0.4vh">${escapeHtml(opt.meta || '')}</div>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    async function loadControllers() {
+        try {
+            const r = await fetch(PLURL('/player/emulator/controllers'), { cache: 'no-store' });
+            controllers = await r.json();
+            controllerIdx = 0;
+        } catch (e) {
+            console.warn('loadControllers failed', e);
+            controllers = [];
+        }
+    }
+
+    function renderControllerList() {
+        const sub = document.getElementById('tv-controller-list-sub');
+        const list = document.getElementById('tv-controller-list');
+        if (!controllers.length) {
+            sub.textContent = 'No controllers detected — connect a gamepad and press B then A to refresh.';
+            list.innerHTML = '';
+            return;
+        }
+        const swapHint = controllers.length >= 2
+            ? ' · L / R = swap player'
+            : '';
+        sub.textContent = `${controllers.length} attached${swapHint}`;
+        list.innerHTML = controllers.map((c, i) => {
+            const badge = c.hasCustomProfile ? 'Calibrated' : 'Default mapping';
+            return `
+                <div class="tv-settings-row${i === controllerIdx ? ' focused' : ''}" data-idx="${i}">
+                    <div class="tv-settings-icon">🎮</div>
+                    <div class="tv-settings-label-wrap">
+                        <div>Player ${c.port}: ${escapeHtml(c.productName || 'Unknown')}</div>
+                        <div style="color:var(--tv-muted);font-size:1.6vh;margin-top:0.4vh">
+                            VID 0x${c.vendorID.toString(16).padStart(4,'0').toUpperCase()} · PID 0x${c.productID.toString(16).padStart(4,'0').toUpperCase()}
+                        </div>
+                    </div>
+                    <div class="tv-settings-meta">${badge}</div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    // Swap the focused controller to the other player slot. Only works
+    // when 2 controllers are attached. Calls the player's preferred-port
+    // endpoint, which re-shuffles port assignments and persists the
+    // preference (so it sticks across reconnects).
+    async function swapControllerPort(direction) {
+        if (controllers.length < 2) return;
+        const c = controllers[controllerIdx];
+        if (!c) return;
+        const desiredPort = (c.port === 1) ? 2 : 1;
+        try {
+            await fetch(PLURL(`/player/emulator/controllers/${c.port}/preferred-port`), {
+                method: 'POST', headers: {'content-type':'application/json'},
+                body: JSON.stringify({desiredPort}),
+            });
+            // Re-load the list so the new port assignment is reflected.
+            await loadControllers();
+            // Try to keep focus on the SAME physical controller.
+            controllerIdx = controllers.findIndex(x =>
+                x.vendorID === c.vendorID && x.productID === c.productID
+            );
+            if (controllerIdx < 0) controllerIdx = 0;
+            renderControllerList();
+        } catch (e) {
+            console.warn('swapControllerPort failed', e);
+        }
+    }
+
+    // Wizard prompts mirror the /emulator admin page exactly so both
+    // entry points stay consistent. DIRECTION_STEPS = HAT/stick d-pad
+    // sources (advance via `direction` field). TRIGGER_STEPS = analog
+    // trigger axes via Rx/Ry or the GameController.framework fallback.
+    const WIZARD_BUTTONS = ['A','B','X','Y','START','SELECT','L','R','L2','R2','L3','R3','UP','DOWN','LEFT','RIGHT'];
+    const WIZARD_DIRECTION_STEPS = new Set(['UP','DOWN','LEFT','RIGHT']);
+    const WIZARD_TRIGGER_STEPS = new Set(['L2','R2']);
+    const WIZARD_PROMPTS = {
+        A: 'Press the A button (jump in NES games)',
+        B: 'Press the B button (run / pickup)',
+        X: 'Press the X button (top face)',
+        Y: 'Press the Y button (left face)',
+        START: 'Press the START / Plus button',
+        SELECT: 'Press the SELECT / Minus button',
+        L: 'Press the L (left shoulder) button',
+        R: 'Press the R (right shoulder) button',
+        L2: 'Press the L2 (ZL / left trigger). No L2 on your pad? Press A again to skip.',
+        R2: 'Press the R2 (ZR / right trigger). No R2 on your pad? Press A again to skip.',
+        L3: 'Press the L3 (left stick click). No L3 on your pad? Press A again to skip.',
+        R3: 'Press the R3 (right stick click). No R3 on your pad? Press A again to skip.',
+        UP:    'Push the D-pad UP',
+        DOWN:  'Push the D-pad DOWN',
+        LEFT:  'Push the D-pad LEFT',
+        RIGHT: 'Push the D-pad RIGHT',
+    };
+
+    // Inline RetroPad SVG — same diagram as the /emulator page so
+    // users who go through both have a consistent visual anchor.
+    function retropadSVG(active) {
+        const onColor = '#79b8ff', offFill = '#1f2937';
+        const offText = '#9ca3af', onText = '#0a0a0a';
+        function btn(id) {
+            const lit = (id === active);
+            return { fill: lit ? onColor : offFill, text: lit ? onText : offText };
+        }
+        const a = btn('A'), b = btn('B'), x = btn('X'), y = btn('Y');
+        const start = btn('START'), select = btn('SELECT');
+        const lb = btn('L'), rb = btn('R');
+        const lt = btn('L2'), rt = btn('R2');
+        const l3 = btn('L3'), r3 = btn('R3');
+        const up = btn('UP'), down = btn('DOWN'), left = btn('LEFT'), right = btn('RIGHT');
+        return `
+            <svg viewBox="0 0 520 260" width="520" height="260">
+              <rect x="20" y="60" width="480" height="180" rx="40" ry="40" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+              <rect x="60"  y="20" width="80" height="36" rx="14" fill="${lb.fill}" stroke="#334155"/>
+              <text x="100" y="44" text-anchor="middle" font-size="14" font-weight="600" fill="${lb.text}">L</text>
+              <rect x="380" y="20" width="80" height="36" rx="14" fill="${rb.fill}" stroke="#334155"/>
+              <text x="420" y="44" text-anchor="middle" font-size="14" font-weight="600" fill="${rb.text}">R</text>
+              <rect x="80"  y="2"  width="40" height="14" rx="6" fill="${lt.fill}" stroke="#334155"/>
+              <text x="100" y="13" text-anchor="middle" font-size="10" font-weight="600" fill="${lt.text}">L2</text>
+              <rect x="400" y="2"  width="40" height="14" rx="6" fill="${rt.fill}" stroke="#334155"/>
+              <text x="420" y="13" text-anchor="middle" font-size="10" font-weight="600" fill="${rt.text}">R2</text>
+              <g transform="translate(110,150)">
+                <!-- D-pad cells with native SVG <polygon> arrows.
+                     Unicode arrow glyphs (◀ ▶ ▲ ▼) get rendered as
+                     orange/red color emoji by Linux Chromium's font
+                     fallback regardless of the SVG fill attribute or
+                     a U+FE0E variation selector — drawing them as
+                     polygons sidesteps the font system entirely. -->
+                <rect x="-16" y="-50" width="32" height="32" rx="4" fill="${up.fill}"    stroke="#334155"/>
+                <polygon points="-8,-26 8,-26 0,-40"    fill="${up.text}"/>
+                <rect x="-16" y="18"  width="32" height="32" rx="4" fill="${down.fill}"  stroke="#334155"/>
+                <polygon points="-8,26 8,26 0,40"       fill="${down.text}"/>
+                <rect x="-50" y="-16" width="32" height="32" rx="4" fill="${left.fill}"  stroke="#334155"/>
+                <polygon points="-26,-8 -26,8 -40,0"    fill="${left.text}"/>
+                <rect x="18"  y="-16" width="32" height="32" rx="4" fill="${right.fill}" stroke="#334155"/>
+                <polygon points="26,-8 26,8 40,0"       fill="${right.text}"/>
+                <rect x="-16" y="-16" width="32" height="32" fill="#1f2937" stroke="#334155"/>
+              </g>
+              <g transform="translate(410,150)">
+                <circle cx="0"   cy="-28" r="20" fill="${x.fill}" stroke="#334155"/>
+                <text  x="0"  y="-23" text-anchor="middle" font-size="18" font-weight="700" fill="${x.text}">X</text>
+                <circle cx="-32" cy="0"  r="20" fill="${y.fill}" stroke="#334155"/>
+                <text  x="-32" y="5" text-anchor="middle" font-size="18" font-weight="700" fill="${y.text}">Y</text>
+                <circle cx="32"  cy="0"  r="20" fill="${a.fill}" stroke="#334155"/>
+                <text  x="32"  y="5" text-anchor="middle" font-size="18" font-weight="700" fill="${a.text}">A</text>
+                <circle cx="0"   cy="28" r="20" fill="${b.fill}" stroke="#334155"/>
+                <text  x="0"  y="33" text-anchor="middle" font-size="18" font-weight="700" fill="${b.text}">B</text>
+              </g>
+              <rect x="220" y="110" width="36" height="14" rx="7" fill="${select.fill}" stroke="#334155"/>
+              <text x="238" y="121" text-anchor="middle" font-size="11" font-weight="600" fill="${select.text}">SEL</text>
+              <rect x="264" y="110" width="36" height="14" rx="7" fill="${start.fill}" stroke="#334155"/>
+              <text x="282" y="121" text-anchor="middle" font-size="11" font-weight="600" fill="${start.text}">STR</text>
+              <circle cx="200" cy="200" r="18" fill="${l3.fill}" stroke="#334155"/>
+              <text  x="200" y="205" text-anchor="middle" font-size="11" font-weight="600" fill="${l3.text}">L3</text>
+              <circle cx="320" cy="200" r="18" fill="${r3.fill}" stroke="#334155"/>
+              <text  x="320" y="205" text-anchor="middle" font-size="11" font-weight="600" fill="${r3.text}">R3</text>
+            </svg>
+        `;
+    }
+
+    function renderWizard() {
+        const btn = WIZARD_BUTTONS[wizStep];
+        document.getElementById('tv-wiz-progress').textContent =
+            `Step ${wizStep + 1} of ${WIZARD_BUTTONS.length} · ${wizCaptured.length} captured`;
+        // First step gets a brief "Get ready" overlay during the
+        // warmup window so users handle wake-up presses (some pads
+        // need Start to power on after the receiver enumerates) without
+        // accidentally capturing them as the first wizard step.
+        const inWarmup = (wizStep === 0 && (Date.now() - _wizStartedAt) < WIZ_WARMUP_MS);
+        if (inWarmup) {
+            document.getElementById('tv-wiz-prompt').textContent =
+                'Get ready — waking your controller…';
+            // Re-render once warmup ends to swap to the real prompt.
+            setTimeout(() => {
+                if (state === State.CONTROLLER_WIZARD && wizStep === 0) renderWizard();
+            }, WIZ_WARMUP_MS - (Date.now() - _wizStartedAt) + 50);
+        } else {
+            document.getElementById('tv-wiz-prompt').textContent = WIZARD_PROMPTS[btn] || `Press ${btn}`;
+        }
+        document.getElementById('tv-wiz-svg').innerHTML = retropadSVG(btn);
+    }
+
+    async function startInAppCalibration(port) {
+        // RENAMED 2026-04-26 evening to avoid collision with the page's
+        // pre-existing W3C-Gamepad-based per-pad startCalibration (line
+        // ~2186). JS function-declaration hoisting + last-one-wins meant
+        // every call to startCalibration here was actually invoking the
+        // OTHER function, which opens the "Set Up Controller / UNKNOWN
+        // CONTROLLER" overlay — exactly the symptom that wasted hours
+        // tonight. Rename keeps the in-app wizard distinct.
+        console.log('[krevon-cal] startInAppCalibration port=', port, 'PLURL=', PLURL(`/player/emulator/controllers/${port}/calibrate`));
+        // Marker request — appears in Vapor logs so we can confirm
+        // this code path is even running (vs. WKWebView serving a
+        // cached older version of the page that doesn't have the
+        // newest startCalibration logic).
+        fetch(PLURL(`/player/emulator/controllers?_diag=startCalibration_v2_port${port}`), { cache: 'no-store' }).catch(()=>{});
+        // Defense in depth: if the bridge cal overlay is somehow open
+        // (left over from earlier in this session, or the user's
+        // localStorage has a stale partial cal), kill it before we
+        // show my wizard. Otherwise its z-index 9999 covers my wizard
+        // and its keyHandler steals input.
+        if (bridgeCalOverlay) cancelBridgeCalibration();
+        wizPort = port;
+        wizStep = 0;
+        wizCaptured = [];
+        wizDpadCaptured = {};
+        _wizStartedAt = Date.now();
+        _wizPollCount = 0;
+        try {
+            const r1 = await fetch(PLURL(`/player/emulator/controllers/${port}/calibrate`), {
+                method: 'POST', headers: {'content-type':'application/json'},
+                body: JSON.stringify({active: true}),
+            });
+            console.log('[krevon-cal] /calibrate POST status=', r1.status);
+            const r2 = await fetch(PLURL(`/player/emulator/controllers/${port}/consume`), { method: 'POST' });
+            console.log('[krevon-cal] /consume POST status=', r2.status);
+        } catch (e) {
+            console.error('[krevon-cal] start failed:', e);
+            renderError(`Couldn't start calibration: ${e.message || e}`);
+            return;
+        }
+        showState(State.CONTROLLER_WIZARD);
+        renderWizard();
+        if (wizPollTimer) clearTimeout(wizPollTimer);
+        pollWizardPress();
+    }
+
+    let _wizPollCount = 0;
+    let _wizStartedAt = 0;
+    // Ignore captured presses for the first WARMUP_MS after the wizard
+    // opens. Some controllers (SAFFUN-style USB receivers) require
+    // the user to press a button to wake the pad after the receiver
+    // enumerates — that wake-press would otherwise be captured as
+    // the first wizard step (usually "A"), throwing off the rest of
+    // the mapping. Discarding initial presses lets the user settle
+    // before the wizard starts listening.
+    const WIZ_WARMUP_MS = 1500;
+    async function pollWizardPress() {
+        if (state !== State.CONTROLLER_WIZARD) return;
+        _wizPollCount += 1;
+        try {
+            const r = await fetch(PLURL(`/player/emulator/controllers/${wizPort}/last-press?_poll=${_wizPollCount}`), { cache: 'no-store' });
+            const j = await r.json();
+            // Warmup gate: drop any presses captured within the first
+            // 1.5s of the wizard. We always /consume them so they
+            // don't accumulate.
+            if (Date.now() - _wizStartedAt < WIZ_WARMUP_MS) {
+                if (j.ageMs != null) {
+                    fetch(PLURL(`/player/emulator/controllers/${wizPort}/consume`), { method: 'POST' }).catch(()=>{});
+                }
+                wizPollTimer = setTimeout(pollWizardPress, 200);
+                return;
+            }
+            // First poll AND every 25th poll: log via a diagnostic
+            // marker request so we can see in Vapor logs that the
+            // polling is actually running. Without this we can't
+            // tell whether the wizard's polling is even firing.
+            if (_wizPollCount === 1 || _wizPollCount % 25 === 0) {
+                fetch(PLURL(`/player/emulator/controllers?_diag=pollWizard_n${_wizPollCount}_step${wizStep}_resp_usage${j.usage}_ageMs${j.ageMs}`), { cache: 'no-store' }).catch(()=>{});
+            }
+            const fresh = (j.ageMs != null && j.ageMs < 3000);
+            const btn = WIZARD_BUTTONS[wizStep];
+            const isDir = WIZARD_DIRECTION_STEPS.has(btn);
+            const isTrig = WIZARD_TRIGGER_STEPS.has(btn);
+
+            const consume = () => fetch(PLURL(`/player/emulator/controllers/${wizPort}/consume`), { method: 'POST' });
+
+            if (fresh && isDir && j.direction === btn) {
+                if (j.usage != null) wizDpadCaptured[btn] = j.usage;
+                wizCaptured.push([btn, j.usage]);
+                wizStep += 1;
+                await consume();
+                if (wizStep >= WIZARD_BUTTONS.length) { await finishWizard(); return; }
+                renderWizard();
+            } else if (fresh && isTrig && (j.direction === btn || j.usage != null)) {
+                if (j.usage != null) {
+                    const dup = wizCaptured.find(([n,u]) => u != null && u === j.usage);
+                    if (dup) {
+                        // Duplicate press on a SKIPPABLE trigger step =
+                        // "this controller doesn't have this button, skip it".
+                        // Triggers (L2/R2) are always skippable. Saves users
+                        // from being stuck on a step their pad can't fulfill.
+                        await consume();
+                        wizStep += 1;
+                        if (wizStep >= WIZARD_BUTTONS.length) { await finishWizard(); return; }
+                        renderWizard();
+                        wizPollTimer = setTimeout(pollWizardPress, 200);
+                        return;
+                    }
+                }
+                wizCaptured.push([btn, j.usage]);
+                wizStep += 1;
+                await consume();
+                if (wizStep >= WIZARD_BUTTONS.length) { await finishWizard(); return; }
+                renderWizard();
+            } else if (fresh && !isDir && !isTrig && j.usage != null) {
+                const SKIPPABLE = new Set(['L3','R3']);   // L2/R2 handled above
+                const dup = wizCaptured.find(([n,u]) => u != null && u === j.usage);
+                if (dup) {
+                    if (SKIPPABLE.has(btn)) {
+                        // Same skip-on-duplicate semantics for L3/R3 — most
+                        // pads don't expose stick clicks as HID buttons.
+                        await consume();
+                        wizStep += 1;
+                        if (wizStep >= WIZARD_BUTTONS.length) { await finishWizard(); return; }
+                        renderWizard();
+                    } else {
+                        await consume();
+                    }
+                }
+                else {
+                    wizCaptured.push([btn, j.usage]);
+                    wizStep += 1;
+                    await consume();
+                    if (wizStep >= WIZARD_BUTTONS.length) { await finishWizard(); return; }
+                    renderWizard();
+                }
+            } else if (fresh) {
+                await consume();
+            }
+        } catch (e) {
+            // Network blip — keep polling.
+        }
+        wizPollTimer = setTimeout(pollWizardPress, 200);
+    }
+
+    async function finishWizard() {
+        if (wizPollTimer) { clearTimeout(wizPollTimer); wizPollTimer = null; }
+        const mapping = {};
+        for (const [n, u] of wizCaptured) {
+            if (u != null && !WIZARD_DIRECTION_STEPS.has(n)) mapping[n] = u;
+        }
+        const body = Object.keys(wizDpadCaptured).length > 0
+            ? { mapping, dpadButtons: wizDpadCaptured }
+            : { mapping };
+        try {
+            await fetch(PLURL(`/player/emulator/controllers/${wizPort}/mapping`), {
+                method: 'PUT', headers: {'content-type':'application/json'},
+                body: JSON.stringify(body),
+            });
+        } catch (e) { /* show done either way */ }
+        // Drop calibration mode so the bridge press dispatch fires
+        // again — without this the player's _capture_active stays
+        // True forever after a successful wizard, the carousel
+        // wedges, and even the "press A to continue" prompt on the
+        // CONTROLLER_DONE view doesn't respond. (Linux Qt player
+        // also has a defensive auto-clear inside save_mapping that
+        // covers this gap, but the page is the right place for the
+        // contract — see cancelWizard for the symmetric POST.)
+        try {
+            await fetch(PLURL(`/player/emulator/controllers/${wizPort}/calibrate`), {
+                method: 'POST', headers: {'content-type':'application/json'},
+                body: JSON.stringify({active: false}),
+            });
+        } catch (e) { /* same — show done */ }
+        showState(State.CONTROLLER_DONE);
+    }
+
+    // After an auto-launched wizard finishes, check whether more
+    // uncalibrated controllers are still attached. If yes, jump
+    // straight into the next one (still in 'auto' mode) so the user
+    // walks every paired pad in one sitting. If no, return to the
+    // carousel. Used by both BACK and SELECT on CONTROLLER_DONE.
+    async function continueAutoCalibrationOrFinish() {
+        try {
+            const r = await fetch(PLURL('/player/emulator/controllers'), { cache: 'no-store' });
+            const list = await r.json();
+            controllers = list || [];
+            const uncal = controllers.find(c => !c.hasCustomProfile);
+            if (uncal) {
+                controllerIdx = controllers.indexOf(uncal);
+                wizEntryPath = 'auto';   // stay in auto-walk mode
+                await startInAppCalibration(uncal.port);
+                return;
+            }
+        } catch (e) {
+            console.warn('continueAutoCalibrationOrFinish failed', e);
+        }
+        // Every paired pad is calibrated (or we couldn't read the list)
+        // — drop the user back at the carousel where they were headed.
+        showState(State.SYSTEM_PICKER);
+        renderSystemFocus();
+    }
+
+    async function cancelWizard() {
+        if (wizPollTimer) { clearTimeout(wizPollTimer); wizPollTimer = null; }
+        try {
+            await fetch(PLURL(`/player/emulator/controllers/${wizPort}/calibrate`), {
+                method: 'POST', headers: {'content-type':'application/json'},
+                body: JSON.stringify({active: false}),
+            });
+        } catch (e) {}
+        await loadControllers();
+        showState(State.CONTROLLER_LIST);
+        renderControllerList();
+    }
+
+    function renderGameFocus() {
+        // Pages are rendered on demand: if gameIdx crossed into a new
+        // page since last render, renderGameGrid swaps the slice;
+        // otherwise we just toggle .focused.
+        if (!games.length) return;
+        if (pageOfIdx(gameIdx) !== _renderedPage) {
+            renderGameGrid();
+        } else {
+            applyGridFocus();
+        }
+    }
+
+    function renderConfirm() {
+        const g = games[gameIdx] || {};
+        const cover = document.getElementById('tv-confirm-cover');
+        if (g.image_url) {
+            cover.style.backgroundImage = `url('${g.image_url}')`;
+            cover.textContent = '';
+        } else {
+            cover.style.backgroundImage = '';
+            cover.textContent = (g.title || '?').charAt(0).toUpperCase();
+        }
+        document.getElementById('tv-confirm-title').textContent = g.title || '';
+    }
+
+    function renderPlayingOptions() {
+        const g = games[gameIdx] || {};
+        const rental = g && rentedByEntry.get(Number(g.id));
+        const cover = document.getElementById('tv-playing-cover');
+        if (g.image_url) {
+            cover.style.backgroundImage = `url('${g.image_url}')`;
+            cover.textContent = '';
+        } else {
+            cover.style.backgroundImage = '';
+            cover.textContent = (g.title || '?').charAt(0).toUpperCase();
+        }
+        document.getElementById('tv-playing-title').textContent = g.title || '';
+        document.getElementById('tv-playing-ch').textContent =
+            (rental && rental.slot_channel) ? rental.slot_channel : '—';
+        // Toggle .focused on the chosen option.
+        const opts = document.querySelectorAll('#tv-playing-view .tv-playing-opt');
+        opts.forEach(el => {
+            el.classList.toggle('focused', el.dataset.opt === playingOpt);
+        });
+    }
+
+    function renderLoading(title, status) {
+        const g = games[gameIdx] || {};
+        const cover = document.getElementById('tv-loading-cover');
+        if (g.image_url) {
+            cover.style.backgroundImage = `url('${g.image_url}')`;
+            cover.textContent = '';
+        } else {
+            cover.style.backgroundImage = '';
+            cover.textContent = (g.title || '?').charAt(0).toUpperCase();
+        }
+        document.getElementById('tv-loading-title').textContent = title || g.title || 'Loading…';
+        document.getElementById('tv-loading-status').textContent = status || 'Reserving slot…';
+    }
+
+    function renderError(msg, title) {
+        document.getElementById('tv-error-title').textContent = title || "Couldn't rent";
+        document.getElementById('tv-error-msg').textContent = msg || 'Something went wrong.';
+        showState(State.ERROR);
+    }
+
+    // ====================================================================
+    // Input — keyboard maps to NEXT / SELECT / BACK
+    // ====================================================================
+
+    function bindKeys() {
+        document.addEventListener('keydown', (e) => {
+            // Remote-style keys (legacy 3-button: BACK / SELECT / NEXT)
+            // TV-remote Page +/- buttons (PageUp / PageDown) flip the
+            // tile-grid page. Matches the gamepad L/R shoulder
+            // semantics. Single-tile advance is on D-pad LEFT/RIGHT
+            // (ArrowLeft / ArrowRight handled below).
+            if (e.key === 'PageUp')                  { e.preventDefault(); onPageNext(); return; }
+            if (e.key === 'PageDown')                { e.preventDefault(); onPagePrev(); return; }
+            if (e.key === 'Enter' || e.key === ' ')  { e.preventDefault(); onSelect(); return; }
+            // TV-remote BACK button (sends Escape). Universal back/cancel.
+            if (e.key === 'Escape')                  { e.preventDefault(); onBack(); return; }
+            // Full-keyboard nav for dev / non-remote use, and to
+            // mirror the new gamepad semantics (UP/DOWN = row,
+            // shoulders = letter-jump).
+            if (e.key === 'ArrowLeft')               { e.preventDefault(); onPrev();   return; }
+            if (e.key === 'ArrowRight')              { e.preventDefault(); onNext();   return; }
+            if (e.key === 'ArrowUp')                 { e.preventDefault(); onRowUp(); return; }
+            if (e.key === 'ArrowDown')               { e.preventDefault(); onRowDown(); return; }
+            // [ / ] for page jump on a keyboard (shoulders feel)
+            if (e.key === '[')                       { e.preventDefault(); onPagePrev(); return; }
+            if (e.key === ']')                       { e.preventDefault(); onPageNext(); return; }
+        });
+        bindGamepad();
+    }
+
+    // ====================================================================
+    // Gamepad navigation — when you've already got a controller in your
+    // hand to play games, picking one up shouldn't require putting it
+    // down for the remote. W3C Gamepad API works in Mac WKWebView AND
+    // Linux Qt WebEngine 6, both of which use Chromium-based gamepad
+    // back-ends. Standard mapping (most USB pads conform):
+    //
+    //   A button       (idx 0)  → SELECT (confirm)
+    //   B button       (idx 1)  → BACK (cancel / step back)
+    //   D-pad RIGHT    (idx 15) → NEXT (advance one item)
+    //   D-pad LEFT     (idx 14) → PREV (back one item) — bonus, remote can't
+    //   D-pad DOWN     (idx 13) → NEXT LETTER (replaces remote's double-tap)
+    //   D-pad UP       (idx 12) → PREV LETTER
+    //
+    // Keyboard nav stays bound in parallel; both work simultaneously.
+    // Any controller button maps independently — no per-pad calibration
+    // needed for the standard mapping case.
+    // ====================================================================
+
+    const GAMEPAD_BUTTON_HINTS = {
+        // For the footer hint when a controller is detected. Subset
+        // of buttons we actually map; rest are unbound.
+        0:  'A',
+        1:  'B',
+        12: '↑',
+        13: '↓',
+        14: '←',
+        15: '→',
+    };
+
+    // Calibration state: per-gamepad.id → mapping object.
+    //
+    // Same problem the libretro pivot ran into on Mac (M-LR-3) and
+    // the RetroArch subprocess channel runs into on Linux: cheap
+    // NES/SNES USB adapters report as generic HID, NOT as W3C
+    // "standard" gamepads. Buttons land at arbitrary indices, D-pad
+    // often comes through as axis values rather than digital
+    // buttons. Same fix here as Mac libretro uses: per-controller
+    // calibration captured by asking the user to press each named
+    // input and recording (kind, index[, axis sign]).
+    //
+    // Future unification: Mac player already has these mappings in
+    // ~/Library/Application Support/KrevonPlayer/controllers.json
+    // (VID:PID:LocationID-keyed). Could expose them via a player
+    // local API and have this page reuse the same calibration the
+    // emulator core uses, instead of re-asking. Filed in backlog.
+    //
+    // Mapping shape:
+    //   {
+    //     A: {kind: 'button', index: 1},
+    //     B: {kind: 'button', index: 2},
+    //     UP:    {kind: 'axis', index: 1, sign: -1},  // axis -1 == up
+    //     DOWN:  {kind: 'axis', index: 1, sign:  1},
+    //     LEFT:  {kind: 'axis', index: 0, sign: -1},
+    //     RIGHT: {kind: 'axis', index: 0, sign:  1},
+    //   }
+    // Persisted to localStorage keyed by gamepad.id so we calibrate
+    // ONCE per controller per page-origin.
+    const CAL_KEY_PREFIX = 'krevon_gamepad_cal_v1::';
+    const NAV_ACTIONS = ['A', 'B', 'UP', 'DOWN', 'LEFT', 'RIGHT'];
+    const NAV_LABELS = {
+        A:     'A button (confirm)',
+        B:     'B button (back)',
+        UP:    'D-pad UP',
+        DOWN:  'D-pad DOWN',
+        LEFT:  'D-pad LEFT',
+        RIGHT: 'D-pad RIGHT',
+    };
+
+    function loadCal(gamepadId) {
+        try {
+            const s = localStorage.getItem(CAL_KEY_PREFIX + gamepadId);
+            return s ? JSON.parse(s) : null;
+        } catch (_) { return null; }
+    }
+    function saveCal(gamepadId, mapping) {
+        try {
+            localStorage.setItem(CAL_KEY_PREFIX + gamepadId, JSON.stringify(mapping));
+        } catch (e) { console.warn('saveCal failed', e); }
+    }
+
+    // Pad-state snapshot used to detect new presses + axis edges.
+    // Keyed by gamepad.index. Each entry: {buttons: [bool], axes: [number]}
+    // Tolerance for "axis is at the calibrated value" — wide enough to
+    // tolerate analog stick noise + HAT-switch quantization but tight
+    // enough to distinguish 8 HAT positions (which can differ by ~0.28).
+    const padState = {};
+    const AXIS_TOLERANCE = 0.18;
+    // Axes need a "rest position" baseline to avoid firing forever
+    // when an analog stick has a non-zero center. Captured from the
+    // first observed value of each axis. Keyed by `${padIndex}.${axisIndex}`.
+    const axisRest = {};
+    // Per-pad calibration cache (loaded lazily once gamepad shows up).
+    const padCal = {};
+
+    // Native gamepad bridge from the Mac player's WebChannelController.
+    // Mac WKWebView won't expose the W3C Gamepad API without user
+    // activation that the kiosk webview never receives, so Mac player's
+    // LibretroInput → WebChannelController.dispatchControllerInput
+    // calls into this function with calibrated libretro logical actions.
+    //
+    // Why a separate nav calibration on top of libretro's:
+    // libretro's calibration is optimized for GAMEPLAY semantics (the
+    // user maps physical buttons to NES A/B/X/Y based on what feels
+    // right for the GAME). Browse-nav semantics are different — the
+    // user might want a different physical button to be "confirm"
+    // than they use for in-game A. So we keep a separate nav-side
+    // mapping in localStorage:
+    //   bridgeNavCal = {
+    //     CONFIRM:    'A' | 'B' | 'X' | 'Y',  // libretro name from bridge
+    //     BACK:       '...',
+    //     PREV:       '...',  // optional — D-pad LEFT defaults work for most pads
+    //     NEXT:       '...',
+    //     PREV_LETTER:'...',
+    //     NEXT_LETTER:'...',
+    //   }
+    // First bridge press with no saved cal triggers the cal overlay.
+    const BRIDGE_CAL_KEY = 'krevon_bridge_nav_cal_v1';
+    // 8 actions for the paginated tile-grid layout. UP/DOWN do ROW
+    // navigation within the current page (4 tiles at a time on a
+    // 4-wide grid); L/R shoulders flip pages (8 games per page).
+    const BRIDGE_NAV_ACTIONS = ['CONFIRM', 'BACK', 'ROW_UP', 'ROW_DOWN', 'NEXT', 'PREV', 'PAGE_PREV', 'PAGE_NEXT'];
+    const BRIDGE_NAV_LABELS = {
+        CONFIRM:    'Confirm / Select (the button you want as A)',
+        BACK:       'Back / Cancel (the button you want as B)',
+        ROW_UP:     'D-pad UP (move up one row)',
+        ROW_DOWN:   'D-pad DOWN (move down one row)',
+        NEXT:       'D-pad RIGHT (next item)',
+        PREV:       'D-pad LEFT (prev item)',
+        PAGE_PREV:  'L SHOULDER (previous page)',
+        PAGE_NEXT:  'R SHOULDER (next page)',
+    };
+    function loadBridgeCal() {
+        try {
+            const cal = JSON.parse(localStorage.getItem(BRIDGE_CAL_KEY) || 'null');
+            if (!cal) return null;
+            // Migrate v1 schema: PREV_LETTER → ROW_UP, NEXT_LETTER → ROW_DOWN.
+            // Saved cals from before 2026-04-25 had D-pad UP/DOWN bound
+            // to letter-jump; tile grid moved those to row-nav.
+            if ('PREV_LETTER' in cal && !('ROW_UP' in cal)) {
+                cal.ROW_UP = cal.PREV_LETTER;
+                delete cal.PREV_LETTER;
+            }
+            if ('NEXT_LETTER' in cal && !('ROW_DOWN' in cal)) {
+                cal.ROW_DOWN = cal.NEXT_LETTER;
+                delete cal.NEXT_LETTER;
+            }
+            // Migrate v2 schema: JUMP_PREV → PAGE_PREV, JUMP_NEXT →
+            // PAGE_NEXT. Letter-jump retired 2026-04-25 evening when
+            // we paginated the grid (8 tiles/page); L/R shoulders
+            // now flip pages instead. Existing cal stays valid — no
+            // re-prompt needed.
+            if ('JUMP_PREV' in cal && !('PAGE_PREV' in cal)) {
+                cal.PAGE_PREV = cal.JUMP_PREV;
+                delete cal.JUMP_PREV;
+            }
+            if ('JUMP_NEXT' in cal && !('PAGE_NEXT' in cal)) {
+                cal.PAGE_NEXT = cal.JUMP_NEXT;
+                delete cal.JUMP_NEXT;
+            }
+            return cal;
+        } catch (_) { return null; }
+    }
+    function saveBridgeCal(cal) {
+        try { localStorage.setItem(BRIDGE_CAL_KEY, JSON.stringify(cal)); }
+        catch (e) { console.warn('saveBridgeCal failed', e); }
+    }
+    let bridgeCal = loadBridgeCal();   // null until calibrated
+
+    // Default bridge nav mapping. Native LibretroInput already gives us
+    // the calibrated logical action names (A / B / UP / DOWN / LEFT /
+    // RIGHT / L / R / START / SELECT) in the dispatchControllerInput
+    // payload, so the bridge layer's job here is just to translate those
+    // standard libretro actions to nav roles. There's no per-controller
+    // variation to capture — A always means CONFIRM, B always means
+    // BACK, etc. Auto-popping the legacy "Set Up Controller" overlay
+    // (BRIDGE_NAV_ACTIONS wizard) was a holdover from before native
+    // calibration existed and now just gets in the way of the in-app
+    // emulator-controller wizard. Saving a default here makes the page
+    // skip that overlay forever and falls straight through to nav.
+    {
+        const BRIDGE_CAL_DEFAULTS = {
+            CONFIRM:   'A',
+            BACK:      'B',
+            ROW_UP:    'UP',
+            ROW_DOWN:  'DOWN',
+            NEXT:      'RIGHT',
+            PREV:      'LEFT',
+            PAGE_PREV: 'L',
+            PAGE_NEXT: 'R',
+        };
+        if (!bridgeCal) {
+            bridgeCal = { ...BRIDGE_CAL_DEFAULTS };
+        } else {
+            // Merge missing keys into a partial saved cal (e.g. user
+            // skipped steps in an earlier session). Without this,
+            // krevonHandleControllerInput's "any required key missing?"
+            // check below would re-pop the legacy bridge overlay
+            // every time the user pressed a button.
+            for (const k of Object.keys(BRIDGE_CAL_DEFAULTS)) {
+                if (!bridgeCal[k]) bridgeCal[k] = BRIDGE_CAL_DEFAULTS[k];
+            }
+        }
+        try { localStorage.setItem(BRIDGE_CAL_KEY, JSON.stringify(bridgeCal)); } catch (e) {}
+    }
+    let bridgeCalOverlay = null;       // active calibration state
+
+    window.krevonHandleControllerInput = function(payload) {
+        const action = payload && payload.action;
+        if (!action) return;
+
+        // True while the user is inside the in-app emulator-controller
+        // calibration sub-tree (Settings → Controllers → ...). The
+        // bridge-cal-overlay path below would race with the Settings
+        // UI here, so we route Settings nav through a fixed default
+        // mapping instead. CONTROLLER_WIZARD itself swallows controller
+        // input on the native side (LibretroInput suppresses snapshot
+        // updates while emulator calibration is active), so this path
+        // mostly serves SETTINGS_MENU and CONTROLLER_LIST navigation.
+        const inSettingsSubtree = (
+            state === State.SETTINGS_MENU
+            || state === State.CONTROLLER_LIST
+            || state === State.CONTROLLER_WIZARD
+            || state === State.CONTROLLER_DONE
+        );
+        if (inSettingsSubtree) {
+            // Strict routing: A confirms, B cancels, d-pad navigates.
+            // L/R = swap player slot for the focused controller (only
+            // meaningful in the controller list when 2+ pads attached).
+            switch (action) {
+                case 'A':     onSelect(); return;
+                case 'B':     onBack();   return;
+                case 'UP':    onPrev();   return;
+                case 'DOWN':  onNext();   return;
+                case 'LEFT':  onPrev();   return;
+                case 'RIGHT': onNext();   return;
+                case 'L':
+                case 'R':
+                    if (state === State.CONTROLLER_LIST) swapControllerPort(action);
+                    return;
+            }
+            return;  // unmapped actions in Settings = silent no-op
+        }
+
+        // If bridge calibration is in progress, capture this press as
+        // the currently-prompted nav role and advance.
+        if (bridgeCalOverlay) {
+            captureBridgeCalibrationInput(action);
+            return;
+        }
+        // No saved bridge calibration → start the overlay.
+        if (!bridgeCal) {
+            startBridgeCalibration();
+            return;
+        }
+        // Saved cal exists but is missing one or more required nav
+        // roles (e.g. JUMP_PREV / JUMP_NEXT added 2026-04-25 evening,
+        // not present in earlier saved cals). Open the overlay
+        // pre-filled with the existing bindings; it'll auto-skip
+        // already-bound roles and only prompt for the missing ones.
+        if (BRIDGE_NAV_ACTIONS.some(a => !bridgeCal[a])) {
+            startBridgeCalibration({preFilled: bridgeCal});
+            return;
+        }
+        // Calibrated — look up which nav role this libretro action is
+        // bound to and fire.
+        for (const [navRole, libretroAction] of Object.entries(bridgeCal)) {
+            if (libretroAction !== action) continue;
+            switch (navRole) {
+                case 'CONFIRM':   onSelect();        return;
+                case 'BACK':      onBack();          return;
+                case 'ROW_UP':    onRowUp();         return;
+                case 'ROW_DOWN':  onRowDown();       return;
+                case 'NEXT':      onNext();          return;
+                case 'PREV':      onPrev();          return;
+                case 'PAGE_PREV': onPagePrev();      return;
+                case 'PAGE_NEXT': onPageNext();      return;
+            }
+        }
+        // Unbound libretro action (e.g. START / SELECT, or a face
+        // button the user didn't map) — silently ignored.
+    };
+
+    function startBridgeCalibration(opts) {
+        // RETIRED 2026-04-26 evening. The legacy "Set Up Controller"
+        // overlay was a holdover from before native LibretroInput
+        // existed. We now have:
+        //   - A default bridgeCal pre-populated at module load
+        //     (every nav role has a sensible default mapping; no
+        //     per-controller calibration needed for the page).
+        //   - A native in-app calibration wizard in Settings →
+        //     Controllers (for the libretro RetroPad slots).
+        // Calling this function is a no-op. Any path that previously
+        // popped the overlay now silently falls through to the
+        // existing bridgeCal defaults. Avoids the z-index 9999
+        // overlay covering the in-app wizard and stealing input.
+        return;
+        // (dead code below kept temporarily for the resetBridgeCalibration
+        // call site; will be cleaned up in a follow-up.)
+        if (bridgeCalOverlay) return;
+        opts = opts || {};
+        const preFilled = opts.preFilled || {};
+        // Find the first action that needs a binding (preFilled lacks
+        // it). For a full fresh cal that's index 0; for a partial
+        // upgrade cal (saved cal predates new actions like JUMP_*)
+        // we skip ahead to the first missing role.
+        let startStep = 0;
+        for (let i = 0; i < BRIDGE_NAV_ACTIONS.length; i++) {
+            if (!preFilled[BRIDGE_NAV_ACTIONS[i]]) { startStep = i; break; }
+            if (i === BRIDGE_NAV_ACTIONS.length - 1) startStep = i + 1;
+        }
+        const headline = Object.keys(preFilled).length
+            ? 'Map a Few More Buttons'
+            : 'Set Up Nav Buttons';
+        const sub = Object.keys(preFilled).length
+            ? 'New nav actions were added — keeping your existing bindings, just need a few more.'
+            : "Native bridge — separate from libretro's gameplay mapping.";
+
+        const overlay = document.createElement('div');
+        overlay.id = 'tv-cal-overlay';   // reuse CSS from the W3C overlay
+        overlay.innerHTML = `
+            <div class="tv-cal-card">
+                <div class="tv-cal-title">${escapeHtml(headline)}</div>
+                <div class="tv-cal-sub">${escapeHtml(sub)}</div>
+                <div class="tv-cal-step" id="tv-bcal-step">Press <strong>${escapeHtml(BRIDGE_NAV_LABELS[BRIDGE_NAV_ACTIONS[startStep]] || '—')}</strong></div>
+                <div class="tv-cal-progress" id="tv-bcal-progress">${startStep + 1} of ${BRIDGE_NAV_ACTIONS.length}</div>
+                <div class="tv-cal-hint">This is your <em>browse</em> calibration — independent of the libretro mapping you use to play games. Press the physical button you want for each prompt.</div>
+                <div class="tv-cal-keys"><kbd>S</kbd> skip · <kbd>R</kbd> reset cal · <kbd>Esc</kbd> cancel</div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        bridgeCalOverlay = {
+            step: startStep,
+            mapping: { ...preFilled },
+            overlayEl: overlay,
+        };
+        bridgeCalOverlay._keyHandler = (e) => {
+            if (e.key === 'Escape')                cancelBridgeCalibration();
+            else if (e.key.toLowerCase() === 's')  advanceBridgeCalibration();
+            else if (e.key.toLowerCase() === 'r')  resetBridgeCalibration();
+        };
+        document.addEventListener('keydown', bridgeCalOverlay._keyHandler);
+    }
+
+    function captureBridgeCalibrationInput(libretroAction) {
+        if (!bridgeCalOverlay) return;
+        const role = BRIDGE_NAV_ACTIONS[bridgeCalOverlay.step];
+        // Reject if this libretro action is already bound to an
+        // earlier nav role this session.
+        for (const prev of BRIDGE_NAV_ACTIONS.slice(0, bridgeCalOverlay.step)) {
+            if (bridgeCalOverlay.mapping[prev] === libretroAction) {
+                return;
+            }
+        }
+        bridgeCalOverlay.mapping[role] = libretroAction;
+        advanceBridgeCalibration();
+    }
+
+    function advanceBridgeCalibration() {
+        // Walk past any already-bound roles (only relevant in the
+        // "partial upgrade cal" path where preFilled has some
+        // bindings carried over from the previous version of the
+        // schema).
+        do {
+            bridgeCalOverlay.step += 1;
+        } while (
+            bridgeCalOverlay.step < BRIDGE_NAV_ACTIONS.length
+            && bridgeCalOverlay.mapping[BRIDGE_NAV_ACTIONS[bridgeCalOverlay.step]]
+        );
+        if (bridgeCalOverlay.step >= BRIDGE_NAV_ACTIONS.length) {
+            finishBridgeCalibration();
+            return;
+        }
+        const role = BRIDGE_NAV_ACTIONS[bridgeCalOverlay.step];
+        document.getElementById('tv-bcal-step').innerHTML =
+            `Press <strong>${escapeHtml(BRIDGE_NAV_LABELS[role])}</strong>`;
+        document.getElementById('tv-bcal-progress').textContent =
+            `${bridgeCalOverlay.step + 1} of ${BRIDGE_NAV_ACTIONS.length}`;
+    }
+
+    function finishBridgeCalibration() {
+        bridgeCal = bridgeCalOverlay.mapping;
+        saveBridgeCal(bridgeCal);
+        teardownBridgeCalibration();
+    }
+
+    function cancelBridgeCalibration() {
+        teardownBridgeCalibration();
+    }
+
+    function resetBridgeCalibration() {
+        try { localStorage.removeItem(BRIDGE_CAL_KEY); } catch (_) {}
+        bridgeCal = null;
+        teardownBridgeCalibration();
+        // Re-open immediately for a fresh pass.
+        startBridgeCalibration();
+    }
+
+    function teardownBridgeCalibration() {
+        if (!bridgeCalOverlay) return;
+        document.removeEventListener('keydown', bridgeCalOverlay._keyHandler);
+        bridgeCalOverlay.overlayEl.remove();
+        bridgeCalOverlay = null;
+    }
+
+    function bindGamepad() {
+        if (!('getGamepads' in navigator)) return;
+        function poll() {
+            const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+            let anyConnected = false;
+            for (let pi = 0; pi < pads.length; pi++) {
+                const pad = pads[pi];
+                if (!pad) continue;
+                anyConnected = true;
+                processPad(pad);
+            }
+            updateFooterForGamepad(anyConnected);
+            requestAnimationFrame(poll);
+        }
+        requestAnimationFrame(poll);
+    }
+
+    function processPad(pad) {
+        // Suppress the page's W3C Gamepad input pipeline while the user
+        // is inside the in-app calibration sub-tree. The native player
+        // (KrevonPlayer.app's LibretroInput) is the source of truth for
+        // calibration capture; W3C Gamepad here would (a) move the
+        // carousel under the wizard popup ("background still moving"
+        // symptom) and (b) trigger the page's OWN per-pad calibration
+        // overlay on top of our wizard. Both paths would race for
+        // control of the same physical controller.
+        if (state === State.SETTINGS_MENU
+            || state === State.CONTROLLER_LIST
+            || state === State.CONTROLLER_WIZARD
+            || state === State.CONTROLLER_DONE) {
+            return;
+        }
+        // Lazy-load this pad's saved calibration. RETIRED 2026-04-26
+        // evening: we used to auto-pop the per-pad "Set Up Controller"
+        // overlay (line ~2192) when no saved padCal existed. With the
+        // native LibretroInput bridge supplying standard logical
+        // actions (A/B/UP/DOWN/LEFT/RIGHT/L/R/START/SELECT) directly,
+        // the page-level per-pad cal is no longer required for nav —
+        // the bridgeCal defaults handle action → nav-role mapping.
+        // Auto-popping it on first sight of an uncalibrated pad just
+        // covered the in-app emulator-controller wizard with a
+        // confusingly-similar overlay (a reported blocker).
+        if (!(pad.index in padCal)) {
+            padCal[pad.index] = loadCal(pad.id);   // null is fine
+        }
+
+        const last = padState[pad.index] = padState[pad.index] || {
+            buttons: pad.buttons.map(b => !!b.pressed),
+            axes:    pad.axes.slice(),
+        };
+
+        // Always feed events to the calibration overlay if it's open
+        // for this pad (it captures the next button/axis edge).
+        const calMode = activeCalibration && activeCalibration.padIndex === pad.index;
+
+        // Detect button rising-edges
+        for (let bi = 0; bi < pad.buttons.length; bi++) {
+            const now = !!pad.buttons[bi].pressed;
+            const was = !!last.buttons[bi];
+            if (now && !was) {
+                if (calMode) {
+                    captureCalibrationInput({kind: 'button', index: bi});
+                } else {
+                    fireMappedAction(pad, {kind: 'button', index: bi});
+                }
+            }
+            last.buttons[bi] = now;
+        }
+
+        // Detect axis edges. Two layers:
+        //   1) Establish a "rest" baseline from the first observed
+        //      value (handles analog sticks with non-zero center).
+        //   2) On each frame, classify the axis as "near rest" or
+        //      "displaced." On a transition from near-rest to
+        //      displaced, capture the EXACT value (not snapped sign)
+        //      so HAT-switch positions like 0.428 / 0.714 / etc. all
+        //      work — fire matches by value-within-tolerance instead
+        //      of by sign.
+        for (let ai = 0; ai < pad.axes.length; ai++) {
+            const v = pad.axes[ai];
+            const restKey = `${pad.index}.${ai}`;
+            if (axisRest[restKey] === undefined) {
+                axisRest[restKey] = v;          // first observed = rest
+            }
+            const rest = axisRest[restKey];
+            const dispNow = Math.abs(v - rest) > AXIS_TOLERANCE;
+            const dispPrev = Math.abs((last.axes[ai] ?? rest) - rest) > AXIS_TOLERANCE;
+
+            if (dispNow && !dispPrev) {
+                const input = {kind: 'axis', index: ai, value: v};
+                if (calMode) {
+                    captureCalibrationInput(input);
+                } else {
+                    fireMappedAction(pad, input);
+                }
+            }
+            last.axes[ai] = v;
+        }
+    }
+
+    function fireMappedAction(pad, input) {
+        const cal = padCal[pad.index];
+        if (!cal) return;
+        // Find which named action (A/B/UP/...) this input matches.
+        for (const action of NAV_ACTIONS) {
+            const m = cal[action];
+            if (!m) continue;
+            if (m.kind !== input.kind) continue;
+            if (m.index !== input.index) continue;
+            if (m.kind === 'axis' && Math.abs(m.value - input.value) > AXIS_TOLERANCE) continue;
+            // Match! (W3C path uses simpler semantics: UP/DOWN do
+            // row-nav like the bridge path; letter-jump on the W3C
+            // path would need a separate calibration pass for
+            // shoulders, deferred until/if Linux libretro grows the
+            // bridge.)
+            switch (action) {
+                case 'A':     onSelect(); return;
+                case 'B':     onBack();   return;
+                case 'UP':    onRowUp();  return;
+                case 'DOWN':  onRowDown(); return;
+                case 'LEFT':  onPrev();   return;
+                case 'RIGHT': onNext();   return;
+            }
+        }
+    }
+
+    // ====================================================================
+    // Calibration overlay — runs once per controller (keyed by pad.id).
+    // ====================================================================
+
+    let activeCalibration = null;   // {padIndex, padId, step, mapping, overlayEl}
+
+    function startCalibration(pad) {
+        // Already calibrating something? Don't stomp.
+        if (activeCalibration) return;
+        const overlay = document.createElement('div');
+        overlay.id = 'tv-cal-overlay';
+        overlay.innerHTML = `
+            <div class="tv-cal-card">
+                <div class="tv-cal-title">Set Up Controller</div>
+                <div class="tv-cal-sub" id="tv-cal-sub">${escapeHtml(pad.id || 'Unknown controller')}</div>
+                <div class="tv-cal-step" id="tv-cal-step">Press <strong>A button (confirm)</strong></div>
+                <div class="tv-cal-progress" id="tv-cal-progress">1 of ${NAV_ACTIONS.length}</div>
+                <div class="tv-cal-hint">You can also press SELECT or ENTER on the remote / keyboard to skip this step (action stays unmapped on this pad).</div>
+                <div class="tv-cal-keys"><kbd>S</kbd> skip · <kbd>Esc</kbd> cancel</div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+        activeCalibration = {
+            padIndex: pad.index,
+            padId:    pad.id,
+            step:     0,
+            mapping:  {},
+            overlayEl: overlay,
+        };
+        // Esc / S keyboard shortcuts during calibration.
+        overlay._keyHandler = (e) => {
+            if (e.key === 'Escape') cancelCalibration();
+            else if (e.key.toLowerCase() === 's') skipCalibrationStep();
+        };
+        document.addEventListener('keydown', overlay._keyHandler);
+    }
+
+    function captureCalibrationInput(input) {
+        if (!activeCalibration) return;
+        const action = NAV_ACTIONS[activeCalibration.step];
+        // Reject if this exact input is already bound to an earlier
+        // action. Common mistake on cheap pads with shared buttons
+        // OR on HAT switches where two distinct directions land
+        // close in axis-value space — without this guard A could
+        // also fire as UP.
+        for (const prev of NAV_ACTIONS.slice(0, activeCalibration.step)) {
+            const m = activeCalibration.mapping[prev];
+            if (!m || m.kind !== input.kind || m.index !== input.index) continue;
+            if (m.kind === 'axis' && Math.abs(m.value - input.value) > AXIS_TOLERANCE) continue;
+            return;
+        }
+        activeCalibration.mapping[action] = input;
+        advanceCalibration();
+    }
+
+    function skipCalibrationStep() {
+        if (!activeCalibration) return;
+        // Leave action unmapped; advance to next.
+        advanceCalibration();
+    }
+
+    function advanceCalibration() {
+        activeCalibration.step += 1;
+        if (activeCalibration.step >= NAV_ACTIONS.length) {
+            finishCalibration();
+            return;
+        }
+        const action = NAV_ACTIONS[activeCalibration.step];
+        document.getElementById('tv-cal-step').innerHTML =
+            `Press <strong>${escapeHtml(NAV_LABELS[action])}</strong>`;
+        document.getElementById('tv-cal-progress').textContent =
+            `${activeCalibration.step + 1} of ${NAV_ACTIONS.length}`;
+    }
+
+    function finishCalibration() {
+        const padId = activeCalibration.padId;
+        const padIdx = activeCalibration.padIndex;
+        const mapping = activeCalibration.mapping;
+        saveCal(padId, mapping);
+        padCal[padIdx] = mapping;
+        teardownCalibration();
+    }
+
+    function cancelCalibration() {
+        if (!activeCalibration) return;
+        // Don't save — pad will re-prompt on next page load.
+        // But mark cal as "skipped this session" so we don't immediately
+        // re-open the overlay.
+        padCal[activeCalibration.padIndex] = {};
+        teardownCalibration();
+    }
+
+    function teardownCalibration() {
+        if (!activeCalibration) return;
+        const o = activeCalibration.overlayEl;
+        document.removeEventListener('keydown', o._keyHandler);
+        o.remove();
+        activeCalibration = null;
+    }
+
+    let _gamepadHintShown = false;
+    function updateFooterForGamepad(connected) {
+        const footer = document.getElementById('tv-footer');
+        if (!footer) return;
+        if (connected && !_gamepadHintShown) {
+            // Swap the footer to show gamepad mappings. UP/DOWN now
+            // mean row-nav (instead of letter-jump); shoulders take
+            // over letter-jump (design decision 2026-04-25).
+            footer.innerHTML = `
+                <div class="tv-key"><kbd>B</kbd><span>back</span></div>
+                <div class="tv-key"><kbd>D-pad</kbd><span>navigate</span></div>
+                <div class="tv-key"><kbd>L</kbd> <kbd>R</kbd><span>page</span></div>
+                <div class="tv-key"><kbd>A</kbd><span>choose</span></div>
+            `;
+            _gamepadHintShown = true;
+        } else if (!connected && _gamepadHintShown) {
+            // Pad disconnected — restore default. Defaults already
+            // show keyboard/gamepad-friendly mapping.
+            footer.innerHTML = `
+                <div class="tv-key"><kbd>B</kbd><span>back</span></div>
+                <div class="tv-key"><kbd>D-pad</kbd><span>navigate</span></div>
+                <div class="tv-key"><kbd>L</kbd> <kbd>R</kbd><span>page</span></div>
+                <div class="tv-key"><kbd>A</kbd><span>choose</span></div>
+            `;
+            _gamepadHintShown = false;
+        }
+    }
+
+    // Single-step prev (gamepad-only — remote doesn't have this).
+    // Crossing a page boundary backwards re-renders the prior page;
+    // clamps at index 0 (no wrap).
+    function onPrev() {
+        if (state === State.SYSTEM_PICKER) {
+            if (!systems.length) return;
+            systemIdx = (systemIdx - 1 + systems.length) % systems.length;
+            renderSystemFocus();
+        } else if (state === State.GAME_PICKER) {
+            if (!games.length) return;
+            if (gameIdx <= 0) { flashChev('prev'); return; }
+            gameIdx -= 1;
+            renderGameFocus();
+        } else if (state === State.PLAYING_OPTIONS) {
+            // Toggle Check in → Resume
+            playingOpt = 'resume';
+            renderPlayingOptions();
+        } else if (state === State.SETTINGS_MENU) {
+            if (!SETTINGS_OPTIONS.length) return;
+            settingsIdx = (settingsIdx - 1 + SETTINGS_OPTIONS.length) % SETTINGS_OPTIONS.length;
+            renderSettingsMenu();
+        } else if (state === State.CONTROLLER_LIST) {
+            if (!controllers.length) return;
+            controllerIdx = (controllerIdx - 1 + controllers.length) % controllers.length;
+            renderControllerList();
+        }
+    }
+
+    // Row navigation in the tile grid — D-pad UP/DOWN moves a full
+    // row at a time (4 tiles on the 4-wide grid). CLAMPED TO THE
+    // CURRENT PAGE — UP/DOWN never auto-flips pages; that's what
+    // L/R shoulders are for. Keeps row-nav predictable.
+    function onRowUp() {
+        if (state !== State.GAME_PICKER || !games.length) return;
+        const target = gameIdx - GRID_COLS;
+        if (target < 0) return;
+        if (pageOfIdx(target) !== pageOfIdx(gameIdx)) return;   // would cross page
+        gameIdx = target;
+        renderGameFocus();
+    }
+    function onRowDown() {
+        if (state !== State.GAME_PICKER || !games.length) return;
+        const target = gameIdx + GRID_COLS;
+        if (target >= games.length) return;
+        if (pageOfIdx(target) !== pageOfIdx(gameIdx)) return;   // would cross page
+        gameIdx = target;
+        renderGameFocus();
+    }
+
+    // Page nav on L/R shoulders. Wraps neither direction (design
+    // decision: chevrons should honestly indicate "no more this way" so
+    // wrapping would lie). Lands on the first tile of the new page.
+    function onPagePrev() {
+        if (state !== State.GAME_PICKER || !games.length) return;
+        const cur = pageOfIdx(gameIdx);
+        if (cur <= 0) { flashChev('prev'); return; }
+        gameIdx = (cur - 1) * PAGE_SIZE;
+        flashChev('prev');
+        renderGameFocus();
+    }
+    function onPageNext() {
+        if (state !== State.GAME_PICKER || !games.length) return;
+        const cur = pageOfIdx(gameIdx);
+        if (cur >= pageCount() - 1) { flashChev('next'); return; }
+        gameIdx = (cur + 1) * PAGE_SIZE;
+        flashChev('next');
+        renderGameFocus();
+    }
+
+    function onNext() {
+        // D-pad RIGHT — single-tile advance. Crossing a page boundary
+        // re-renders the next page automatically (renderGameFocus
+        // handles that). Clamps at end-of-list (no wrap).
+        if (state === State.SYSTEM_PICKER) {
+            if (!systems.length) return;
+            systemIdx = (systemIdx + 1) % systems.length;
+            renderSystemFocus();
+        } else if (state === State.GAME_PICKER) {
+            if (!games.length) return;
+            if (gameIdx >= games.length - 1) { flashChev('next'); return; }
+            gameIdx += 1;
+            renderGameFocus();
+        } else if (state === State.PLAYING_OPTIONS) {
+            // Toggle Resume → Check in
+            playingOpt = 'checkin';
+            renderPlayingOptions();
+        } else if (state === State.SETTINGS_MENU) {
+            if (!SETTINGS_OPTIONS.length) return;
+            settingsIdx = (settingsIdx + 1) % SETTINGS_OPTIONS.length;
+            renderSettingsMenu();
+        } else if (state === State.CONTROLLER_LIST) {
+            if (!controllers.length) return;
+            controllerIdx = (controllerIdx + 1) % controllers.length;
+            renderControllerList();
+        }
+        // CONFIRM / LOADING / ERROR / EMPTY / WIZARD / DONE — NEXT is a no-op
+    }
+
+    function onBack() {
+        if (state === State.GAME_PICKER) {
+            // Back to system picker
+            showState(State.SYSTEM_PICKER);
+            renderSystemFocus();
+        } else if (state === State.CONFIRM) {
+            // Cancel rent
+            showState(State.GAME_PICKER);
+            renderGameFocus();
+        } else if (state === State.PLAYING_OPTIONS) {
+            // Cancel — back to picker, focus stays on the rented tile.
+            showState(State.GAME_PICKER);
+            renderGameFocus();
+        } else if (state === State.ERROR) {
+            // Back to wherever we were before the error — for simplicity,
+            // game picker if we have games loaded, else system picker.
+            if (games.length) {
+                showState(State.GAME_PICKER);
+                renderGameFocus();
+            } else {
+                showState(State.SYSTEM_PICKER);
+                renderSystemFocus();
+            }
+        } else if (state === State.SETTINGS_MENU) {
+            // Back out to system picker.
+            showState(State.SYSTEM_PICKER);
+            renderSystemFocus();
+        } else if (state === State.CONTROLLER_LIST) {
+            // Back to settings menu.
+            showState(State.SETTINGS_MENU);
+            renderSettingsMenu();
+        } else if (state === State.CONTROLLER_WIZARD) {
+            // Cancel calibration mid-flight; clear capture flag on player.
+            cancelWizard();
+        } else if (state === State.CONTROLLER_DONE) {
+            // Treat BACK same as SELECT — auto-launched walks the
+            // remaining uncalibrated pads (one per session) before
+            // dropping to the carousel; manual goes back to
+            // controllers list.
+            if (wizEntryPath === 'auto') {
+                continueAutoCalibrationOrFinish();
+            } else {
+                (async () => {
+                    await loadControllers();
+                    showState(State.CONTROLLER_LIST);
+                    renderControllerList();
+                })();
+            }
+        }
+        // SYSTEM_PICKER / LOADING / EMPTY — BACK is a no-op (LOADING
+        // is intentionally non-interruptible so we don't wedge the
+        // master mid-claim)
+    }
+
+    async function onSelect() {
+        if (state === State.SYSTEM_PICKER) {
+            const slug = currentSystemSlug();
+            if (!slug) return;
+            // Settings tile — peel off into the settings sub-tree
+            // instead of trying to load games for a non-system slug.
+            if (slug === SETTINGS_SLUG) {
+                // If the bridge calibration overlay is currently open
+                // (auto-popped earlier in this session), dismiss it
+                // first — otherwise it'd cover my Settings UI and
+                // capture all controller / keyboard input.
+                if (bridgeCalOverlay) cancelBridgeCalibration();
+                settingsIdx = 0;
+                showState(State.SETTINGS_MENU);
+                renderSettingsMenu();
+                return;
+            }
+            renderTitle('Loading games…', '');
+            await loadGames(slug);
+            await loadActiveRentals(slug);   // for "PLAYING" badge + tune-instead-of-rent
+            sortGamesRentedFirst();          // currently-rented entries float to top
+            if (!games.length) {
+                renderError(`No games found for ${currentSystemLabel()}.`);
+                return;
+            }
+            showState(State.GAME_PICKER);
+            // Paginated grid: renderGameGrid builds the page-0 slice;
+            // intra-page nav toggles .focused, page-crossing nav
+            // re-renders with the next slice (renderGameFocus handles
+            // the dispatch).
+            gameIdx = 0;
+            _renderedPage = -1;     // force fresh render
+            renderGameGrid();
+        } else if (state === State.GAME_PICKER) {
+            const g = games[gameIdx];
+            // Already-rented? Show the Resume / Check-in chooser
+            // instead of going straight to rent confirm.
+            const rental = g && rentedByEntry.get(Number(g.id));
+            if (rental) {
+                playingOpt = 'resume';
+                showState(State.PLAYING_OPTIONS);
+                renderPlayingOptions();
+                return;
+            }
+            // Check pool availability before showing confirm.
+            const sys = systems.find(s => s.system === currentSystemSlug());
+            if (sys && sys.available === 0) {
+                renderError(`All ${sys.total} ${sys.label.split(' ')[0]} rental slots are in use. Wait for one to be checked back in.`);
+                return;
+            }
+            showState(State.CONFIRM);
+            renderConfirm();
+        } else if (state === State.CONFIRM) {
+            await doRent();
+        } else if (state === State.PLAYING_OPTIONS) {
+            const g = games[gameIdx];
+            const rental = g && rentedByEntry.get(Number(g.id));
+            if (!rental) { showState(State.GAME_PICKER); return; }
+            if (playingOpt === 'resume') {
+                await tuneToExistingRental(g, rental.slot_channel);
+            } else {
+                await doCheckIn(g, rental);
+            }
+        } else if (state === State.ERROR) {
+            // SELECT on error = retry. For now just go back.
+            onBack();
+        } else if (state === State.SETTINGS_MENU) {
+            const opt = SETTINGS_OPTIONS[settingsIdx];
+            if (!opt) return;
+            if (opt.kind === 'controllers') {
+                await loadControllers();
+                showState(State.CONTROLLER_LIST);
+                renderControllerList();
+            }
+            // Future: other kinds wire here.
+        } else if (state === State.CONTROLLER_LIST) {
+            const c = controllers[controllerIdx];
+            if (!c) return;
+            wizEntryPath = 'manual';   // user came here intentionally
+            await startInAppCalibration(c.port);
+        } else if (state === State.CONTROLLER_WIZARD) {
+            // SELECT on a wizard step = "skip" — only meaningful for
+            // the optional steps (L2/R2/L3/R3) on controllers that
+            // genuinely don't have those buttons. Other steps it's
+            // a no-op (user should press the actual button).
+            const btn = WIZARD_BUTTONS[wizStep];
+            const skippable = ['L2','R2','L3','R3'].includes(btn);
+            if (skippable) {
+                wizStep += 1;
+                if (wizStep >= WIZARD_BUTTONS.length) { await finishWizard(); return; }
+                renderWizard();
+            }
+        } else if (state === State.CONTROLLER_DONE) {
+            // Auto-launched wizard? Drop them at the carousel — the
+            // user came to play games, not manage settings.
+            // Manually-entered? Back to controllers list (where they
+            // came from). Auto? Walk the next uncalibrated pad if any,
+            // else drop to the carousel.
+            if (wizEntryPath === 'auto') {
+                await continueAutoCalibrationOrFinish();
+            } else {
+                await loadControllers();
+                showState(State.CONTROLLER_LIST);
+                renderControllerList();
+            }
+        }
+        // LOADING / EMPTY — SELECT is a no-op
+    }
+
+    // letter-jump retired 2026-04-25 evening — paginated grid +
+    // L/R = page-flip replaced fast alphabet traversal. letterOf()
+    // is still used by the meta-line letter pill (visual context
+    // only, not navigation).
+
+    function letterOf(g) {
+        const t = (g && g.title) || '';
+        const c = t.charAt(0).toUpperCase();
+        // Group everything non-alpha under '#' so digit-prefixed
+        // titles ("3-D WorldRunner") all share a bucket.
+        return /[A-Z]/.test(c) ? c : '#';
+    }
+
+    // ====================================================================
+    // Rent flow — call master, force player sync, tune to slot
+    // ====================================================================
+
+    // Skip CONFIRM + rent entirely — game's already in a slot, just
+    // tune to the existing channel. Used when the user SELECTs a tile
+    // marked PLAYING.
+    async function tuneToExistingRental(g, slotCh) {
+        showState(State.LOADING);
+        renderLoading(g.title, `Switching to channel ${slotCh}…`);
+        await syncAndTune(g, slotCh, /*rental*/ null);
+    }
+
+    // Check the rental back in. Frees the slot, wipes the save state
+    // (M-GR-4 fan-out), and refunds the credit if we're still inside
+    // the 10-minute grace window. Stays on the games browse page —
+    // no tune. After return: refresh rentals + sort + re-render so
+    // the badge disappears and the tile drops back into title order.
+    async function doCheckIn(g, rental) {
+        showState(State.LOADING);
+        renderLoading(g.title, `Checking in (slot ${rental.slot_channel})…`);
+        let refunded = false;
+        try {
+            const resp = await fetchJSON(MURL(`/games/${rental.rental_id}/return`), {
+                method: 'POST',
+            });
+            // Return endpoint shape: {ok, rental, save_state_wipe,
+            // credit_refund}. credit_refund comes from PPV's
+            // finalize_watch and contains a `refunded: bool` when the
+            // grace-window refund fired. Tolerant of older shapes.
+            const cr = resp && (resp.credit_refund || resp.credit || resp);
+            refunded = !!(cr && cr.refunded);
+        } catch (e) {
+            renderError(`Check-in failed: ${e.detail || e.message || e}`);
+            return;
+        }
+        // Update local state — drop the badge, push the tile back into
+        // alphabetical position, refresh credit balance if a refund hit.
+        rentedByEntry.delete(Number(g.id));
+        sortGamesRentedFirst();
+        // gameIdx may now point at a different game (sort moved tiles
+        // around). Find this game's new position so the user stays on
+        // it visually.
+        const newIdx = games.findIndex(x => Number(x.id) === Number(g.id));
+        if (newIdx >= 0) gameIdx = newIdx;
+        if (refunded) loadCredits();
+        renderLoading(g.title, refunded
+            ? 'Checked in! Credit refunded.'
+            : 'Checked in!');
+        // Brief pause so the user reads the confirmation, then back
+        // to picker.
+        setTimeout(() => {
+            showState(State.GAME_PICKER);
+            _renderedPage = -1;        // force grid re-render with new sort
+            renderGameGrid();
+        }, 1100);
+    }
+
+    async function doRent() {
+        const g = games[gameIdx];
+        if (!g) return;
+        showState(State.LOADING);
+        renderLoading(g.title, 'Reserving slot…');
+        let rental;
+        try {
+            const resp = await fetchJSON(MURL('/games/rent'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ library_entry_id: g.id }),
+            });
+            rental = resp;
+        } catch (e) {
+            // 402 == out of weekly credits. Friendly message, not
+            // a debugging dump.
+            if (e && e.status === 402) {
+                renderError(
+                    `Out of credits this week. ` +
+                    `Wait for the weekly reset, or have an admin grant a bonus.`
+                );
+            } else {
+                renderError(`Rent failed: ${e.detail || e.message || e}`);
+            }
+            return;
+        }
+        // Refresh credit balance so the post-rent badge value
+        // (when we eventually return to browse) reflects the debit.
+        // Skip if the master flagged this as an already-rented short-
+        // circuit (no charge, balance unchanged).
+        if (!rental.already_rented) loadCredits();
+
+        const slotCh = rental.slot_channel;
+        // Cache so future SELECTs of this same tile in the same
+        // session take the existing-rental path. Shape matches
+        // loadActiveRentals: {rental_id, slot_channel}. Pull both
+        // out of the response — rent endpoint's response shape is
+        // either {rental: {...}, slot_channel} (success) or
+        // {rental: {...}, slot_channel, already_rented: true}.
+        const rentalRow = rental.rental || rental;   // tolerant
+        const rentalId  = rentalRow.id || rentalRow.rental_id;
+        if (g.id != null && slotCh != null) {
+            rentedByEntry.set(Number(g.id), {
+                rental_id:    rentalId,
+                slot_channel: Number(slotCh),
+            });
+        }
+        await syncAndTune(g, slotCh, rental);
+    }
+
+    // Shared tail: sync, tune via two-pronged path, fall back to
+    // a manual-tune error if neither prong landed within 4s. Used
+    // by both the fresh-rent path AND the tune-to-existing path.
+    async function syncAndTune(g, slotCh, rental) {
+        renderLoading(g.title, 'Syncing channel guide…');
+        try {
+            // Force the player to refresh its station list so the
+            // newly-mutated slot is known before we tune. PPV doesn't
+            // need this because all stations are pre-known; rentals
+            // mutate per-slot config which the player only sees after
+            // sync.
+            // sync-from-master is a player-local action (player pulls
+            // from master), so always same-origin even when MASTER_BASE
+            // is set. On master itself this endpoint either no-ops or
+            // 4xx's gracefully — we swallow either.
+            await fetchJSON(PURL('/system/sync-from-master'), { method: 'POST' });
+        } catch (e) {
+            // Non-fatal — the player MAY already have the latest
+            // config from a recent sync. Log + continue to tune.
+            console.warn('sync-from-master failed:', e);
+        }
+
+        // Two-pronged tune. Either succeeding is enough to land us
+        // on the slot channel — we run them both for resilience.
+        //
+        //   A) MASTER attempt (already happened in /games/rent):
+        //      master found the requesting client in the fleet
+        //      snapshot, called the player's /system/sync-from-
+        //      master, then /player/channels/{slot}. Works when
+        //      client_ip matches a fleet entry exactly. Breaks when
+        //      there's a NAT / VPN / multi-interface mismatch
+        //      (e.g. Tailscale-registered IP vs LAN IP master sees
+        //      in the request — a real home setup).
+        //
+        //   B) PAGE localhost fallback: this page is loaded INSIDE
+        //      the player's webview, so 127.0.0.1 loops back to the
+        //      player itself, regardless of network topology. Sweep
+        //      ports 7978, 7979 and 4243-4250 (the same range fleet_monitor uses)
+        //      with no-cors fire-and-forget. Whichever port the
+        //      player is on receives the request; the rest 404
+        //      harmlessly. Browser blocks reading the response
+        //      (opaque no-cors) but the request DOES go through,
+        //      which is all we need.
+        //
+        // Crucial ordering: SYNC must complete BEFORE TUNE. Without
+        // a fresh sync the player tunes to the slot using its
+        // CACHED idle-state station config (sentinel rom_dir,
+        // hidden=true) and libretro launches with no ROM. Sync
+        // pulls the latest confs/ where the slot now points at the
+        // rented ROM.
+
+        renderLoading(g.title, 'Syncing channel guide…');
+        await pageLocalhostSync();
+
+        renderLoading(g.title, `Tuning to channel ${slotCh}…`);
+        await pageLocalhostTune(slotCh);
+
+        renderLoading(g.title, 'Have fun!');
+
+        // If after 15s the page is still on its loading splash, the
+        // tune almost certainly didn't land. 15s comfortably covers
+        // the slowest realistic game-channel swap (libretro core
+        // init + HTTP-mode ROM fetch + save state restore on a
+        // cold cache); shorter values fire while the player is
+        // still genuinely loading the game and confused users by
+        // showing 'rental failed' on top of a successful rental.
+        // When this DOES fire it's a real fleet-routing failure
+        // (player not in master's persistent client list, no
+        // localhost player responded). Keep the message focused
+        // on what the user can DO — manual channel tune — rather
+        // than leaking internal hints about /static/clients.html.
+        setTimeout(() => {
+            if (state === State.LOADING) {
+                renderError(
+                    `${g.title} is rented and ready. ` +
+                    `Tune to channel ${slotCh} to play.`,
+                    'Ready to play'
+                );
+            }
+        }, 15000);
+    }
+
+    // Fire a no-cors POST at /system/sync-from-master on every
+    // candidate player port. Whichever port has a real player
+    // listening processes the sync (everyone else 404s instantly).
+    // Long timeout because sync pulls the full DB + every station
+    // config — can comfortably take 30-60s on a big library. The
+    // page sits on "Syncing channel guide…" for that whole window,
+    // which is fine — exactly the loading-splash story we designed
+    // around.
+    async function pageLocalhostSync() {
+        const PORTS = [7978, 7979, 4243, 4244, 4245, 4246, 4247, 4248, 4249, 4250];
+        const probes = PORTS.map(port =>
+            fetch(`http://127.0.0.1:${port}/system/sync-from-master`, {
+                method: 'POST',
+                mode: 'no-cors',
+                cache: 'no-store',
+                signal: (() => {
+                    const ctl = new AbortController();
+                    setTimeout(() => ctl.abort(), 90000);   // 90s ceiling
+                    return ctl.signal;
+                })(),
+            }).catch(() => null)
+        );
+        await Promise.allSettled(probes);
+    }
+
+    // Same shape as pageLocalhostSync but the actual tune call.
+    // Short timeout — tune writes to a channel socket and returns
+    // ~immediately on the listening player; closed ports fail in a
+    // beat.
+    async function pageLocalhostTune(slotChannel) {
+        const PORTS = [7978, 7979, 4243, 4244, 4245, 4246, 4247, 4248, 4249, 4250];
+        const probes = PORTS.map(port =>
+            fetch(`http://127.0.0.1:${port}/player/channels/${slotChannel}`, {
+                method: 'GET',
+                mode: 'no-cors',
+                cache: 'no-store',
+                signal: (() => {
+                    const ctl = new AbortController();
+                    setTimeout(() => ctl.abort(), 1200);
+                    return ctl.signal;
+                })(),
+            }).catch(() => null)
+        );
+        await Promise.allSettled(probes);
+    }
+
+    // ====================================================================
+    // Tiny utility shims (no krevon_client.js — page is loaded straight
+    // into the player's webview without the full portal bundle)
+    // ====================================================================
+
+    async function fetchJSON(path, opts) {
+        const resp = await fetch(path, opts || {});
+        let body = null;
+        const ct = resp.headers.get('Content-Type') || '';
+        if (ct.includes('application/json')) {
+            try { body = await resp.json(); } catch (_) {}
+        }
+        if (!resp.ok) {
+            const err = new Error(`HTTP ${resp.status}`);
+            err.status = resp.status;
+            err.detail = body && body.detail;
+            throw err;
+        }
+        return body;
+    }
+    // systemDisplayName(slug) — provided by /static/games_systems.js
+    // (shared with games.html and game_system_detail.html).
+    </script>
+</body>
+</html>

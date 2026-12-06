@@ -1,0 +1,451 @@
+/* ============================================================
+   Krevon Web Player — shared in-browser playback shell
+   ------------------------------------------------------------
+   Full-viewport overlay with a <video> + custom controls,
+   styled to the Krevon portal palette (uses tokens defined
+   in themes/portal.css; falls back to literals if portal.css
+   isn't loaded so the player works on a non-portal page too).
+
+   Class prefix: .kwp-*  ("Krevon Web Player") — avoids any
+   collision with portal.css's .p-* tokens / Pure.css's .pure-*.
+
+   Phase A.2 of in-browser TV Shows on demand (2026-05-21).
+   ============================================================ */
+
+.kwp-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    background: #000;
+    color: var(--p-text, #e6edf3);
+    font-family: var(--p-font-sans, 'Inter', system-ui, sans-serif);
+    display: flex;
+    align-items: stretch;
+    justify-content: stretch;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.kwp-stage {
+    position: relative;
+    flex: 1;
+    overflow: hidden;
+}
+
+.kwp-video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+    outline: none;
+}
+
+/* ---------- Top bar — close + titles ---------- */
+
+.kwp-top-bar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    padding: 16px 20px;
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    background: linear-gradient(to bottom, rgba(0,0,0,0.7), transparent);
+    transition: opacity 0.2s ease;
+    z-index: 10;
+}
+
+/* Close button — pinned 40×40 square (border-radius:50% would render
+   as an oval if the button is wider than tall, which happened when a
+   global button reset added horizontal padding/min-width). aspect-
+   ratio + flex:0 0 40px + box-sizing locks it down regardless of
+   any cascade interference from Pure CSS / portal.css / default.css. */
+.kwp-close {
+    flex: 0 0 40px;
+    width: 40px; height: 40px;
+    min-width: 40px; max-width: 40px;
+    aspect-ratio: 1 / 1;
+    padding: 0;
+    box-sizing: border-box;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.1);
+    color: var(--p-text, #e6edf3);
+    border: 1px solid rgba(255,255,255,0.18);
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.kwp-close:hover { background: rgba(255,255,255,0.18); }
+
+.kwp-titles { flex: 1; min-width: 0; }
+.kwp-show-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--p-text-muted, #8b949e);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+.kwp-episode-title {
+    font-size: 20px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---------- Bottom controls ---------- */
+
+/* Two-row controls (LOCKED 2026-05-21):
+     Row 1 — time · scrubber · duration   (full width)
+     Row 2 — left | center | right        (transport row, 3-col grid
+                                           so center is dead-center). */
+.kwp-controls {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    padding: 16px 20px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: linear-gradient(to top, rgba(0,0,0,0.85), transparent);
+    transition: opacity 0.2s ease;
+    z-index: 10;
+}
+.kwp-scrub-row {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+.kwp-transport-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 12px;
+}
+.kwp-transport-left   { justify-self: start;  display: flex; gap: 10px; align-items: center; }
+.kwp-transport-center { justify-self: center; display: flex; gap: 12px; align-items: center; }
+.kwp-transport-right  { justify-self: end;    display: flex; gap: 10px; align-items: center; }
+
+/* The centered transport buttons are a bit bigger than the side
+   ones so play/pause reads as the primary action. */
+.kwp-transport-center .kwp-btn {
+    min-width: 44px; height: 44px;
+    font-size: 22px;
+}
+.kwp-play-pause { font-size: 24px !important; }
+
+.kwp-btn {
+    background: transparent;
+    color: var(--p-text, #e6edf3);
+    border: none;
+    cursor: pointer;
+    padding: 8px;
+    border-radius: 6px;
+    font-size: 18px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 36px;
+}
+.kwp-btn:hover { background: rgba(255,255,255,0.1); }
+.kwp-btn:focus-visible {
+    outline: 2px solid var(--p-accent, #79b8ff);
+    outline-offset: 2px;
+}
+
+.kwp-play-pause { font-size: 22px; }
+
+.kwp-time, .kwp-duration {
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    color: var(--p-text-muted, #8b949e);
+    min-width: 44px;
+    text-align: center;
+}
+
+.kwp-scrubber {
+    flex: 1;
+    height: 6px;
+    background: rgba(255,255,255,0.18);
+    border-radius: 3px;
+    position: relative;
+    cursor: pointer;
+}
+.kwp-scrubber:hover { height: 8px; margin-top: -1px; margin-bottom: -1px; }
+.kwp-scrubber-fill {
+    position: absolute;
+    top: 0; left: 0; bottom: 0;
+    background: var(--p-accent, #79b8ff);
+    border-radius: 3px;
+    width: 0%;
+    pointer-events: none;
+}
+.kwp-scrubber-buffer {
+    position: absolute;
+    top: 0; left: 0; bottom: 0;
+    background: rgba(255,255,255,0.25);
+    border-radius: 3px;
+    width: 0%;
+    pointer-events: none;
+}
+
+.kwp-volume-wrap {
+    display: inline-flex; align-items: center; gap: 8px;
+}
+.kwp-volume {
+    width: 80px; height: 4px;
+    background: rgba(255,255,255,0.18);
+    border-radius: 2px;
+    position: relative;
+    cursor: pointer;
+}
+.kwp-volume-fill {
+    position: absolute;
+    top: 0; left: 0; bottom: 0;
+    background: var(--p-text, #e6edf3);
+    border-radius: 2px;
+    width: 100%;
+}
+
+.kwp-variant {
+    background: rgba(255,255,255,0.08);
+    color: var(--p-text, #e6edf3);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+/* Auto-hide chrome when idle in fullscreen / playback. */
+.kwp-overlay.kwp-idle .kwp-top-bar,
+.kwp-overlay.kwp-idle .kwp-controls {
+    opacity: 0;
+    pointer-events: none;
+}
+.kwp-overlay { cursor: default; }
+.kwp-overlay.kwp-idle { cursor: none; }
+
+/* ---------- Center overlays (resume / web-copy / error / loading) ---------- */
+
+.kwp-modal {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(2px);
+    z-index: 20;
+}
+.kwp-modal-card {
+    background: var(--p-popover, #1a2238);
+    border: 1px solid var(--p-border-strong, rgba(255,255,255,0.18));
+    border-radius: 14px;
+    padding: 28px 32px;
+    max-width: 420px;
+    width: min(420px, calc(100vw - 48px));
+    box-shadow: 0 12px 36px rgba(0,0,0,0.5);
+}
+.kwp-modal-title {
+    font-size: 20px;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+.kwp-modal-body {
+    font-size: 14px;
+    color: var(--p-text-muted, #8b949e);
+    margin-bottom: 20px;
+    line-height: 1.5;
+}
+.kwp-modal-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.kwp-modal-actions button {
+    flex: 1;
+    min-width: 120px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 14px;
+    border: 1px solid transparent;
+    cursor: pointer;
+}
+.kwp-btn-primary {
+    background: var(--p-accent, #79b8ff);
+    color: var(--p-accent-fg, #061122);
+}
+.kwp-btn-primary:hover {
+    background: var(--p-accent-hover, #9fcaff);
+}
+.kwp-btn-secondary {
+    background: transparent;
+    color: var(--p-text, #e6edf3);
+    border-color: var(--p-border-strong, rgba(255,255,255,0.18));
+}
+.kwp-btn-secondary:hover {
+    background: rgba(255,255,255,0.06);
+}
+
+.kwp-error-card { border-color: var(--p-danger, #ff7b72); }
+.kwp-error-card .kwp-modal-title { color: var(--p-danger, #ff7b72); }
+
+.kwp-spinner {
+    width: 28px; height: 28px;
+    border: 3px solid rgba(255,255,255,0.15);
+    border-top-color: var(--p-accent, #79b8ff);
+    border-radius: 50%;
+    animation: kwp-spin 0.8s linear infinite;
+    margin: 0 auto 12px;
+}
+@keyframes kwp-spin { to { transform: rotate(360deg); } }
+
+/* ---------- Autoplay-next slide-in (bottom-right) ---------- */
+
+.kwp-next-overlay {
+    position: absolute;
+    bottom: 88px;
+    right: 20px;
+    width: min(360px, calc(100vw - 40px));
+    background: var(--p-popover, #1a2238);
+    border: 1px solid var(--p-border-strong, rgba(255,255,255,0.18));
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.55);
+    transform: translateY(20px);
+    opacity: 0;
+    transition: transform 0.25s ease, opacity 0.25s ease;
+    pointer-events: none;
+    z-index: 15;
+}
+.kwp-next-overlay.kwp-next-visible {
+    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+}
+.kwp-next-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--p-accent, #79b8ff);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    margin-bottom: 6px;
+}
+.kwp-next-title {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.3;
+    margin-bottom: 8px;
+}
+.kwp-next-meta {
+    font-size: 13px;
+    color: var(--p-text-muted, #8b949e);
+    margin-bottom: 14px;
+}
+.kwp-next-countdown {
+    color: var(--p-accent, #79b8ff);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.kwp-next-actions {
+    display: flex;
+    gap: 8px;
+}
+.kwp-next-actions button {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid transparent;
+}
+
+/* ---------- Skip Intro pill (media segments) ---------- */
+
+.kwp-skip-intro {
+    position: absolute;
+    left: 20px;
+    bottom: 88px;
+    z-index: 14;
+    padding: 10px 18px;
+    border-radius: 999px;
+    background: rgba(10, 20, 40, 0.93);
+    border: 1px solid rgba(255,255,255,0.2);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+}
+.kwp-skip-intro:hover {
+    border-color: var(--p-accent, #79b8ff);
+    background: rgba(16, 30, 56, 0.96);
+}
+
+/* ---------- Loading + error ---------- */
+
+.kwp-error-text {
+    font-family: var(--p-font-mono, ui-monospace, monospace);
+    font-size: 12px;
+    color: var(--p-text-muted, #8b949e);
+    background: rgba(0,0,0,0.3);
+    padding: 8px 10px;
+    border-radius: 6px;
+    margin-top: 10px;
+    word-break: break-word;
+    max-height: 120px;
+    overflow: auto;
+}
+
+/* ---------- Mobile tweaks ---------- */
+
+@media (max-width: 700px) {
+    .kwp-top-bar { padding: 10px 12px; gap: 10px; }
+    .kwp-episode-title { font-size: 16px; }
+    .kwp-show-title { font-size: 12px; }
+    .kwp-controls { padding: 10px 12px 16px; gap: 8px; }
+    .kwp-time, .kwp-duration { font-size: 12px; min-width: 38px; }
+    .kwp-volume-wrap { display: none; }
+    .kwp-variant { font-size: 12px; padding: 4px 8px; }
+    .kwp-next-overlay { bottom: 78px; right: 12px; left: 12px; width: auto; }
+}
+
+/* ============================================================
+   Live inline mode (Watch Live TV page, 2026-06-11) — the same
+   shell mounted INSIDE a page container instead of the body
+   overlay. The container provides the box (position:relative +
+   sizing); we fill it.
+   ============================================================ */
+.kwp-overlay.kwp-inline {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    overflow: hidden;
+}
+/* LIVE chip — dot + word, matches the dashboard's live treatment */
+.kwp-live-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
+    color: #fff;
+    font-weight: 800;
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    margin-right: 0.9em;
+    user-select: none;
+}
+.kwp-live-chip::before {
+    content: '';
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--p-success, #5fd38a);
+    box-shadow: 0 0 6px var(--p-success, #5fd38a);
+    animation: kwp-live-pulse 2s ease-in-out infinite;
+}
+@keyframes kwp-live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }

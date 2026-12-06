@@ -1,0 +1,1041 @@
+/* =========================================================
+   Krevon Station Portal Theme — v2 (2026-04-23)
+   ---------------------------------------------------------
+   Hybrid: Option C structure (sidebar shell + breadcrumb +
+   shared component vocabulary) with Option A's softer
+   blue-violet palette + 16px base font.
+
+   Selected after a mockup round — see /static/mockups/.
+
+   Loaded by every admin page via common.js.
+
+   Organization:
+     1.  Design tokens (CSS variables)
+     2.  Reset + base typography
+     3.  App shell (sidebar + main + header bar)
+     4.  Component primitives (.btn, .input, .badge, .card,
+         .table, .alert, .kbd, .chip, .pill)
+     5.  Page-specific helpers (.empty, .help)
+     6.  Compatibility shims for unconverted pages that
+         still reference Pure.css / .custom-menu
+     7.  Accessibility (focus rings, reduced motion, etc.)
+   ========================================================= */
+
+/* ---------- 1. Design tokens ---------- */
+:root {
+    /* Surface tones — soft dark blue palette */
+    --p-bg:           #0b0d12;
+    --p-surface:      #14171f;
+    --p-surface-2:    #1a1e29;
+    --p-surface-3:    #1f2432;
+    --p-border:       #232734;
+    --p-border-strong:#2f3543;
+
+    /* Text */
+    --p-text:         #e7e9ee;
+    --p-text-muted:   #9197a5;
+    --p-text-faint:   #5e6372;
+
+    /* Accent — soft blue (used for primary action, active nav) */
+    --p-accent:       #7c9cff;
+    --p-accent-hover: #95b0ff;
+    --p-accent-soft:  rgba(124,156,255,0.14);
+    --p-accent-fg:    #0b0d12;
+    --p-accent-ring:  rgba(124,156,255,0.20);
+
+    /* Status colors */
+    --p-success:      #4ade80;
+    --p-success-soft: rgba(74,222,128,0.13);
+    --p-warning:      #fbbf24;
+    --p-warning-soft: rgba(251,191,36,0.13);
+    --p-danger:       #f87171;
+    --p-danger-soft:  rgba(248,113,113,0.13);
+    --p-info:         #60a5fa;
+
+    /* Misc accent shades for tag colors / chips */
+    --p-violet:       #c084fc;
+    --p-amber:        #fbbf24;
+    --p-emerald:      #4ade80;
+    --p-rose:         #f87171;
+
+    /* Type scale + family */
+    --p-font-sans:    'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --p-font-mono:    'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', monospace;
+    --p-font-base:    16px;
+    --p-line-base:    1.55;
+
+    /* Spacing scale */
+    --p-space-1:      4px;
+    --p-space-2:      8px;
+    --p-space-3:      12px;
+    --p-space-4:      16px;
+    --p-space-5:      24px;
+    --p-space-6:      32px;
+    --p-space-8:      48px;
+
+    /* Radii */
+    --p-radius-sm:    4px;
+    --p-radius:       7px;
+    --p-radius-lg:    10px;
+    --p-radius-xl:    14px;
+
+    /* Shadows */
+    --p-shadow-sm:    0 1px 2px rgba(0,0,0,0.3);
+    --p-shadow:       0 4px 12px rgba(0,0,0,0.4);
+    --p-shadow-lg:    0 12px 36px rgba(0,0,0,0.5);
+
+    /* Layout */
+    --p-sidebar-w:        240px;
+    --p-sidebar-w-collapsed: 60px;
+    --p-content-max:      1320px;
+    --p-header-h:         54px;
+
+    /* Animation */
+    --p-easing:       cubic-bezier(0.2, 0.0, 0.2, 1);
+}
+
+/* ---------- 2. Reset + base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { font-feature-settings: "cv02","cv03","cv04","cv11"; }
+
+/* When the new portal theme owns the page, override the old
+   default.css body. Pages that haven't been converted yet keep
+   their old body styles since portal.css is loaded SECOND. */
+body {
+    background: var(--p-bg);
+    color: var(--p-text);
+    font-family: var(--p-font-sans);
+    font-size: var(--p-font-base);
+    line-height: var(--p-line-base);
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    color: var(--p-text);
+    margin: 0;
+    letter-spacing: -0.01em;
+}
+
+a { color: var(--p-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+code, pre, kbd, samp {
+    font-family: var(--p-font-mono);
+    font-size: 0.92em;
+}
+
+/* Hide the old-shell H1 that createPageLayout used to put inline.
+   It's now rendered by the new shell's page-title block. */
+.app-shell + h1, .app-shell ~ h1.krevon-legacy-title { display: none; }
+
+/* ---------- 3. App shell ---------- */
+.app-shell {
+    display: grid;
+    grid-template-columns: var(--p-sidebar-w) 1fr;
+    min-height: 100vh;
+    transition: grid-template-columns 0.18s var(--p-easing);
+}
+.app-shell.sidebar-collapsed { grid-template-columns: var(--p-sidebar-w-collapsed) 1fr; }
+
+/* Sidebar */
+.p-sidebar {
+    background: var(--p-surface);
+    border-right: 1px solid var(--p-border);
+    padding: 1em 0.8em;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9em;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    transition: padding 0.18s var(--p-easing);
+}
+
+.p-sidebar .brand {
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    padding: 0 0.5em;
+    font-weight: 600;
+    font-size: 1em;
+    color: var(--p-text);
+    text-decoration: none;
+    white-space: nowrap;
+}
+.p-sidebar .brand:hover { text-decoration: none; }
+.p-sidebar .brand-dot {
+    width: 26px; height: 26px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, var(--p-accent), var(--p-violet));
+    display: grid; place-items: center;
+    color: var(--p-bg); font-weight: 700; font-size: 0.78em;
+    flex-shrink: 0;
+    box-shadow: var(--p-shadow-sm);
+}
+
+.p-sidebar .nav-group { display: flex; flex-direction: column; gap: 0; }
+.p-sidebar .nav-label {
+    color: var(--p-text-faint);
+    font-size: 0.7em;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    padding: 0.35em 0.6em 0.2em;
+    white-space: nowrap;
+}
+.p-sidebar a.nav-link, .p-sidebar button.nav-link {
+    display: flex;
+    align-items: center;
+    gap: 0.7em;
+    padding: 0.38em 0.6em;
+    border-radius: var(--p-radius);
+    color: var(--p-text-muted);
+    text-decoration: none;
+    font-size: 0.92em;
+    font-weight: 500;
+    transition: background 0.1s var(--p-easing), color 0.1s var(--p-easing);
+    background: transparent;
+    border: none;
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    font-family: inherit;
+}
+.p-sidebar a.nav-link:hover, .p-sidebar button.nav-link:hover {
+    background: var(--p-surface-2);
+    color: var(--p-text);
+    text-decoration: none;
+}
+.p-sidebar a.nav-link.active, .p-sidebar button.nav-link.active {
+    background: var(--p-accent-soft);
+    color: var(--p-accent);
+}
+.p-sidebar .ico {
+    font-size: 1em;
+    opacity: 0.75;
+    width: 18px;
+    text-align: center;
+    flex-shrink: 0;
+    line-height: 1;
+}
+.p-sidebar .nav-link.danger { color: var(--p-danger); }
+.p-sidebar .nav-link.danger:hover { background: rgba(248,113,113,0.08); color: var(--p-danger); }
+
+.p-sidebar .footer {
+    margin-top: auto;
+    padding: 0.55em 0.6em 0.15em;
+    border-top: 1px solid var(--p-border);
+    display: flex;
+    align-items: center;
+    gap: 0.6em;
+    font-size: 0.85em;
+    color: var(--p-text-muted);
+}
+.p-sidebar .footer .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--p-success);
+    box-shadow: 0 0 8px rgba(74,222,128,0.55);
+    flex-shrink: 0;
+}
+.p-sidebar .footer .label { font-weight: 500; color: var(--p-text); }
+.p-sidebar .footer .sub { font-size: 0.85em; }
+
+/* Sidebar collapse toggle */
+.p-sidebar .collapse-btn {
+    margin-left: auto;
+    background: transparent; border: none; color: var(--p-text-muted);
+    cursor: pointer; padding: 0.25em 0.4em; border-radius: 4px;
+    font-size: 0.95em;
+}
+.p-sidebar .collapse-btn:hover { background: var(--p-surface-2); color: var(--p-text); }
+
+/* Collapsed state — hide labels, center icons. The collapse-btn STAYS
+   visible (centered under the brand) so the user can re-expand. */
+.app-shell.sidebar-collapsed .p-sidebar { padding: 1.2em 0.4em; }
+.app-shell.sidebar-collapsed .p-sidebar .brand-text,
+.app-shell.sidebar-collapsed .p-sidebar .nav-label,
+.app-shell.sidebar-collapsed .p-sidebar .nav-link span:not(.ico),
+.app-shell.sidebar-collapsed .p-sidebar .footer > div { display: none; }
+.app-shell.sidebar-collapsed .p-sidebar .nav-link {
+    justify-content: center;
+    padding: 0.6em 0;
+}
+.app-shell.sidebar-collapsed .p-sidebar .brand {
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5em;
+    padding: 0;
+}
+.app-shell.sidebar-collapsed .p-sidebar .collapse-btn {
+    margin-left: 0;
+    transform: rotate(180deg);
+}
+.app-shell.sidebar-collapsed .p-sidebar .collapse-btn::after {
+    content: '';
+}
+
+/* Main area */
+.p-main { padding: 0; min-width: 0; /* prevent grid blowout */ }
+
+.p-header-bar {
+    /* Retired 2026-04-23 — every page already has a .p-page-title
+       h1 that states what it is, so the breadcrumb strip on top was
+       redundant (and ate ~55px of vertical space above every grid
+       and table). Kept the styling here in case we ever want to
+       bring it back; the rule below hides it. */
+    display: none;
+    border-bottom: 1px solid var(--p-border);
+    padding: 0.85em 2em;
+    align-items: center;
+    gap: 1em;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    background: rgba(11,13,18,0.78);
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    min-height: var(--p-header-h);
+}
+.p-breadcrumb {
+    color: var(--p-text-faint);
+    font-size: 0.92em;
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+}
+.p-breadcrumb .sep { color: var(--p-text-faint); }
+.p-breadcrumb .current { color: var(--p-text); font-weight: 500; }
+.p-header-bar .right { margin-left: auto; display: flex; align-items: center; gap: 0.5em; }
+
+.p-content {
+    padding: 2em;
+    max-width: var(--p-content-max);
+}
+
+.p-page-title {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 2em;
+    margin-bottom: 0.4em;
+}
+.p-page-title h1 {
+    font-size: 1.85em;
+    font-weight: 700;
+    margin: 0;
+    letter-spacing: -0.02em;
+}
+.p-page-title .desc {
+    color: var(--p-text-muted);
+    font-size: 0.98em;
+    margin: 0.25em 0 1.6em;
+}
+.p-page-title-actions {
+    display: flex;
+    gap: 0.5em;
+    flex-shrink: 0;
+}
+
+/* ---------- 4. Components ---------- */
+
+/* Button — variants: default (filled accent), outline, ghost, danger */
+.p-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding: 0.5em 0.95em;
+    border-radius: var(--p-radius);
+    font-family: inherit;
+    font-size: 0.9em;
+    font-weight: 500;
+    cursor: pointer;
+    border: 1px solid transparent;
+    text-decoration: none;
+    transition: background 0.1s var(--p-easing), border-color 0.1s var(--p-easing), color 0.1s var(--p-easing);
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.p-btn:hover { text-decoration: none; }
+.p-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.p-btn-default {
+    background: var(--p-accent);
+    color: var(--p-accent-fg);
+}
+.p-btn-default:hover { background: var(--p-accent-hover); }
+.p-btn-outline {
+    background: transparent;
+    color: var(--p-text);
+    border-color: var(--p-border-strong);
+}
+.p-btn-outline:hover { background: var(--p-surface-2); border-color: #404656; }
+.p-btn-ghost {
+    background: transparent;
+    color: var(--p-text-muted);
+}
+.p-btn-ghost:hover { background: var(--p-surface-2); color: var(--p-text); }
+.p-btn-danger {
+    background: transparent;
+    color: var(--p-danger);
+    border-color: rgba(248,113,113,0.35);
+}
+.p-btn-danger:hover { background: rgba(248,113,113,0.08); border-color: var(--p-danger); }
+.p-btn-danger-filled {
+    background: var(--p-danger);
+    color: var(--p-bg);
+}
+.p-btn-danger-filled:hover { background: #f56363; }
+
+.p-btn-sm { padding: 0.35em 0.75em; font-size: 0.86em; }
+.p-btn-lg { padding: 0.65em 1.2em; font-size: 1em; }
+
+/* Inputs */
+.p-input,
+.p-select,
+.p-textarea {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border-strong);
+    color: var(--p-text);
+    border-radius: var(--p-radius);
+    padding: 0.5em 0.7em;
+    font-family: inherit;
+    font-size: 0.9em;
+    line-height: 1.4;
+    transition: border-color 0.1s var(--p-easing), box-shadow 0.1s var(--p-easing);
+}
+.p-input::placeholder, .p-textarea::placeholder { color: var(--p-text-faint); }
+.p-input:focus,
+.p-select:focus,
+.p-textarea:focus {
+    outline: none;
+    border-color: var(--p-accent);
+    box-shadow: 0 0 0 3px var(--p-accent-ring);
+}
+.p-textarea { resize: vertical; min-height: 5em; }
+
+/* Native checkbox / radio — keep them visible (the old default.css
+   stripped appearance via theme; we restore to ensure check + dot
+   show on the dark background). */
+.p-checkbox, .p-radio,
+input[type="checkbox"].p-input, input[type="radio"].p-input {
+    appearance: auto !important;
+    -webkit-appearance: auto !important;
+    accent-color: var(--p-accent);
+    width: 16px; height: 16px;
+    margin: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+/* Cards */
+.p-card {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    padding: 1.25em;
+}
+.p-card-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 0.9em;
+}
+.p-card-title {
+    margin: 0; font-size: 1.05em; font-weight: 600;
+}
+
+/* Data table */
+.p-table-wrap {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    overflow: hidden;
+}
+.p-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.93em;
+}
+.p-table thead { background: var(--p-surface-2); }
+.p-table th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--p-text-muted);
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.7em 1em;
+    border-bottom: 1px solid var(--p-border);
+}
+.p-table td {
+    padding: 0.85em 1em;
+    border-bottom: 1px solid var(--p-border);
+    color: var(--p-text);
+    vertical-align: middle;
+}
+.p-table tbody tr:last-child td { border-bottom: none; }
+.p-table tbody tr { transition: background 0.08s var(--p-easing); }
+.p-table tbody tr:hover { background: rgba(124,156,255,0.05); }
+.p-table td.actions {
+    text-align: right;
+    white-space: nowrap;
+}
+.p-table td.actions .p-btn { margin-left: 0.2em; }
+
+/* Badges (semantic pills) */
+.p-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3em;
+    font-size: 0.75em;
+    font-weight: 500;
+    padding: 1.5px 9px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    line-height: 1.4;
+}
+.p-badge-blue    { background: rgba(124,156,255,0.12); color: #b3c5ff; border-color: rgba(124,156,255,0.25); }
+.p-badge-violet  { background: rgba(192,132,252,0.12); color: #d4b6ff; border-color: rgba(192,132,252,0.25); }
+.p-badge-amber   { background: rgba(251,191,36,0.12); color: #ffd97a; border-color: rgba(251,191,36,0.25); }
+.p-badge-green   { background: rgba(74,222,128,0.12); color: #b8f5cf; border-color: rgba(74,222,128,0.3); }
+.p-badge-rose    { background: rgba(248,113,113,0.12); color: #fca5a5; border-color: rgba(248,113,113,0.3); }
+.p-badge-gray    { background: var(--p-surface-2); color: var(--p-text-muted); border-color: var(--p-border-strong); }
+.p-badge-active::before {
+    content: '';
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--p-success);
+    box-shadow: 0 0 4px var(--p-success);
+}
+
+/* Alerts */
+.p-alert {
+    border-radius: var(--p-radius);
+    padding: 0.7em 0.95em;
+    display: flex;
+    align-items: center;
+    gap: 0.7em;
+    font-size: 0.95em;
+    margin-bottom: 1em;
+    border: 1px solid transparent;
+}
+.p-alert .p-alert-icon {
+    width: 22px; height: 22px;
+    border-radius: 50%;
+    display: grid; place-items: center;
+    font-weight: 700; font-size: 0.78em;
+    flex-shrink: 0;
+}
+.p-alert-success {
+    background: var(--p-success-soft);
+    border-color: rgba(74,222,128,0.3);
+    color: #d6f5e0;
+}
+.p-alert-success .p-alert-icon { background: var(--p-success); color: #064024; }
+.p-alert-warning {
+    background: var(--p-warning-soft);
+    border-color: rgba(251,191,36,0.3);
+    color: #fde2a7;
+}
+.p-alert-warning .p-alert-icon { background: var(--p-warning); color: #3a2a06; }
+.p-alert-error {
+    background: var(--p-danger-soft);
+    border-color: rgba(248,113,113,0.35);
+    color: #fecaca;
+}
+.p-alert-error .p-alert-icon { background: var(--p-danger); color: #4a0d11; }
+.p-alert-info {
+    background: rgba(96,165,250,0.1);
+    border-color: rgba(96,165,250,0.3);
+    color: #bfdbfe;
+}
+.p-alert-info .p-alert-icon { background: var(--p-info); color: #06203f; }
+.p-alert .p-alert-meta { color: var(--p-text-muted); font-size: 0.9em; margin-left: auto; }
+
+/* Keyboard shortcut chip */
+.p-kbd {
+    font-family: var(--p-font-mono);
+    background: var(--p-surface-2);
+    border: 1px solid var(--p-border);
+    border-radius: 4px;
+    padding: 1px 6px;
+    font-size: 0.82em;
+    color: var(--p-text-muted);
+}
+
+/* ---------- Structural components from the locked mockup
+   (option C + option A palette). These let any admin page assemble
+   the same shape as the Schedule mockup: an action-card row, a
+   sidebar+grid content layout, a chips panel, and a grid footer. */
+
+/* Ops card — horizontal action bar with controls on the left,
+   meta / last-run summary on the right. */
+.p-ops-card {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    padding: 0.9em 1.1em;
+    margin-bottom: 1em;
+    display: flex;
+    align-items: center;
+    gap: 0.7em;
+    flex-wrap: wrap;
+}
+.p-ops-card > label,
+.p-ops-card .p-ops-label {
+    color: var(--p-text-muted);
+    font-size: 0.92em;
+    margin: 0;
+}
+.p-ops-card .p-ops-label + label { margin-left: 0.7em; }
+.p-ops-card .p-ops-spacer { flex: 1; }
+.p-ops-card .p-ops-meta {
+    margin-left: auto;
+    color: var(--p-text-muted);
+    font-size: 0.9em;
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+}
+.p-ops-card .p-ops-meta .p-mono {
+    color: var(--p-text);
+}
+
+/* Sidebar + main content layout inside a page (the mockup's .layout).
+   Used when a page has a tool panel (filters / chips / legend) alongside
+   its primary content. Collapses to a single column on narrow viewports. */
+.p-layout {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    gap: 1em;
+    align-items: stretch;
+}
+.p-layout-sidebar {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    padding: 1em;
+    align-self: start;
+    position: sticky;
+    top: calc(var(--p-header-h) + 1em);
+    max-height: calc(100vh - var(--p-header-h) - 2em);
+    overflow-y: auto;
+}
+.p-layout-sidebar h3,
+.p-layout-sidebar .p-section-label {
+    font-size: 0.72em;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--p-text-faint);
+    margin: 0 0 0.65em;
+    font-weight: 600;
+}
+.p-layout-main { min-width: 0; }
+
+/* Chip list inside a p-layout-sidebar (mockup style — dot + label + count). */
+.p-chip-list { display: flex; flex-direction: column; gap: 1px; }
+.p-chip {
+    display: flex;
+    align-items: center;
+    gap: 0.55em;
+    padding: 0.45em 0.6em;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    font-size: 0.92em;
+    color: var(--p-text-muted);
+    user-select: none;
+    transition: background 0.08s var(--p-easing), color 0.08s var(--p-easing);
+}
+.p-chip:hover {
+    background: var(--p-surface-2);
+    color: var(--p-text);
+}
+.p-chip.active,
+.p-chip.armed {
+    background: var(--p-accent-soft);
+    color: var(--p-accent);
+    border-color: var(--p-accent);
+}
+.p-chip .p-chip-dot {
+    width: 10px; height: 10px; border-radius: 3px;
+    flex-shrink: 0;
+    background: var(--p-text-muted);
+}
+.p-chip .p-chip-label {
+    flex: 1 1 auto;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.p-chip .p-chip-count {
+    color: var(--p-text-faint);
+    font-family: var(--p-font-mono);
+    font-size: 0.82em;
+}
+
+/* Grid wrapper — a card that holds a data table or weekly grid,
+   with an optional footer bar for bulk-action UI. */
+.p-grid-wrap {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    overflow: hidden;
+}
+.p-grid-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5em;
+    padding: 0.75em 1em;
+    border-top: 1px solid var(--p-border);
+    font-size: 0.9em;
+    color: var(--p-text-muted);
+    background: var(--p-surface);
+    flex-wrap: wrap;
+}
+.p-grid-footer .p-grid-footer-actions {
+    display: flex; gap: 0.4em;
+    margin-left: auto;
+}
+
+/* Segmented tab strip — for outer/inner tabs that feel like a
+   modern segmented control rather than the old underline tabs. */
+.p-tabs {
+    display: inline-flex;
+    background: var(--p-surface-2);
+    border: 1px solid var(--p-border-strong);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 2px;
+    margin-bottom: 1.25em;
+}
+.p-tab {
+    background: transparent;
+    color: var(--p-text-muted);
+    border: none;
+    padding: 0.4em 1em;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.9em;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.1s var(--p-easing), color 0.1s var(--p-easing);
+}
+.p-tab:hover { color: var(--p-text); }
+.p-tab.active {
+    background: var(--p-surface);
+    color: var(--p-text);
+    box-shadow: 0 1px 0 rgba(255,255,255,0.04);
+}
+
+/* Responsive collapse for p-layout. */
+@media (max-width: 900px) {
+    .p-layout { grid-template-columns: 1fr; }
+    .p-layout-sidebar {
+        position: static;
+        max-height: none;
+    }
+}
+
+/* Log container — used by createLogDisplay() on Schedule, Index,
+   Library scanner, etc. Was an unstyled raw <div> before; now
+   sits as a portal-v2 card so it doesn't clash with the page. */
+.app-shell .log-container {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border);
+    border-radius: var(--p-radius-lg);
+    padding: 0.9em 1.1em;
+    margin-bottom: 1em;
+}
+.app-shell .log-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 0.5em;
+    gap: 0.5em;
+}
+.app-shell .log-header h2 {
+    margin: 0;
+    font-size: 0.95em;
+    font-weight: 600;
+    color: var(--p-text);
+}
+.app-shell .log-header .pure-button {
+    font-size: 0.8em;
+    padding: 0.3em 0.7em;
+}
+.app-shell .krevon-terminal {
+    background: var(--p-bg);
+    color: var(--p-text);
+    font-family: var(--p-font-mono);
+    font-size: 0.85em;
+    border-radius: var(--p-radius);
+    border: 1px solid var(--p-border);
+    padding: 0.8em 1em;
+    min-height: 90px;
+    max-height: 280px;
+    overflow-y: auto;
+    line-height: 1.5;
+    margin: 0;
+    white-space: pre-wrap;
+}
+
+/* ---------- 5. Helpers ---------- */
+.p-empty {
+    color: var(--p-text-faint);
+    padding: 1em;
+    text-align: center;
+    font-style: italic;
+    font-size: 0.92em;
+}
+.p-help {
+    color: var(--p-text-muted);
+    font-size: 0.88em;
+}
+.p-mono {
+    font-family: var(--p-font-mono);
+    font-feature-settings: "tnum";
+}
+
+/* ---------- 6. Compatibility shims ----------
+   Pages still using the old Pure.css buttons / tables get a refresh
+   for free. These are scoped narrowly so they only affect old admin
+   pages — player-facing surfaces (guide.html, livetv.html, remote.html)
+   are still allowed to look however they want. */
+.app-shell .pure-button {
+    background: transparent;
+    color: var(--p-text);
+    border: 1px solid var(--p-border-strong);
+    border-radius: var(--p-radius);
+    padding: 0.45em 0.95em;
+    font-family: inherit;
+    font-size: 0.9em;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.1s var(--p-easing);
+    line-height: 1.3;
+}
+.app-shell .pure-button:hover { background: var(--p-surface-2); }
+.app-shell .pure-button-primary {
+    background: var(--p-accent);
+    color: var(--p-accent-fg);
+    border-color: transparent;
+}
+.app-shell .pure-button-primary:hover { background: var(--p-accent-hover); }
+.app-shell .pure-button-danger {
+    background: var(--p-danger);
+    color: var(--p-bg);
+    border-color: transparent;
+}
+.app-shell .pure-button-danger:hover { background: #f56363; }
+
+.app-shell input[type="text"],
+.app-shell input[type="number"],
+.app-shell input[type="date"],
+.app-shell input[type="time"],
+.app-shell input[type="search"],
+.app-shell input[type="email"],
+.app-shell input[type="datetime-local"],
+.app-shell select,
+.app-shell textarea {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border-strong);
+    color: var(--p-text);
+    border-radius: var(--p-radius);
+    padding: 0.45em 0.7em;
+    font-family: inherit;
+    font-size: 0.9em;
+}
+.app-shell input[type="text"]:focus,
+.app-shell input[type="number"]:focus,
+.app-shell input[type="date"]:focus,
+.app-shell input[type="time"]:focus,
+.app-shell input[type="search"]:focus,
+.app-shell input[type="email"]:focus,
+.app-shell input[type="datetime-local"]:focus,
+.app-shell select:focus,
+.app-shell textarea:focus {
+    outline: none;
+    border-color: var(--p-accent);
+    box-shadow: 0 0 0 3px var(--p-accent-ring);
+}
+
+/* The old shell wrapped content in a Pure.css grid + an h1.
+   Inside the new app-shell we hide the legacy h1 so unconverted
+   pages don't render two titles. */
+.app-shell > .pure-g > .pure-u-1 > h1 { display: none; }
+
+/* --- Section headings (h1-h4) inside admin content --- */
+.app-shell .p-content h1 {
+    font-size: 1.75em;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin: 0 0 0.25em;
+    color: var(--p-text);
+}
+.app-shell .p-content h2 {
+    font-size: 1.1em;
+    font-weight: 600;
+    color: var(--p-text);
+    margin: 0 0 0.6em;
+}
+.app-shell .p-content h3 {
+    font-size: 1em;
+    font-weight: 600;
+    color: var(--p-text);
+    margin: 1.2em 0 0.5em;
+}
+/* Older pages decorated section h3s with color:var(--p-accent) inline
+   — promote them to normal heading color so sections don't feel like
+   a neon strip. (Explicit inline styles win; this is just a default.) */
+
+/* --- Pure.css form wrappers --- */
+.app-shell .pure-form input,
+.app-shell .pure-form select,
+.app-shell .pure-form textarea {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border-strong);
+    color: var(--p-text);
+    border-radius: var(--p-radius);
+    padding: 0.5em 0.7em;
+    font-family: inherit;
+    font-size: 0.9em;
+    box-shadow: none;
+}
+.app-shell .pure-form input:focus,
+.app-shell .pure-form select:focus,
+.app-shell .pure-form textarea:focus {
+    outline: none;
+    border-color: var(--p-accent);
+    box-shadow: 0 0 0 3px var(--p-accent-ring);
+}
+.app-shell .pure-form label {
+    color: var(--p-text-muted);
+    font-size: 0.88em;
+}
+
+/* --- Bare tables in admin content --- */
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.93em;
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) thead {
+    background: var(--p-surface-2);
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--p-text-muted);
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 0.7em 1em;
+    border-bottom: 1px solid var(--p-border);
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) td {
+    padding: 0.75em 1em;
+    border-bottom: 1px solid var(--p-border);
+    color: var(--p-text);
+    vertical-align: middle;
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) tbody tr {
+    transition: background 0.08s var(--p-easing);
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) tbody tr:hover {
+    background: rgba(124,156,255,0.05);
+}
+.app-shell .p-content table:not(.p-table):not(.week-grid):not(.picker-table):not(.prog-table) tbody tr:last-child td {
+    border-bottom: none;
+}
+
+/* Pure.css 'striped' / 'bordered' variants inherit from the default
+   pure-table style which is a bright-white light-mode affair. Our
+   dark theme needs the cells to match the surface, not shine. */
+.app-shell .pure-table,
+.app-shell .pure-table-striped {
+    background: var(--p-surface);
+    border: 1px solid var(--p-border) !important;
+    border-radius: var(--p-radius-lg);
+    overflow: hidden;
+    color: var(--p-text);
+}
+.app-shell .pure-table thead,
+.app-shell .pure-table-striped thead {
+    background: var(--p-surface-2) !important;
+    color: var(--p-text-muted) !important;
+}
+.app-shell .pure-table thead th,
+.app-shell .pure-table-striped thead th {
+    background: transparent !important;
+    color: var(--p-text-muted) !important;
+    font-weight: 500 !important;
+    font-size: 0.78em !important;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid var(--p-border) !important;
+    padding: 0.7em 1em !important;
+}
+.app-shell .pure-table td,
+.app-shell .pure-table-striped td {
+    border-top: 1px solid var(--p-border) !important;
+    padding: 0.75em 1em !important;
+}
+.app-shell .pure-table-striped tbody tr:nth-child(2n-1) {
+    background: transparent !important;
+}
+.app-shell .pure-table-striped tbody tr:hover,
+.app-shell .pure-table tbody tr:hover {
+    background: rgba(124,156,255,0.05) !important;
+}
+
+/* --- Form row helper (reused by several pages) --- */
+.app-shell .form-row {
+    display: flex;
+    gap: 0.75em;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    margin-bottom: 0.5em;
+}
+
+/* ---------- 7. Accessibility ---------- */
+:focus-visible {
+    outline: 2px solid var(--p-accent);
+    outline-offset: 2px;
+    border-radius: var(--p-radius-sm);
+}
+.p-btn:focus-visible {
+    outline: 2px solid var(--p-accent);
+    outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1100px) {
+    /* Auto-collapse to icons-only on narrow viewports. Collapse-btn
+       hidden here because the user can't widen the viewport from
+       inside the page — the layout reverts when they widen back. */
+    .app-shell { grid-template-columns: var(--p-sidebar-w-collapsed) 1fr; }
+    .app-shell .p-sidebar { padding: 1.2em 0.4em; }
+    .app-shell .p-sidebar .brand-text,
+    .app-shell .p-sidebar .nav-label,
+    .app-shell .p-sidebar .nav-link span:not(.ico),
+    .app-shell .p-sidebar .footer > div,
+    .app-shell .p-sidebar .collapse-btn { display: none; }
+    .app-shell .p-sidebar .nav-link { justify-content: center; padding: 0.6em 0; }
+    .app-shell .p-sidebar .brand { justify-content: center; padding: 0; }
+}
+
+@media (max-width: 600px) {
+    .p-content { padding: 1em; }
+    .p-header-bar { padding: 0.7em 1em; }
+    .p-page-title { flex-direction: column; gap: 0.6em; }
+}

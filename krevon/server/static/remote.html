@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <!-- No zooming: the remote is tapped quickly and often. iOS Safari only
+         honours user-scalable=no for a page saved to the home screen; the
+         touch-action rule further down stops double-tap zoom everywhere. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover">
+
+    <!-- Saved to a phone's home screen (Safari: Share, Add to Home
+         Screen; Chrome: menu, Add to Home screen), the remote opens on
+         its own, full screen and sized to fit (2026-11-29). -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black">
+    <meta name="apple-mobile-web-app-title" content="Krevon Remote">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#15181f">
+    <link rel="manifest" href="/static/remote.webmanifest">
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/img/remote-icon-180.png">
+
+    <title>Remote Control - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        /* The phone remote is laid out like the SofaBaton U2 that drives
+           Krevon's TVs (remotes/sofabaton-u2-mapping.svg) and every key
+           does what the same key on the U2 does (2026-11-29). */
+
+        /* ---------- Page shell ---------- */
+        .app-shell .p-header-bar { display: none; }
+        .app-shell .p-content {
+            max-width: none !important;
+            padding: 1em 0.5em 1em !important;
+        }
+
+        /* ?embed=1 — the bare handset, scaled down, inside another page. */
+        body.rc-embedded { background: transparent; margin: 0; padding: 0; zoom: 0.7; }
+
+        /* Opened from a phone's home screen (or ?app=1): only the
+           handset, scaled to fill the screen without scrolling. */
+        html.rc-app, body.rc-app { height: 100%; overflow: hidden; }
+        body.rc-app {
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            padding: max(8px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+                     max(8px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+            background: #0b0d12;
+        }
+        body.rc-app .rc { flex: none; }
+
+        /* In the portal on a phone: how to put the remote on the home screen. */
+        .rc-howto {
+            max-width: 300px;
+            margin: 14px auto 0;
+            color: var(--p-text-muted);
+            font-size: 12px;
+            line-height: 1.4;
+            text-align: center;
+        }
+
+        /* Fast taps must stay taps: no double-tap zoom, no text
+           selection, no pull-to-refresh, no long-press menu. */
+        html, body {
+            -webkit-text-size-adjust: 100%;
+            overscroll-behavior: contain;
+            touch-action: manipulation;
+        }
+        .rc, .rc button {
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-touch-callout: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        /* ---------- The handset ---------- */
+        .rc {
+            --rc-body-hi: #262b36;
+            --rc-body-lo: #15181f;
+            --rc-key-hi: #3a404d;
+            --rc-key-lo: #262a33;
+            --rc-key-edge: #4a5160;
+            --rc-glyph: #e8ebf2;
+            --rc-label: #9aa3b5;
+            --rc-glass: #05080e;
+            box-sizing: border-box;
+            width: 100%;
+            max-width: 300px;
+            margin: 0 auto;
+            padding: 20px 18px 26px;
+            border-radius: 44px 44px 52px 52px;
+            border: 1px solid #343a47;
+            background: linear-gradient(170deg, var(--rc-body-hi), var(--rc-body-lo));
+            box-shadow:
+                0 18px 40px rgba(0, 0, 0, 0.45),
+                inset 0 2px 4px rgba(255, 255, 255, 0.06),
+                inset 0 -3px 6px rgba(0, 0, 0, 0.4);
+        }
+
+        /* The little screen: channel, what is on, and what a key did. */
+        .rc-screen {
+            margin: 0 4px 18px;
+            padding: 8px 12px;
+            border-radius: 10px;
+            background: var(--rc-glass);
+            box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.9);
+            font-family: var(--p-font-mono);
+            text-align: center;
+            color: var(--p-accent-hover);
+            text-shadow: 0 0 6px var(--p-accent-ring);
+        }
+        .rc-lcd { font-size: 16px; font-weight: bold; min-height: 20px; }
+        .rc-now { font-size: 11px; min-height: 14px; color: var(--p-text); text-shadow: none;
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .rc-now.dim { color: var(--p-text-muted); }
+
+        /* ---------- Keys ---------- */
+        .rc button {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 1px;
+            margin: 0;
+            padding: 0;
+            border: 1px solid var(--rc-key-edge);
+            background: linear-gradient(165deg, var(--rc-key-hi), var(--rc-key-lo));
+            color: var(--rc-glyph);
+            font-family: inherit;
+            font-weight: bold;
+            line-height: 1;
+            cursor: pointer;
+            box-shadow: 0 3px 5px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+            transition: transform 0.06s, box-shadow 0.06s;
+        }
+        .rc button:focus { outline: none; }
+        .rc button:focus-visible { box-shadow: 0 0 0 2px var(--p-accent); }
+        .rc button.down {
+            transform: translateY(1px);
+            background: linear-gradient(165deg, var(--rc-key-lo), var(--rc-key-hi));
+            box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.6);
+        }
+        .rc .g { font-size: 18px; }                  /* the glyph */
+        .rc .t { font-size: 8.5px; color: var(--rc-label); letter-spacing: 0.5px; font-weight: 600; }
+
+        .rc-row { display: grid; gap: 12px; margin: 0 4px 14px; }
+        .rc-row.three { grid-template-columns: repeat(3, 1fr); }
+        .rc-row.two { grid-template-columns: repeat(2, 1fr); gap: 22px; }
+        .rc-row.four { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+        .rc-pill { height: 38px; border-radius: 19px; }
+        .rc-pill.short { height: 30px; border-radius: 15px; }
+
+        /* Volume, the D-pad and channel, as on the U2: volume keys on the
+           left, channel keys on the right, the ring in the middle. */
+        .rc-nav {
+            display: grid;
+            grid-template-columns: 52px 1fr 52px;
+            align-items: center;
+            margin: 6px 0 16px;
+        }
+        .rc-side { display: flex; flex-direction: column; gap: 70px; align-items: center; }
+        .rc-side button { width: 48px; height: 48px; border-radius: 50%; }
+        .rc-ring {
+            position: relative;
+            justify-self: center;
+            width: 168px;
+            height: 168px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 50% 40%, #303643, #1b1f27);
+            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        }
+        .rc-ring button.arrow {
+            position: absolute;
+            width: 52px;
+            height: 52px;
+            border: none;
+            border-radius: 50%;
+            background: transparent;
+            box-shadow: none;
+        }
+        .rc-ring button.arrow.down { background: rgba(255, 255, 255, 0.08); transform: none; }
+        .rc-ring .up    { top: 4px;    left: 58px; }
+        .rc-ring .dn    { bottom: 4px; left: 58px; }
+        .rc-ring .lt    { left: 4px;   top: 58px; }
+        .rc-ring .rt    { right: 4px;  top: 58px; }
+        .rc-ring .ok {
+            position: absolute;
+            top: 46px;
+            left: 46px;
+            width: 76px;
+            height: 76px;
+            border-radius: 50%;
+            font-size: 17px;
+        }
+
+        .rc-wide { height: 40px; border-radius: 12px; }
+
+        /* Subtitles on: the CC key lights up. */
+        .rc button.lit { border-color: var(--p-success); color: var(--p-success);
+                         box-shadow: 0 0 8px rgba(74, 222, 128, 0.35); }
+
+        /* The four colour keys tune channels 2-5 (the U2 contract's q g y b). */
+        .rc-colour { flex-direction: row !important; gap: 4px !important; }
+        .rc-colour .g { font-size: 13px; }
+
+        .rc-digits { grid-template-columns: repeat(3, 1fr); gap: 10px 14px; margin-top: 4px; }
+        .rc-digits button { height: 42px; border-radius: 12px; font-size: 19px; }
+        .rc-digits button .t { font-size: 8px; }
+
+        @media (max-width: 360px) {
+            .rc { padding: 16px 12px 22px; }
+            .rc-ring { width: 150px; height: 150px; }
+            .rc-ring .up, .rc-ring .dn { left: 49px; }
+            .rc-ring .lt, .rc-ring .rt { top: 49px; }
+            .rc-ring .ok { top: 39px; left: 39px; width: 72px; height: 72px; }
+            .rc-side { gap: 56px; }
+        }
+
+        /* ---------- Adult PIN dialog ---------- */
+        #adult-pin-modal {
+            display: none;
+            position: fixed; inset: 0;
+            background: rgba(0, 0, 0, 0.85);
+            z-index: 10000;
+            align-items: flex-start;
+            justify-content: center;
+            overflow-y: auto;
+            padding: 3em 1em;
+        }
+        #adult-pin-modal.visible { display: flex; }
+        #adult-pin-modal .modal-card {
+            background: var(--p-popover);
+            color: var(--p-text);
+            border: 2px solid var(--p-accent, #6c8cff);
+            border-radius: 6px;
+            width: 100%;
+            max-width: 380px;
+            padding: 1.4em 1.5em 1.5em;
+            box-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+            font-family: sans-serif;
+        }
+        #adult-pin-modal h3 {
+            margin: 0 0 0.6em 0;
+            color: var(--p-accent, #6c8cff);
+            font-size: 1.2em;
+        }
+        #adult-pin-modal p {
+            margin: 0.4em 0;
+            line-height: 1.4;
+            font-size: 0.92em;
+        }
+        #adult-pin-modal .code-field { margin: 0.8em 0 0.4em 0; }
+        #adult-pin-modal .code-field input {
+            width: 100%;
+            background: var(--p-bg);
+            color: var(--p-accent, #6c8cff);
+            border: 1px solid var(--p-border-strong);
+            padding: 0.7em;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 1.8em;
+            text-align: center;
+            letter-spacing: 0.6em;
+            box-sizing: border-box;
+        }
+        #adult-pin-modal .code-field input:focus {
+            outline: none;
+            border-color: var(--p-accent, #6c8cff);
+        }
+        #adult-pin-modal .modal-error {
+            color: var(--p-danger);
+            font-size: 0.85em;
+            min-height: 1.2em;
+            margin: 0.3em 0 0.8em 0;
+            text-align: center;
+        }
+        #adult-pin-modal .modal-actions {
+            display: flex; gap: 0.6em; margin-top: 0.6em;
+        }
+        #adult-pin-modal .modal-actions button {
+            flex: 1; padding: 0.7em 0.8em;
+            border-radius: 4px;
+            border: 1px solid var(--p-border-strong);
+            background: var(--p-surface-2);
+            color: var(--p-text);
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 0.95em;
+            font-weight: 600;
+        }
+        #adult-pin-modal #adult-pin-submit-btn:not(:disabled) {
+            background: var(--p-accent, #6c8cff);
+            border-color: var(--p-accent, #6c8cff);
+            color: var(--p-accent-fg, #fff);
+        }
+        #adult-pin-modal .modal-actions button:disabled {
+            opacity: 0.45; cursor: not-allowed;
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+    /* Krevon's phone remote: the SofaBaton U2, key for key. Each key sends
+       the request the U2's key reaches on the player that served this page
+       (/player/...); the player's status is read once a second for the
+       little screen. Volume, channel and the arrows repeat while held, as
+       the U2's do. */
+    (function () {
+        'use strict';
+
+        // cmd, glyph, small label, classes
+        const key = (cmd, glyph, label = '', cls = '') =>
+            `<button type="button" class="${cls}" data-cmd="${cmd}" aria-label="${label || glyph}">` +
+            `<span class="g">${glyph}</span>${label ? `<span class="t">${label}</span>` : ''}</button>`;
+        const colour = (n) =>
+            `<button type="button" class="rc-pill short rc-colour" data-cmd="ch${n}" aria-label="Channel ${n}">` +
+            `<span class="g">${n}</span><span class="t">CH</span></button>`;
+
+        const HANDSET = `
+        <div class="rc">
+            <div class="rc-screen">
+                <div class="rc-lcd" id="rc-lcd">Krevon</div>
+                <div class="rc-now" id="rc-now-1">&nbsp;</div>
+                <div class="rc-now dim" id="rc-now-2">&nbsp;</div>
+                <div class="rc-now dim" id="rc-now-3"></div>
+            </div>
+            <div class="rc-row three">
+                ${key('menu', '☰', 'MENU', 'rc-pill')}
+                ${key('home', '⌂', 'GUIDE', 'rc-pill')}
+                ${key('info', 'ⓘ', 'INFO', 'rc-pill')}
+            </div>
+            <div class="rc-nav">
+                <div class="rc-side">
+                    ${key('volumeUp', '+', 'VOL')}
+                    ${key('volumeDown', '−', 'VOL')}
+                </div>
+                <div class="rc-ring">
+                    ${key('up', '▲', '', 'arrow up')}
+                    ${key('left', '◀', '', 'arrow lt')}
+                    ${key('ok', 'OK', '', 'ok')}
+                    ${key('right', '▶', '', 'arrow rt')}
+                    ${key('down', '▼', '', 'arrow dn')}
+                </div>
+                <div class="rc-side">
+                    ${key('channelUp', '︿', 'CH')}
+                    ${key('channelDown', '﹀', 'CH')}
+                </div>
+            </div>
+            <div class="rc-row two">
+                ${key('mute', '✕', 'MUTE', 'rc-wide')}
+                ${key('back', '↩', 'BACK', 'rc-wide')}
+            </div>
+            <div class="rc-row three">
+                ${key('rewind', '◀◀', '15 S', 'rc-pill')}
+                ${key('play', '▶', 'PLAY', 'rc-pill')}
+                ${key('forward', '▶▶', '15 S', 'rc-pill')}
+            </div>
+            <div class="rc-row three">
+                ${key('subtitles', '●', 'CC', 'rc-pill" id="rc-cc')}
+                ${key('pause', '❚❚', 'PAUSE', 'rc-pill')}
+                ${key('stop', '■', 'STOP', 'rc-pill')}
+            </div>
+            <div class="rc-row four">
+                ${colour(2)}${colour(3)}${colour(4)}${colour(5)}
+            </div>
+            <div class="rc-row rc-digits">
+                ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => key(String(n), n)).join('')}
+                ${key('prev', '−', 'LAST CH')}
+                ${key('0', '0')}
+                ${key('enter', 'E', 'TUNE')}
+            </div>
+        </div>
+        <!-- Adult PIN: shown while the player holds a tune to an adult
+             channel (adult_pin_prompt_active in /player/status). The PIN
+             can be typed here or on the TV. -->
+        <div id="adult-pin-modal" role="dialog" aria-modal="true">
+            <div class="modal-card">
+                <h3>Enter Adult PIN</h3>
+                <p id="adult-pin-channel-line" style="color:var(--p-text-muted)"></p>
+                <div class="code-field">
+                    <input type="password" id="adult-pin-input"
+                           inputmode="numeric" pattern="[0-9]*" maxlength="4"
+                           autocomplete="off" placeholder="----">
+                </div>
+                <div id="adult-pin-error" class="modal-error"></div>
+                <div class="modal-actions">
+                    <button type="button" id="adult-pin-cancel-btn">Cancel</button>
+                    <button type="button" id="adult-pin-submit-btn" disabled>Unlock</button>
+                </div>
+            </div>
+        </div>`;
+
+        const api = () => window.krevonApi;
+        const $ = id => document.getElementById(id);
+
+        // ---------- The little screen ----------
+        const screen = {
+            channel: '',            // what the player last reported
+            typed: '',              // digits typed, until the player tunes
+            holdUntil: 0,           // a key's message stays up until then
+            show(text, ms = 1500) {
+                $('rc-lcd').textContent = text;
+                this.holdUntil = Date.now() + ms;
+            },
+            idle() {
+                if (Date.now() < this.holdUntil) return;
+                $('rc-lcd').textContent = this.channel ? `CH ${this.channel}` : 'Krevon';
+            },
+        };
+
+        // ---------- What each key does ----------
+        // The same request the U2's key reaches (the player's routes for
+        // the U2 contract: digits buffered on the player, arrows / OK /
+        // Back as key presses into what is on screen). `repeat` is the
+        // interval while held; `says` is what the screen shows.
+        const GET = 'get', POST = 'post';
+        const KEYS = {
+            menu:        { m: POST, p: 'player/settings/toggle', says: 'MENU' },
+            home:        { m: POST, p: 'player/channels/guide', says: 'GUIDE' },
+            info:        { m: POST, p: 'player/info_banner', says: 'INFO' },
+            volumeUp:    { m: GET,  p: 'player/volume/up', repeat: 150, volume: true },
+            volumeDown:  { m: GET,  p: 'player/volume/down', repeat: 150, volume: true },
+            mute:        { m: GET,  p: 'player/volume/mute', says: 'MUTE' },
+            channelUp:   { m: GET,  p: 'player/channels/up', repeat: 800, says: 'CH ▲' },
+            channelDown: { m: GET,  p: 'player/channels/down', repeat: 800, says: 'CH ▼' },
+            up:          { m: POST, p: 'player/web_key/ArrowUp', repeat: 200 },
+            down:        { m: POST, p: 'player/web_key/ArrowDown', repeat: 200 },
+            left:        { m: POST, p: 'player/web_key/ArrowLeft', repeat: 200 },
+            right:       { m: POST, p: 'player/web_key/ArrowRight', repeat: 200 },
+            ok:          { m: POST, p: 'player/web_key/Enter', says: 'OK' },
+            back:        { m: POST, p: 'player/web_key/Escape', says: 'BACK' },
+            rewind:      { m: POST, p: 'player/playback/seek/-15', says: '◀◀ 15 S', seek: true },
+            forward:     { m: POST, p: 'player/playback/seek/15', says: '15 S ▶▶', seek: true },
+            play:        { m: POST, p: 'player/playback/toggle', pause: true },
+            pause:       { m: POST, p: 'player/playback/toggle', pause: true },
+            stop:        { m: POST, p: 'player/commands/stop', says: 'STOP' },
+            subtitles:   { m: GET,  p: 'player/subtitles/toggle', subtitles: true },
+            ch2:         { m: GET,  p: 'player/channels/2', says: 'CH 002' },
+            ch3:         { m: GET,  p: 'player/channels/3', says: 'CH 003' },
+            ch4:         { m: GET,  p: 'player/channels/4', says: 'CH 004' },
+            ch5:         { m: GET,  p: 'player/channels/5', says: 'CH 005' },
+            prev:        { m: POST, p: 'player/channels/prev_channel', says: 'LAST CH' },
+            enter:       { m: POST, p: 'player/channels/commit', commit: true },
+        };
+        for (let d = 0; d <= 9; d++) KEYS[String(d)] = { m: POST, p: `player/channels/digit/${d}`, digit: d };
+
+        async function send(cmd) {
+            const k = KEYS[cmd];
+            if (!k) return;
+            if (k.digit !== undefined) {
+                // The player keeps the digits and tunes 1.5 s after the
+                // last one (or at E); the screen echoes them meanwhile.
+                screen.typed = (screen.typed + k.digit).slice(-4);
+                screen.show(screen.typed, 1700);
+            } else if (k.commit) {
+                screen.show(screen.typed ? `${screen.typed} ⏎` : 'TUNE', 1200);
+                screen.typed = '';
+            } else if (k.says) {
+                screen.show(k.says);
+            }
+            try {
+                const r = await api()[k.m](k.p);
+                if (k.volume) screen.show((r && r.volume) || (cmd === 'volumeUp' ? 'VOL +' : 'VOL −'), 2000);
+                if (k.pause) screen.show(r && r.paused ? 'PAUSED' : 'PLAY');
+                if (k.seek && r && r.ok === false) screen.show('NO SEEK HERE');
+                if (k.subtitles) {
+                    const on = r && r.subtitles === 'on';
+                    $('rc-cc').classList.toggle('lit', on);
+                    screen.show(on ? 'CC ON' : 'CC OFF');
+                }
+            } catch (e) {
+                console.error(`Remote key ${cmd} failed:`, e);
+                screen.show(e && e.status === 404 ? 'NOT ON THIS TV' : 'ERROR', 2000);
+            }
+        }
+
+        // ---------- Pressing and holding ----------
+        // Pointer events, so a held key repeats and a tap is one press.
+        // A keyboard press on a focused key (Enter / Space) arrives as a
+        // click with no pointer: that counts as one press too.
+        const HOLD_DELAY = 400;
+        let held = null;
+        function release() {
+            if (!held) return;
+            clearTimeout(held.timer);
+            clearInterval(held.timer);
+            held.button.classList.remove('down');
+            held = null;
+        }
+        function wireKeys(root) {
+            root.querySelectorAll('.rc button[data-cmd]').forEach(b => {
+                b.addEventListener('pointerdown', e => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    release();
+                    const cmd = b.dataset.cmd;
+                    b.classList.add('down');
+                    held = { button: b, timer: null };
+                    send(cmd);
+                    const every = KEYS[cmd] && KEYS[cmd].repeat;
+                    if (every) {
+                        const mine = held;
+                        mine.timer = setTimeout(() => {
+                            if (held !== mine) return;
+                            mine.timer = setInterval(() => send(cmd), every);
+                        }, HOLD_DELAY);
+                    }
+                });
+                b.addEventListener('click', e => { if (e.detail === 0) send(b.dataset.cmd); });
+                b.addEventListener('contextmenu', e => e.preventDefault());
+            });
+            ['pointerup', 'pointercancel', 'blur'].forEach(t => window.addEventListener(t, release));
+            document.addEventListener('pointerleave', release);
+            document.addEventListener('visibilitychange', release);
+        }
+
+        // ---------- Reading the player ----------
+        const SUBTITLE_EVERY = 5;
+        let ticks = 0;
+        async function refresh() {
+            let st;
+            try {
+                st = await api().get('player/status');
+            } catch (e) {
+                $('rc-now-1').textContent = 'No answer from this TV';
+                $('rc-now-3').textContent = '';
+                $('rc-now-2').innerHTML = '&nbsp;';
+                return;
+            }
+            if (st.adult_pin_prompt_active) pinDialog.open(st.adult_pin_pending_channel || null);
+            else if (pinDialog.isOpen()) pinDialog.close();
+
+            if (st.channel_number > 0) screen.channel = String(st.channel_number).padStart(3, '0');
+            // The programme on now: the show (or movie), and the episode
+            // on a line of its own. The TV reports it through commercial
+            // breaks too; never a file name (2026-12-05).
+            const what = st.show_title || st.title || '';
+            let episode = '';
+            if (st.show_title && (st.episode_title || st.episode_number)) {
+                const se = (st.season_number && st.episode_number)
+                    ? `S${st.season_number}E${st.episode_number}` : '';
+                episode = [se, st.episode_title || ''].filter(Boolean).join(' · ');
+            }
+            $('rc-now-3').textContent = st.status === 'playing' ? episode : '';
+            const network = st.network_name || '';
+            if (st.status === 'playing') {
+                $('rc-now-1').textContent = network || what || 'Playing';
+                $('rc-now-2').textContent = what && what !== network ? what : ' ';
+            } else if (st.status === 'off_air') {
+                $('rc-now-1').textContent = network || 'Off the air';
+                $('rc-now-2').textContent = 'Off the air';
+            } else {
+                $('rc-now-1').textContent = st.status === 'stopped' ? 'Stopped' : (st.status || 'Unknown');
+                $('rc-now-2').innerHTML = '&nbsp;';
+            }
+            screen.idle();
+
+            if (ticks++ % SUBTITLE_EVERY === 0) {
+                try {
+                    const s = await api().get('player/subtitles/status');
+                    $('rc-cc').classList.toggle('lit', s.subtitles === 'on');
+                } catch (_) { /* no subtitles on this TV: CC stays dark */ }
+            }
+        }
+
+        // ---------- Adult PIN dialog ----------
+        const pinDialog = {
+            isOpen: () => $('adult-pin-modal').classList.contains('visible'),
+            open(channel) {
+                if (this.isOpen()) return;
+                const input = $('adult-pin-input');
+                input.value = '';
+                input.disabled = false;
+                $('adult-pin-error').textContent = '';
+                $('adult-pin-submit-btn').disabled = true;
+                $('adult-pin-channel-line').textContent = channel ? `Channel ${channel}` : '';
+                $('adult-pin-modal').classList.add('visible');
+                setTimeout(() => input.focus(), 30);
+            },
+            close() {
+                $('adult-pin-modal').classList.remove('visible');
+            },
+            async submit() {
+                const input = $('adult-pin-input');
+                const err = $('adult-pin-error');
+                const btn = $('adult-pin-submit-btn');
+                const pin = input.value;
+                if (!/^[0-9]{4}$/.test(pin)) {
+                    err.textContent = 'PIN must be exactly 4 digits.';
+                    return;
+                }
+                err.textContent = '';
+                btn.disabled = true;
+                btn.textContent = 'Checking…';
+                try {
+                    const resp = await fetch('/player/adult/pin', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ pin }),
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (resp.ok && data && data.ok === true) {
+                        // The player tunes; the next status read closes
+                        // the dialog anyway.
+                        btn.textContent = 'Unlocked';
+                        setTimeout(() => pinDialog.close(), 250);
+                    } else {
+                        err.textContent = (data && data.detail) || 'Wrong PIN.';
+                        input.value = '';
+                        btn.disabled = true;
+                        btn.textContent = 'Unlock';
+                        input.focus();
+                    }
+                } catch (e) {
+                    err.textContent = `Request failed: ${e.message || e}`;
+                    btn.disabled = false;
+                    btn.textContent = 'Unlock';
+                }
+            },
+            async cancel() {
+                try { await fetch('/player/adult/cancel', { method: 'POST' }); } catch (_) { /* player gone */ }
+                pinDialog.close();
+            },
+            wire() {
+                const input = $('adult-pin-input');
+                const btn = $('adult-pin-submit-btn');
+                const modal = $('adult-pin-modal');
+                input.addEventListener('input', () => {
+                    input.value = input.value.replace(/[^0-9]/g, '');
+                    btn.disabled = input.value.length !== 4;
+                    if (input.value.length === 4) pinDialog.submit();   // same as on the TV
+                });
+                input.addEventListener('keydown', e => {
+                    if (e.key === 'Enter' && !btn.disabled) { e.preventDefault(); pinDialog.submit(); }
+                });
+                btn.addEventListener('click', () => pinDialog.submit());
+                $('adult-pin-cancel-btn').addEventListener('click', () => pinDialog.cancel());
+                modal.addEventListener('click', e => { if (e.target === modal) pinDialog.cancel(); });
+                document.addEventListener('keydown', e => {
+                    if (e.key === 'Escape' && pinDialog.isOpen()) pinDialog.cancel();
+                });
+            },
+        };
+
+        // ---------- Fitting the screen ----------
+        // On the home screen the handset is scaled to the screen: as large
+        // as fits, never so large that the page scrolls. Measured at
+        // scale 1, then scaled; again when the phone turns.
+        function fitToScreen() {
+            const rc = document.querySelector('.rc');
+            if (!rc) return;
+            rc.style.zoom = '';
+            const cs = getComputedStyle(document.body);
+            const roomH = window.innerHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+            const roomW = window.innerWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            const scale = Math.min(roomH / rc.offsetHeight, roomW / rc.offsetWidth, 1.6);
+            rc.style.zoom = scale.toFixed(3);
+        }
+        const fromHomeScreen = () =>
+            window.navigator.standalone === true ||
+            window.matchMedia('(display-mode: standalone)').matches ||
+            window.matchMedia('(display-mode: fullscreen)').matches;
+        const HOWTO = `<p class="rc-howto">To put this remote on your phone: open this page
+            in Safari and tap Share, then Add to Home Screen (on Android, in Chrome's
+            menu, Add to Home screen). It then opens on its own, sized to the screen.</p>`;
+
+        // ---------- Start ----------
+        document.addEventListener('DOMContentLoaded', async () => {
+            window.krevonCommon.initTheme();
+            const mode = new URLSearchParams(location.search);
+            if (mode.get('embed') === '1') {
+                // The bare handset without the portal around it.
+                document.body.innerHTML = HANDSET;
+                document.body.classList.add('rc-embedded');
+            } else if (mode.get('app') === '1' || fromHomeScreen()) {
+                document.documentElement.classList.add('rc-app');
+                document.body.classList.add('rc-app');
+                document.body.innerHTML = HANDSET;
+                fitToScreen();
+                window.addEventListener('resize', fitToScreen);
+                window.addEventListener('orientationchange', () => setTimeout(fitToScreen, 250));
+            } else {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout('', HANDSET + HOWTO);
+            }
+            wireKeys(document);
+            pinDialog.wire();
+            refresh();
+            const poller = setInterval(refresh, 1000);
+            window.addEventListener('beforeunload', () => clearInterval(poller));
+        });
+    })();
+    </script>
+</body>
+</html>

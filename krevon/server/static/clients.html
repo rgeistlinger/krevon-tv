@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Clients - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .clients-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1em;
+            color: var(--p-text);
+        }
+        .clients-meta {
+            color: var(--p-text-muted);
+            font-size: 0.9em;
+        }
+        .clients-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+            gap: 1em;
+        }
+        .player-card {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-left-width: 4px;
+            border-radius: 6px;
+            padding: 1em 1.2em;
+            color: var(--p-text);
+            transition: border-color .2s;
+        }
+        .player-card.health-green   { border-left-color: #3fb950; }
+        .player-card.health-yellow  { border-left-color: #ff9357; }
+        .player-card.health-down,
+        .player-card.health-error   { border-left-color: #f85149; }
+        .player-name {
+            font-size: 1.15em;
+            font-weight: 600;
+            margin: 0 0 0.1em;
+        }
+        .player-addr {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+            margin-bottom: 0.6em;
+        }
+        .player-addr .role-tag,
+        .player-addr .platform-tag { /* AZURE de-pill: quiet colored text */
+            display: inline-block;
+            color: var(--p-text-muted);
+            font-weight: 600;
+            margin-right: 0.4em;
+            font-size: 0.85em;
+        }
+        .player-addr .platform-tag.mac   { color: #79b8ff; }
+        .player-addr .platform-tag.linux { color: #ff9357; } /* was yellow — NO yellow rule */
+        .player-status {
+            font-size: 0.92em;
+            margin: 0.1em 0;
+        }
+        .player-status .label {
+            color: var(--p-text-muted);
+            display: inline-block;
+            min-width: 100px;
+        }
+        .player-notes {
+            margin-top: 0.5em;
+            padding: 0.4em 0.6em;
+            background: var(--p-bg);
+            border-left: 2px solid var(--p-border-strong, var(--p-border));
+            font-size: 0.85em;
+            color: var(--p-text-muted);
+            font-style: italic;
+            white-space: pre-wrap;
+        }
+        .health-pill { /* AZURE de-pill: dot+word */
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5em;
+            padding: 0;
+            font-size: 0.78em;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        .health-pill::before {
+            content: '';
+            width: 7px; height: 7px;
+            border-radius: 50%;
+            background: currentColor;
+            flex-shrink: 0;
+        }
+        .health-pill.health-green   { color: var(--p-success); }
+        .health-pill.health-yellow  { color: #ff9357; }
+        .health-pill.health-down,
+        .health-pill.health-error   { color: #ffa198; }
+        .health-reason {
+            color: var(--p-text-muted);
+            font-size: 0.82em;
+            font-style: italic;
+            margin-top: 0.4em;
+        }
+        .player-actions {
+            margin-top: 0.7em;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.4em;
+            align-items: center;
+        }
+        .targets-card {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            padding: 1.2em;
+            margin-top: 2em;
+            color: var(--p-text);
+        }
+        .targets-card h2 { margin-top: 0; }
+        .targets-card table { width: 100%; border-collapse: collapse; margin-bottom: 1em; }
+        /* Paired TVs folds: click its title; remembered (2026-11-30). */
+        #pairedPlayersCard > h2 { cursor: pointer; user-select: none; }
+        #pairedPlayersCard .pp-chev { display: inline-block; width: 1em; margin-right: 0.35em; opacity: 0.6;
+            transition: transform 0.15s ease; transform: rotate(90deg); }
+        #pairedPlayersCard.collapsed .pp-chev { transform: rotate(0deg); }
+        #pairedPlayersCard.collapsed > :not(h2) { display: none !important; }
+        #pairedPlayersCard.collapsed > h2 { margin-bottom: 0 !important; }
+        #pairedPlayersCount { font-weight: normal; color: var(--p-text-muted, #9aa); font-size: 0.7em; margin-left: 0.4em; }
+        .targets-card th, .targets-card td {
+            padding: 0.4em 0.6em; text-align: left;
+            border-bottom: 1px solid var(--p-border);
+            vertical-align: top;
+        }
+        .targets-card input[type=text],
+        .targets-card select,
+        .targets-card textarea {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.3em 0.5em; width: 100%;
+            box-sizing: border-box;
+            font-family: inherit;
+        }
+        .targets-card textarea {
+            min-height: 2.4em;
+            resize: vertical;
+        }
+        .targets-card .danger-btn {
+            background: #2e1a1a; color: #ffa198;
+            border: 1px solid #f85149; border-radius: 4px;
+            padding: 0.2em 0.6em; cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <script>window.Krevon_NAV = 'clients';</script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+        let currentTargets = [];
+
+        document.addEventListener('DOMContentLoaded', async function () {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <nav class="p-subnav" aria-label="Server sections">
+            <a href="/static/clients.html" data-cap="system.clients" class="p-subnav-link active">Health</a>
+            <a href="/static/users.html" class="p-subnav-link krevon-admin-only" style="display:none">Users</a>
+            <a href="/static/features.html" data-cap="system.features" class="p-subnav-link">Features</a>
+            <a href="/static/api_keys.html" data-cap="system.features" class="p-subnav-link">API Keys</a>
+            <a href="/static/backups.html" data-cap="system.backups" class="p-subnav-link">Backups</a>
+            <a href="/static/logs.html" data-cap="system.logs" class="p-subnav-link">Logs</a>
+        </nav>
+        <div class="p-page-title">
+                    <div>
+                        <h1>Clients</h1>
+                        <p class="desc">The TVs that play from this server.</p>
+                    </div>
+                </div>
+                <p style="color:var(--p-text-muted);">
+                    A new TV shows a code on its screen and appears under <strong>TVs waiting to
+                    pair</strong>: check the code and click <strong>Approve</strong>. Below are the TVs
+                    already paired, what each is playing and when it last synced. The page refreshes
+                    every 15 seconds.
+                </p>
+
+                <div id="banner" class="banner" style="display:none;"></div>
+
+                <!-- Pairing: TVs must be approved here before they may
+                     download the database, configs or the library key. -->
+                <div id="pairingRequestsCard" class="targets-card" style="display:none; margin-bottom:1.2em; border-color: var(--p-accent, #7c9cff);">
+                    <h2 style="margin-bottom:0.3em;">TVs waiting to pair</h2>
+                    <p style="color:var(--p-text-muted,#9aa); margin:0 0 0.8em 0;">
+                        Approve a TV only if the code below is the one on its screen.
+                    </p>
+                    <div id="pairingRequests"></div>
+                </div>
+                <div id="pairedPlayersCard" class="targets-card" style="margin-bottom:1.2em;">
+                    <h2 id="pairedPlayersHead" style="margin-bottom:0.3em;" role="button" tabindex="0" aria-expanded="true"><span class="pp-chev" aria-hidden="true">›</span>Paired TVs<span id="pairedPlayersCount"></span></h2>
+                    <p id="pairedPlayersHelp" style="color:var(--p-text-muted,#9aa); margin:0 0 0.8em 0;"></p>
+                    <table class="targets-table" style="width:100%;">
+                        <thead><tr><th>Name</th><th>Type</th><th>Paired</th><th>Last seen</th><th></th></tr></thead>
+                        <tbody id="pairedPlayersBody"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+                    </table>
+                </div>
+
+                <div id="resourcesCard" class="targets-card" style="margin-bottom:1.2em;">
+                    <h2 style="margin-bottom:0.6em;">Server resources
+                        <span id="resLoadHdr" style="font-weight:normal;color:var(--p-text-muted,#9aa);font-size:0.55em;margin-left:0.5em;letter-spacing:0.02em;">load —</span></h2>
+                    <div style="display:flex;flex-wrap:wrap;gap:1.6em;align-items:flex-start;">
+                        <div style="flex:1;min-width:220px;">
+                            <div style="display:flex;justify-content:space-between;font-size:0.85em;margin-bottom:0.3em;">
+                                <span>CPU</span><span id="resCpuVal" style="color:var(--p-text-muted,#9aa);">—</span>
+                            </div>
+                            <div style="height:11px;border-radius:6px;background:rgba(255,255,255,0.10);overflow:hidden;">
+                                <div id="resCpuBar" style="height:100%;width:0%;background:#4ea1ff;transition:width .6s ease,background .6s ease;"></div>
+                            </div>
+                        </div>
+                        <div style="flex:1;min-width:220px;">
+                            <div style="display:flex;justify-content:space-between;font-size:0.85em;margin-bottom:0.3em;">
+                                <span>RAM</span><span id="resMemVal" style="color:var(--p-text-muted,#9aa);">—</span>
+                            </div>
+                            <div style="height:11px;border-radius:6px;background:rgba(255,255,255,0.10);overflow:hidden;">
+                                <div id="resMemBar" style="height:100%;width:0%;background:#5fd38a;transition:width .6s ease,background .6s ease;"></div>
+                            </div>
+                        </div>
+                        <div id="resGpuWrap" style="flex:1;min-width:240px;display:none;">
+                            <div style="display:flex;justify-content:space-between;font-size:0.85em;margin-bottom:0.3em;">
+                                <span>GPU <span id="resGpuName" style="color:var(--p-text-muted,#9aa);font-size:0.8em;"></span></span><span id="resGpuVal" style="color:var(--p-text-muted,#9aa);">—</span>
+                            </div>
+                            <div style="height:11px;border-radius:6px;background:rgba(255,255,255,0.10);overflow:hidden;">
+                                <div id="resGpuBar" style="height:100%;width:0%;background:#b07fff;transition:width .6s ease,background .6s ease;"></div>
+                            </div>
+                        </div>
+                        <div id="resVramWrap" style="flex:1;min-width:220px;display:none;">
+                            <div style="display:flex;justify-content:space-between;font-size:0.85em;margin-bottom:0.3em;">
+                                <span>VRAM</span><span id="resVramVal" style="color:var(--p-text-muted,#9aa);">—</span>
+                            </div>
+                            <div style="height:11px;border-radius:6px;background:rgba(255,255,255,0.10);overflow:hidden;">
+                                <div id="resVramBar" style="height:100%;width:0%;background:#ff8fce;transition:width .6s ease,background .6s ease;"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="clients-toolbar">
+                    <span id="clientsMeta" class="clients-meta">Loading…</span>
+                    <button class="p-btn p-btn-primary" onclick="refreshNow(this)">Refresh now</button>
+                </div>
+
+                <div id="clientsGrid" class="clients-grid">
+                    <div class="empty">Loading…</div>
+                </div>
+
+                <div id="connectedClientsSection" style="display:none; margin-top:1.5em;">
+                    <h2 style="margin-bottom:0.3em;">Connected clients</h2>
+                    <p class="help" style="color:var(--p-text-muted); margin-top:0; margin-bottom:0.8em;">
+                        Players that have hit this server recently. Auto-detected — no setup needed.
+                        Push commands to any of them (Sync, Restart, etc.) without needing the player
+                        on your LAN.
+                    </p>
+                    <div id="connectedClientsGrid" class="clients-grid"></div>
+                </div>
+
+                <div class="targets-card">
+                    <h2>Persistent client list</h2>
+                    <p style="color:var(--p-text-muted);">
+                        Clients added here are always shown — even when offline (so you can see they're down).
+                        Boxes that have synced recently appear automatically; this list is only needed for
+                        "always show me this box," boxes that haven't synced yet, or to attach a friendly
+                        name + platform tag + notes to a box.
+                    </p>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:18%;">Name</th>
+                                <th style="width:22%;">IP / hostname</th>
+                                <th style="width:14%;">Platform</th>
+                                <th>Notes</th>
+                                <th style="width:6em;"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="targetsBody"><tr><td colspan="5" class="empty">Loading…</td></tr></tbody>
+                    </table>
+                    <button class="p-btn p-btn-outline" onclick="addTarget()">+ Add row</button>
+                    <button id="clients-save-btn" class="p-btn p-btn-primary" onclick="saveTargets()" style="margin-left:0.5em;">Save</button>
+                </div>
+            `;
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('Clients', content);
+            setupPairedFold();
+
+            loadClients();
+            loadTargets();
+            loadResources();
+            // CPU% is delta-based — a quick second sample makes the first real
+            // reading show up in ~1.5s instead of waiting a whole poll cycle.
+            setTimeout(loadResources, 1500);
+            // Auto-refresh every 15s, but skip when tab is hidden — saves
+            // master cycles for backgrounded admin tabs nobody's watching.
+            setInterval(() => {
+                if (!document.hidden) loadClients();
+            }, 15000);
+            // Pairing: a TV is sitting on a "waiting" screen, so look often.
+            loadPairing();
+            setInterval(() => {
+                if (!document.hidden) loadPairing();
+            }, 5000);
+            // Live server-resources poll (lightweight endpoint) every 4s.
+            setInterval(() => {
+                if (!document.hidden) loadResources();
+            }, 4000);
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) loadClients();
+            });
+        });
+
+        // ---------- Pairing ----------
+        // The Paired TVs card folds and unfolds on its title, and stays the
+        // way it was left (2026-11-30: "can we collapse the paired TV's list").
+        const PAIRED_FOLD_KEY = 'krevon.clients.pairedCollapsed';
+        function setupPairedFold() {
+            const card = document.getElementById('pairedPlayersCard');
+            const head = document.getElementById('pairedPlayersHead');
+            if (!card || !head) return;
+            const apply = (collapsed) => {
+                card.classList.toggle('collapsed', collapsed);
+                head.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            };
+            let saved = null;
+            try { saved = localStorage.getItem(PAIRED_FOLD_KEY); } catch (e) { /* private mode */ }
+            apply(saved === '1');
+            const toggle = () => {
+                const collapsed = !card.classList.contains('collapsed');
+                apply(collapsed);
+                try { localStorage.setItem(PAIRED_FOLD_KEY, collapsed ? '1' : '0'); } catch (e) { /* private mode */ }
+            };
+            head.addEventListener('click', toggle);
+            head.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); }
+            });
+        }
+
+        function pairingWhen(ts) {
+            if (!ts) return '—';
+            const d = new Date(ts * 1000);
+            return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+        }
+
+        async function loadPairing() {
+            try {
+                const [rq, pl] = await Promise.all([
+                    window.krevonApi.get('system/pairing/requests'),
+                    window.krevonApi.get('system/pairing/players'),
+                ]);
+                renderPairing((rq && rq.requests) || [], (pl && pl.players) || [], !pl || pl.required !== false);
+            } catch (err) {
+                // Not an admin (403) or an older server: leave the section empty.
+                document.getElementById('pairingRequestsCard').style.display = 'none';
+                document.getElementById('pairedPlayersBody').innerHTML =
+                    '<tr><td colspan="5" class="empty">Only an admin can see paired TVs.</td></tr>';
+            }
+        }
+
+        function renderPairing(requests, players, required) {
+            const card = document.getElementById('pairingRequestsCard');
+            const box = document.getElementById('pairingRequests');
+            card.style.display = requests.length ? '' : 'none';
+            box.innerHTML = requests.map(r => `
+                <div style="display:flex; align-items:center; gap:1em; flex-wrap:wrap; padding:0.6em 0; border-top:1px solid var(--p-border,#2a2f3a);">
+                    <div style="font-size:1.9em; font-weight:700; letter-spacing:0.12em; color:var(--p-accent,#7c9cff); min-width:4.2em;">${escapeHTML(r.code)}</div>
+                    <div style="flex:1; min-width:12em;">
+                        <div style="font-weight:600;">${escapeHTML(r.name)}</div>
+                        <div style="color:var(--p-text-muted,#9aa); font-size:0.9em;">${escapeHTML(r.platform || 'TV')} · ${escapeHTML(r.ip || 'unknown address')}</div>
+                    </div>
+                    <button class="p-btn p-btn-primary" data-pair-approve="${escapeHTML(r.request_id)}">Approve</button>
+                    <button class="p-btn p-btn-outline" data-pair-deny="${escapeHTML(r.request_id)}">Deny</button>
+                </div>`).join('');
+            box.querySelectorAll('[data-pair-approve]').forEach(b =>
+                b.addEventListener('click', () => pairingAct(`system/pairing/requests/${encodeURIComponent(b.dataset.pairApprove)}/approve`, 'TV paired.')));
+            box.querySelectorAll('[data-pair-deny]').forEach(b =>
+                b.addEventListener('click', () => pairingAct(`system/pairing/requests/${encodeURIComponent(b.dataset.pairDeny)}/deny`, 'Request denied.')));
+
+            document.getElementById('pairedPlayersHelp').textContent = required
+                ? 'Only these TVs can download the schedule database, the station settings and the key to the media library. A new TV shows a code on its screen and appears above for approval.'
+                : 'Pairing is not enforced yet (require_paired_players is off in main_config.json) — unpaired TVs still work. Pair every TV, then turn it on.';
+            document.getElementById('pairedPlayersCount').textContent = `(${players.length})`;
+            const body = document.getElementById('pairedPlayersBody');
+            if (!players.length) {
+                body.innerHTML = '<tr><td colspan="5" class="empty">No TVs are paired yet.</td></tr>';
+                return;
+            }
+            body.innerHTML = players.map(p => `
+                <tr>
+                    <td>${escapeHTML(p.name)}</td>
+                    <td>${escapeHTML(p.platform || '—')}</td>
+                    <td>${escapeHTML(pairingWhen(p.created))}${p.approved_by ? ' · ' + escapeHTML(p.approved_by) : ''}</td>
+                    <td>${escapeHTML(pairingWhen(p.last_seen))}${p.last_ip ? ' · ' + escapeHTML(p.last_ip) : ''}</td>
+                    <td style="text-align:right;"><button class="p-btn p-btn-danger" data-pair-revoke="${escapeHTML(p.id)}" data-pair-name="${escapeHTML(p.name)}">Unpair</button></td>
+                </tr>`).join('');
+            body.querySelectorAll('[data-pair-revoke]').forEach(b =>
+                b.addEventListener('click', async () => {
+                    if (!confirm(`Unpair “${b.dataset.pairName}”? It stops syncing and playing from this server until it is approved again.`)) return;
+                    try {
+                        await window.krevonApi.delete(`system/pairing/players/${encodeURIComponent(b.dataset.pairRevoke)}`);
+                        showBanner('TV unpaired.', 'success');
+                    } catch (err) {
+                        showBanner('Unpair failed: ' + (err.detail || err.message), 'error');
+                    }
+                    loadPairing();
+                }));
+        }
+
+        async function pairingAct(path, okMsg) {
+            try {
+                await window.krevonApi.post(path, {});
+                showBanner(okMsg, 'success');
+            } catch (err) {
+                showBanner('Failed: ' + (err.detail || err.message), 'error');
+            }
+            loadPairing();
+            setTimeout(loadClients, 4000);
+        }
+
+        async function loadClients() {
+            try {
+                const res = await fetch('/system/clients');
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                renderClients(await res.json());
+            } catch (err) {
+                document.getElementById('clientsGrid').innerHTML =
+                    `<div class="empty">Failed to load clients: ${escapeHTML(err.message)}</div>`;
+            }
+        }
+
+        // Live server (master host) CPU / RAM / load — polls /system/resources.
+        async function loadResources() {
+            try {
+                const res = await fetch('/system/resources', { cache: 'no-store' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const d = await res.json();
+
+                const pick = (v, warn, bad) => v > bad ? '#ff5f5f' : (v > warn ? '#ffb14e' : null);
+
+                // CPU
+                const cpuVal = document.getElementById('resCpuVal');
+                const cpuBar = document.getElementById('resCpuBar');
+                const cpuTemp = (d.cpu_temp_c != null) ? ` · ${d.cpu_temp_c.toFixed(0)}°C` : '';
+                if (d.cpu_percent === null || d.cpu_percent === undefined) {
+                    cpuVal.textContent = '… sampling' + cpuTemp;
+                } else {
+                    cpuVal.textContent = d.cpu_percent.toFixed(1) + '%' +
+                        (d.cpu_count ? ` · ${d.cpu_count} cores` : '') + cpuTemp;
+                    cpuBar.style.width = Math.min(100, d.cpu_percent) + '%';
+                    cpuBar.style.background = pick(d.cpu_percent, 70, 90) || '#4ea1ff';
+                }
+
+                // RAM
+                const m = d.mem || {};
+                const memVal = document.getElementById('resMemVal');
+                const memBar = document.getElementById('resMemBar');
+                if (m.error || m.used_percent == null) {
+                    memVal.textContent = 'unavailable';
+                } else {
+                    memVal.textContent = `${m.used_gb} / ${m.total_gb} GB (${m.used_percent}%)`;
+                    memBar.style.width = Math.min(100, m.used_percent) + '%';
+                    memBar.style.background = pick(m.used_percent, 75, 90) || '#5fd38a';
+                }
+
+                // Load avg
+                const l = d.load || {};
+                const loadHdr = document.getElementById('resLoadHdr');
+                loadHdr.textContent = l.error
+                    ? 'load —'
+                    : `load ${l['1m'].toFixed(2)} · ${l['5m'].toFixed(2)} · ${l['15m'].toFixed(2)}  (1·5·15m)`;
+
+                // GPU — only rendered when the host actually has one
+                const g = d.gpu;
+                const gpuWrap = document.getElementById('resGpuWrap');
+                const vramWrap = document.getElementById('resVramWrap');
+                if (g && g.gpu_util != null) {
+                    gpuWrap.style.display = '';
+                    document.getElementById('resGpuName').textContent =
+                        g.name ? '· ' + g.name.replace(/^NVIDIA\s+/, '') : '';
+                    const parts = [g.gpu_util.toFixed(0) + '%'];
+                    if (g.enc_util != null) parts.push('enc ' + g.enc_util.toFixed(0) + '%');
+                    if (g.temp_c != null) parts.push(g.temp_c.toFixed(0) + '°C');
+                    document.getElementById('resGpuVal').textContent = parts.join(' · ');
+                    const gb = document.getElementById('resGpuBar');
+                    gb.style.width = Math.min(100, g.gpu_util) + '%';
+                    gb.style.background = pick(g.gpu_util, 70, 90) || '#b07fff';
+                    if (g.mem_total_mb) {
+                        vramWrap.style.display = '';
+                        const vp = g.mem_used_mb / g.mem_total_mb * 100;
+                        document.getElementById('resVramVal').textContent =
+                            `${(g.mem_used_mb / 1024).toFixed(1)} / ${(g.mem_total_mb / 1024).toFixed(1)} GB`;
+                        const vb = document.getElementById('resVramBar');
+                        vb.style.width = Math.min(100, vp) + '%';
+                        vb.style.background = pick(vp, 80, 92) || '#ff8fce';
+                    }
+                } else {
+                    gpuWrap.style.display = 'none';
+                    vramWrap.style.display = 'none';
+                }
+            } catch (err) {
+                const cpuVal = document.getElementById('resCpuVal');
+                if (cpuVal) cpuVal.textContent = 'error';
+            }
+        }
+
+        function renderClients(data) {
+            const grid = document.getElementById('clientsGrid');
+            const meta = document.getElementById('clientsMeta');
+
+            if (data.note) {
+                meta.textContent = '';
+                grid.innerHTML = `<div class="banner banner-info">${escapeHTML(data.note)}</div>`;
+                return;
+            }
+
+            meta.textContent = `Last poll: ${data.last_poll_at || 'never'} · refresh every ${data.poll_interval_seconds || '?'}s`;
+
+            const players = data.players || [];
+            const inbound = data.connected_clients || [];
+
+            // Render curated targets in the main grid.
+            if (players.length) {
+                grid.innerHTML = players.map(renderCard).join('');
+            } else if (!inbound.length) {
+                grid.innerHTML = `<div class="empty">No clients known yet. Add one below or wait for a player to sync from this server.</div>`;
+            } else {
+                grid.innerHTML = '';
+            }
+
+            // Render auto-detected clients in their own section below.
+            // Lives in a separate container so its <h2> + help paragraph
+            // don't collide with the curated-cards grid layout.
+            const section = document.getElementById('connectedClientsSection');
+            const inboundGrid = document.getElementById('connectedClientsGrid');
+            if (inbound.length) {
+                section.style.display = '';
+                inboundGrid.innerHTML = inbound.map(renderInboundCard).join('');
+            } else {
+                section.style.display = 'none';
+                inboundGrid.innerHTML = '';
+            }
+        }
+
+        function renderInboundCard(c) {
+            const label = c.hostname || c.ip || '?';
+            const ageSec = c.last_seen_ts ? Math.max(0, Math.floor((Date.now()/1000) - c.last_seen_ts)) : null;
+            const age = ageSec === null ? '—'
+                      : ageSec < 60 ? `${ageSec}s ago`
+                      : ageSec < 3600 ? `${Math.floor(ageSec/60)} min ago`
+                      : `${Math.floor(ageSec/3600)} hr ago`;
+            const ua = (c.user_agent || '').replace(/^(Krevon-Player|KrevonPlayer)\S*\s*/, '').trim();
+            const platform = /macOS|Mac/i.test(c.user_agent || '') ? 'mac'
+                           : /linux/i.test(c.user_agent || '') ? 'linux'
+                           : '';
+            const platformTag = platform
+                ? `<span class="platform-tag ${escapeHTML(platform)}">${platform === 'mac' ? 'Mac' : 'Linux'}</span>`
+                : '';
+
+            // Sync Now button requires a stable hostname — without
+            // one we can only target by IP, which the player can't
+            // match against its poll request. Disable in that case.
+            const targetHost = c.hostname || '';
+            const syncBtn = targetHost
+                ? `<button type="button" class="p-btn p-btn-outline"
+                           data-target-host="${escapeHTML(targetHost)}"
+                           onclick="window.krevonClients.queueCommand(this, 'sync_from_master')">Sync Now</button>`
+                : `<button type="button" class="p-btn p-btn-outline" disabled
+                           title="No hostname header from this player — can't target by IP alone. Upgrade the player so it sends X-Krevon-Player-Host on master requests.">Sync Now</button>`;
+
+            // Render the most recent command status so the operator
+            // sees ✓ / ✗ / running… feedback on the card without
+            // poking a separate endpoint. The recent_commands list
+            // is embedded on each connected_clients entry server-side.
+            const recent = (c.recent_commands || []).find(x => x.command === 'sync_from_master');
+            let recentBlock = '';
+            if (recent) {
+                const ts = recent.finished_at_ts || recent.queued_at_ts;
+                const recentAge = ts ? Math.max(0, Math.floor(Date.now()/1000 - ts)) : null;
+                const recentAgeStr = recentAge === null ? ''
+                                   : recentAge < 60 ? `${recentAge}s ago`
+                                   : recentAge < 3600 ? `${Math.floor(recentAge/60)} min ago`
+                                   : `${Math.floor(recentAge/3600)} hr ago`;
+                if (recent.status === 'done') {
+                    recentBlock = `<div class="player-status"><span class="label">Last sync:</span> <span style="color:var(--p-success);">✓ ${recentAgeStr}</span></div>`;
+                } else if (recent.status === 'error') {
+                    recentBlock = `<div class="player-status"><span class="label">Last sync:</span> <span style="color:#f85149;" title="${escapeHTML(recent.error || '')}">✗ ${recentAgeStr}</span></div>`;
+                } else if (recent.status === 'claimed') {
+                    recentBlock = `<div class="player-status"><span class="label">Last sync:</span> <span style="color:#ff9357;">running…</span></div>`;
+                } else {
+                    recentBlock = `<div class="player-status"><span class="label">Last sync:</span> <span style="color:var(--p-text-muted);">queued, awaiting player…</span></div>`;
+                }
+            }
+
+            return `
+                <div class="player-card health-green">
+                    <h3 class="player-name">${escapeHTML(label)}
+                        <span class="health-pill health-green">connected</span>
+                    </h3>
+                    <div class="player-addr">
+                        ${platformTag}<span style="color:var(--p-text-muted);">${escapeHTML(c.ip || '—')}</span>
+                    </div>
+                    <div class="player-status"><span class="label">Last seen:</span> ${age}</div>
+                    ${recentBlock}
+                    <div class="player-status"><span class="label">Last request:</span> <code style="font-size:0.85em;">${escapeHTML(c.last_path || '—')}</code></div>
+                    ${ua ? `<div class="player-status"><span class="label">Agent:</span> <span style="color:var(--p-text-muted);">${escapeHTML(ua)}</span></div>` : ''}
+                    <div class="player-actions" style="margin-top:0.7em; display:flex; gap:0.4em; align-items:center;">
+                        ${syncBtn}
+                        <span class="player-action-msg" style="font-size:0.85em; color:var(--p-text-muted);"></span>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Operator → player command. Enqueues at master; player
+        // picks it up on its next poll (~5s cadence) and reports
+        // back. UI status updates flow through the next
+        // /system/clients refresh.
+        window.krevonClients = window.krevonClients || {};
+        window.krevonClients.queueCommand = async function(btn, command) {
+            const host = btn.getAttribute('data-target-host');
+            const msgEl = btn.parentElement.querySelector('.player-action-msg');
+            if (!host) return;
+            btn.disabled = true;
+            const origLabel = btn.textContent;
+            btn.textContent = command === 'sync_from_master' ? 'Queuing sync…' : 'Queuing…';
+            if (msgEl) { msgEl.textContent = 'sending to ' + host + '…'; msgEl.style.color = '#8b949e'; }
+            try {
+                const r = await fetch(`/system/clients/${encodeURIComponent(host)}/cmd`, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({command, params: {}}),
+                });
+                if (!r.ok) {
+                    const err = await r.json().catch(() => ({}));
+                    throw new Error(err.detail || ('HTTP ' + r.status));
+                }
+                await r.json();
+                if (msgEl) { msgEl.textContent = 'queued — player picks up within ~5s'; msgEl.style.color = '#ff9357'; }
+                btn.textContent = 'Queued ✓';
+                // Force a refresh so the card transitions from
+                // "queued" → "running…" → "✓ done".
+                setTimeout(() => loadClients(), 1500);
+            } catch (e) {
+                if (msgEl) { msgEl.textContent = 'failed: ' + (e.message || e); msgEl.style.color = '#f85149'; }
+                btn.textContent = origLabel;
+                btn.disabled = false;
+            }
+        };
+
+        function renderCard(p) {
+            const health = p.health || 'down';
+            const name = p.name || p.ip;
+            const addr = p.port ? `${p.ip}:${p.port}` : p.ip;
+            const role = p.role || 'unknown';
+            const platform = (p.platform || '').toLowerCase();
+            const platformLabel = platform === 'mac' ? 'Mac'
+                                : platform === 'linux' ? 'Linux'
+                                : '';
+            const platformTag = platformLabel
+                ? `<span class="platform-tag ${escapeHTML(platform)}">${escapeHTML(platformLabel)}</span>`
+                : '';
+            const playing = p.currently_playing
+                ? escapeHTML(p.currently_playing)
+                : '<span style="color:var(--p-text-faint);">— nothing —</span>';
+            const lastSync = formatLastSync(p.last_synced);
+            const drift = p.drift_seconds === null || p.drift_seconds === undefined ? '—' : formatDrift(p.drift_seconds);
+            const disk = (p.disk_percent_used === null || p.disk_percent_used === undefined) ? '—' : `${Math.round(p.disk_percent_used)}%`;
+            const uptime = p.uptime_seconds ? formatUptime(p.uptime_seconds) : '—';
+            const version = p.version || '—';
+
+            const portAttr = p.port ? `data-port="${escapeHTML(String(p.port))}"` : '';
+
+            // Open Controllers deep-link — only useful when we have a port
+            // to reach the player's portal. We surface it for any platform;
+            // the controllers page handles "no controllers connected"
+            // gracefully so it's not Mac-only.
+            const controllersBtn = p.port
+                ? `<a class="p-btn p-btn-outline" href="http://${escapeHTML(addr)}/static/controllers.html" target="_blank" rel="noopener" title="Open this client's Controllers admin page in a new tab">Controllers</a>`
+                : '';
+
+            const notes = (p.notes || '').trim();
+            const notesBlock = notes ? `<div class="player-notes">${escapeHTML(notes)}</div>` : '';
+
+            return `
+                <div class="player-card health-${escapeHTML(health)}">
+                    <h3 class="player-name">${escapeHTML(name)}
+                        <span class="health-pill health-${escapeHTML(health)}">${escapeHTML(health)}</span>
+                    </h3>
+                    <div class="player-addr">
+                        <span class="role-tag">${escapeHTML(role)}</span>${platformTag}<a href="http://${escapeHTML(addr)}/" target="_blank" rel="noopener" style="color:inherit; text-decoration:none;" title="Open ${escapeHTML(addr)} in a new tab">${escapeHTML(addr)}</a>
+                    </div>
+                    <div class="player-status"><span class="label">Now playing:</span> ${playing}</div>
+                    <div class="player-status"><span class="label">Last sync:</span> ${escapeHTML(lastSync)}</div>
+                    <div class="player-status"><span class="label">DB drift:</span> ${escapeHTML(drift)}</div>
+                    <div class="player-status"><span class="label">Disk:</span> ${escapeHTML(disk)}</div>
+                    <div class="player-status"><span class="label">Uptime:</span> ${escapeHTML(uptime)}</div>
+                    <div class="player-status"><span class="label">Version:</span> ${escapeHTML(version)}</div>
+                    ${p.health_reason ? `<div class="health-reason">${escapeHTML(p.health_reason)}</div>` : ''}
+                    ${notesBlock}
+                    <div class="player-actions">
+                        <button type="button" class="p-btn p-btn-outline" data-ip="${escapeHTML(p.ip)}" ${portAttr}
+                                onclick="window.krevonClients.syncPlayer(this)">Sync Now</button>
+                        ${controllersBtn}
+                        <span class="player-action-msg" style="margin-left:0.6em; font-size:0.85em; color:var(--p-text-muted);"></span>
+                    </div>
+                </div>
+            `;
+        }
+
+        window.krevonClients = window.krevonClients || {};
+        window.krevonClients.syncPlayer = async function (btn) {
+            const ip = btn.getAttribute('data-ip');
+            const port = btn.getAttribute('data-port');
+            const msgEl = btn.parentElement.querySelector('.player-action-msg');
+            if (!ip) return;
+            btn.disabled = true;
+            const origText = btn.textContent;
+            btn.textContent = 'Syncing…';
+            if (msgEl) { msgEl.textContent = 'syncing DB + configs from server (can take up to 60s)…'; msgEl.style.color = '#8b949e'; }
+            try {
+                const qs = port ? `?port=${encodeURIComponent(port)}` : '';
+                const resp = await fetch(`/system/clients/sync/${encodeURIComponent(ip)}${qs}`, {
+                    method: 'POST',
+                });
+                const body = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw new Error(body.detail || `HTTP ${resp.status}`);
+                const detail = body && body.result && (body.result.summary || body.result);
+                const msg = detail && detail.duration_seconds
+                    ? `✓ Synced in ${Math.round(detail.duration_seconds)}s.`
+                    : '✓ Sync complete.';
+                if (msgEl) { msgEl.textContent = msg; msgEl.style.color = '#7ee787'; }
+                // Server already kicked the monitor; give it a few
+                // seconds to round-trip health checks before we refetch.
+                setTimeout(loadClients, 4000);
+            } catch (e) {
+                if (msgEl) { msgEl.textContent = `Sync failed: ${e.message || e}`; msgEl.style.color = '#ff7b72'; }
+            } finally {
+                btn.disabled = false;
+                btn.textContent = origText;
+            }
+        };
+
+        /**
+         * Render a player's last_synced timestamp in the user's local
+         * timezone, with a relative "X min ago" suffix.
+         *
+         * Cross-platform mess: Mac player reports UTC (with "Z"),
+         * Linux player reports local-naive ISO. Date.parse handles
+         * both — naive ISO is treated as LOCAL time by browsers
+         * (which matches Linux's intent).
+         */
+        function formatLastSync(iso) {
+            if (!iso) return '—';
+            const d = new Date(iso);
+            if (isNaN(d.getTime())) return iso;
+            const local = d.toLocaleString(undefined, {
+                year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit',
+            });
+            const ageSec = Math.round((Date.now() - d.getTime()) / 1000);
+            let rel;
+            if (ageSec < 0)            rel = 'just now';
+            else if (ageSec < 60)      rel = `${ageSec}s ago`;
+            else if (ageSec < 3600)    rel = `${Math.round(ageSec / 60)} min ago`;
+            else if (ageSec < 86400)   rel = `${Math.round(ageSec / 3600)} hr ago`;
+            else                       rel = `${Math.round(ageSec / 86400)} d ago`;
+            return `${local} (${rel})`;
+        }
+
+        function formatDrift(seconds) {
+            if (Math.abs(seconds) < 60) return `${seconds}s`;
+            if (Math.abs(seconds) < 3600) return `${Math.round(seconds / 60)} min`;
+            return `${(seconds / 3600).toFixed(1)} hr`;
+        }
+
+        function formatUptime(seconds) {
+            const days = Math.floor(seconds / 86400);
+            const hours = Math.floor((seconds % 86400) / 3600);
+            const mins = Math.floor((seconds % 3600) / 60);
+            if (days > 0) return `${days}d ${hours}h`;
+            if (hours > 0) return `${hours}h ${mins}m`;
+            return `${mins}m`;
+        }
+
+        async function loadTargets() {
+            try {
+                const res = await fetch('/system/clients/targets');
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const body = await res.json();
+                currentTargets = (body.targets || []).map(t => ({
+                    name: t.name || '',
+                    ip: t.ip || '',
+                    platform: t.platform || '',
+                    notes: t.notes || '',
+                }));
+                renderTargets();
+            } catch (err) {
+                showBanner('Failed to load targets: ' + err.message, 'error');
+            }
+        }
+
+        function renderTargets() {
+            const tbody = document.getElementById('targetsBody');
+            if (!currentTargets.length) {
+                tbody.innerHTML = `<tr><td colspan="5" class="empty">None added yet. Use the row below to add one.</td></tr>`;
+                return;
+            }
+            tbody.innerHTML = currentTargets.map((t, i) => `
+                <tr>
+                    <td><input type="text" value="${escapeHTML(t.name || '')}" placeholder="(optional)"
+                        oninput="currentTargets[${i}].name = this.value"></td>
+                    <td><input type="text" value="${escapeHTML(t.ip)}" placeholder="192.168.x.x"
+                        oninput="currentTargets[${i}].ip = this.value"></td>
+                    <td>
+                        <select onchange="currentTargets[${i}].platform = this.value">
+                            <option value=""${t.platform === '' ? ' selected' : ''}>—</option>
+                            <option value="mac"${t.platform === 'mac' ? ' selected' : ''}>Mac</option>
+                            <option value="linux"${t.platform === 'linux' ? ' selected' : ''}>Linux</option>
+                        </select>
+                    </td>
+                    <td><textarea placeholder="(optional)" oninput="currentTargets[${i}].notes = this.value">${escapeHTML(t.notes || '')}</textarea></td>
+                    <td><button class="danger-btn" onclick="removeTarget(${i})">Remove</button></td>
+                </tr>
+            `).join('');
+        }
+
+        function addTarget() {
+            currentTargets.push({ name: '', ip: '', platform: '', notes: '' });
+            renderTargets();
+        }
+
+        function removeTarget(i) {
+            currentTargets.splice(i, 1);
+            renderTargets();
+        }
+
+        async function saveTargets() {
+          await window.krevonCommon.guardedSave('clients-save-btn', async () => {
+            const cleaned = currentTargets
+                .filter(t => t.ip && t.ip.trim())
+                .map(t => ({
+                    name: (t.name || '').trim(),
+                    ip: t.ip.trim(),
+                    platform: t.platform || '',
+                    notes: (t.notes || '').trim(),
+                }));
+            try {
+                const res = await fetch('/system/clients/targets', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ targets: cleaned }),
+                });
+                const body = await res.json();
+                if (!res.ok) {
+                    showBanner('Save failed: ' + (body.detail || res.statusText), 'error');
+                    return;
+                }
+                currentTargets = (body.targets || []).map(t => ({
+                    name: t.name || '',
+                    ip: t.ip || '',
+                    platform: t.platform || '',
+                    notes: t.notes || '',
+                }));
+                renderTargets();
+                showBanner('Targets saved. Polling now…', 'success');
+                setTimeout(loadClients, 1500);
+            } catch (err) {
+                showBanner('Save failed: ' + err.message, 'error');
+            }
+          });
+        }
+
+        async function refreshNow(btn) {
+            try {
+                await window.krevonCommon.withButtonBusy(btn, 'Refreshing…', async () => {
+                    const res = await fetch('/system/clients/refresh', { method: 'POST' });
+                    if (!res.ok) {
+                        const body = await res.json().catch(() => ({}));
+                        throw new Error(body.detail || res.statusText);
+                    }
+                    renderClients(await res.json());
+                });
+            } catch (err) {
+                showBanner('Refresh failed: ' + err.message, 'error');
+            }
+        }
+
+
+        function escapeHTML(s) {
+            if (s === null || s === undefined) return '';
+            return String(s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+    </script>
+
+</body>
+</html>

@@ -1,0 +1,168 @@
+# Krevon — docker-compose.override.yml.example
+#
+# This file is OPTIONAL. The base docker-compose.yml runs the master
+# as root inside the container with sensible defaults — most operators
+# don't need an override.
+#
+# Copy this file to `docker-compose.override.yml` ONLY if you need
+# one or more of the customizations below. Compose auto-merges
+# `docker-compose.override.yml` into the base config on every up.
+#
+#     cp docker-compose.override.yml.example docker-compose.override.yml
+#     # edit as needed; comment out anything you don't want
+#
+# `docker-compose.override.yml` is gitignored. Per-install.
+
+# ============================================================
+#  COMMON CUSTOMIZATIONS
+# ============================================================
+#
+# 1) Optional: read-only media mount.
+#    The default below mounts media read-write. The master needs to
+#    write a few derived files into your media tree:
+#      - Album cover art fetched from MusicBrainz lands as
+#        `cover.jpg` next to each album's MP3s, so Plex / Jellyfin
+#        / mpv on every player auto-discover it via cover-art-auto.
+#      - Optional NFO sidecar updates from TMDB enrichment (if you
+#        opt into that — off by default).
+#    If you never want the master to write to the media tree at all
+#    (e.g. media is a strictly Plex-managed share), append `:ro` to
+#    the volume line below. Krevon's web UI cover art still works
+#    — covers land in `runtime/music_art/` instead — but Plex won't
+#    discover the per-album covers in your music folders.
+#
+# 2) Run as a non-root host user.
+#    See the "ROOT-OWNED BIND MOUNTS" section below.
+#
+# 3) Custom container name.
+#    Useful if you're running two Krevon stacks on the same host
+#    (e.g. an older install alongside a new krevon install during
+#    a cutover). Without this both stacks try to claim the same
+#    name and the second `up` fails.
+
+# ============================================================
+#  ROOT-OWNED BIND MOUNTS  (the Synology DSM gotcha)
+# ============================================================
+#
+# Default behavior: the container runs as root, so anything it writes
+# to the bind-mounted runtime/, confs/, logos/ dirs ends up owned by
+# `root:root` on the host. To edit a station config or rotate a log
+# file from the host you'd need sudo.
+#
+# Fix: run the container as your host user. Set KREVON_UID + KREVON_GID
+# in `.env` to your host user's id (`id -u` / `id -g`) and make the
+# bind-mount dirs that user's. `./krevon-server install` does both.
+# docker-compose.yml reads the two settings itself (release review
+# 2026-11-28), so the `user:` line in the examples below is no longer
+# needed; an override file that still has it keeps working.
+#
+# SYNOLOGY-SPECIFIC NOTE: shared folders under /volume*/<share> are
+# wrapped with synoacl (you'll see drwxrwxrwx+ on `ls -la`). synoacl
+# grants access via membership in the `administrators` group (gid 101
+# on every Synology box). Containers don't inherit the host's
+# /etc/group, so a non-root container UID has no clue it's an admin.
+# Result: the container can't read your media share even though
+# your DSM user on the host can.
+#
+# The fix is `group_add: ["101"]` — Docker injects the gid into the
+# container process's supplementary group list at runtime, no
+# /etc/group edits needed. The kernel-side synoacl check sees the
+# container has gid 101 → grants access.
+#
+# This applies to Synology only. On a vanilla Linux host you don't
+# need group_add — POSIX read-other on the share is enough.
+
+# ============================================================
+#  EXAMPLES — copy whichever block fits your setup
+# ============================================================
+#
+# Pick ONE of the three example blocks below, paste it under
+# `services: krevon-master:`, edit values, and remove the leading
+# `#` comment markers to activate it.
+#
+# ----------- Vanilla Linux host (root container, default) --------
+# (no override needed; this is what `docker compose up` does
+# without this file.)
+#
+# ----------- Vanilla Linux host (run as host user) ---------------
+# Pre-step (one-time, on the host):
+#     mkdir -p ./confs ./logos ./runtime
+#     chown -R $(id -u):$(id -g) ./confs ./logos ./runtime
+#     # Set KREVON_UID/KREVON_GID in .env to match.
+#
+# services:
+#   krevon-master:
+#     user: "${KREVON_UID}:${KREVON_GID}"
+#     # Media mount — read-write so MusicBrainz album covers land
+#     # alongside MP3s for Plex / Jellyfin to discover. Append `:ro`
+#     # if you want strict read-only.
+#     volumes:
+#       - ${KREVON_MEDIA_DIR}:/app/media
+#
+# ----------- Synology DSM (run as Synology DSM user) ------------
+# Pre-step (one-time, in DSM SSH session):
+#     mkdir -p ~/krevon/{confs,logos,runtime}
+#     # Bind-mount dirs are already in your home, so they're already
+#     # owned by you — no chown needed.
+#     # Confirm KREVON_UID/KREVON_GID match your DSM user:
+#     id           # → uid=1026(<your-user>) gid=100(users)
+#     # Edit .env: KREVON_UID=1026  KREVON_GID=100
+#     # Edit .env: KREVON_*_DIR= to absolute paths under ~/krevon/.
+#
+# services:
+#   krevon-master:
+#     # Run the container process as the DSM user, so File Station
+#     # and the host shell can browse / edit confs without sudo.
+#     user: "${KREVON_UID}:${KREVON_GID}"
+#     # Inject the synology administrators group (gid 101) so synoacl
+#     # on /volume*/<share> grants the container read access. WITHOUT
+#     # this, the container can't see inside your media folder even
+#     # though your DSM user on the host can. See the SYNOLOGY-SPECIFIC
+#     # NOTE block above.
+#     group_add:
+#       - "101"
+#     # Media mount — read-write so MusicBrainz album covers land
+#     # alongside MP3s for Plex / Jellyfin to discover. Append `:ro`
+#     # if you want strict read-only (covers still work in Krevon's
+#     # web UI either way; Plex just won't see them in your tree).
+#     volumes:
+#       - ${KREVON_MEDIA_DIR}:/app/media
+#     # Distinct container name — required if you have
+#     # another install running alongside.
+#     container_name: krevon-server
+
+
+# ----------- Add-ons (optional channels of your own) -----------------
+#
+# Optional. Krevon loads add-ons from the folder `addons/` (see
+# docs/add-ons.md). The image never contains that folder; mount yours
+# into the container, read-only. Compose adds this line to the volumes
+# of the base file.
+#
+# services:
+#   krevon-master:
+#     volumes:
+#       - ./addons:/app/addons:ro
+
+
+# ----------- NVIDIA GPU (hardware video encoding + Whisper) ----------
+#
+# Optional. Gives the server the GPU for Live TV / browser streams
+# (NVENC) and, if you built with KREVON_TRANSCRIPTS=gpu in .env, for
+# Whisper transcripts. Needs the NVIDIA driver and the NVIDIA Container
+# Toolkit on the host. Without this block the server encodes on the CPU
+# (libx264), which is fine for a few streams.
+#
+# services:
+#   krevon-master:
+#     deploy:
+#       resources:
+#         reservations:
+#           devices:
+#             - driver: nvidia
+#               count: all
+#               capabilities: [gpu]
+#     environment:
+#       # Use the GPU's H.264 encoder instead of libx264.
+#       - KREVON_VIDEO_ENCODER=h264_nvenc
+#       - NVIDIA_DRIVER_CAPABILITIES=all

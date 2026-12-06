@@ -1,0 +1,179 @@
+# NOTE: `runtime/` is intentionally NOT excluded as a whole — the
+# git-tracked subset (standby.png, brb.png, signoff.mp4,
+# off_air_pattern.mp4, guide_audio/,
+# igdb_abbreviations.json) needs to land in the image so the
+# entrypoint can overlay them onto the bind-mounted /app/runtime/
+# at startup.
+#
+# But: ANY file the running master writes back to runtime/ during
+# normal operation (DB, logs, secrets, music art, caches) must be
+# explicitly excluded here. If they sneak into the image, the
+# Dockerfile's `cp -a runtime /app/runtime-defaults` snapshots them
+# at build time, and the entrypoint's sha256-based overlay then
+# CLOBBERS the live bind-mounted file with the stale snapshot on
+# every container start.
+#
+# This bit us 2026-05-01: secrets.json (which the master writes when
+# the user saves a TMDB key in the portal) ended up in the build
+# context with 0 bytes from an earlier moment, the entrypoint
+# overlaid that empty snapshot back onto the 369-byte live file, and
+# the user's TMDB / IGDB keys silently disappeared on every
+# `docker compose up -d --build`.
+
+catalog
+confs
+
+# --- runtime: per-install state that must never enter the image ---
+# Master-managed credential files. Contain the TMDB API key, IGDB
+# Twitch credentials, the auto-generated media_access_secret, and
+# the PPV admin PIN. Only ever populated by the running master in
+# response to admin-page actions; bundling them in the image is a
+# data-loss risk (silent clobber via the runtime-defaults overlay).
+runtime/secrets.json
+
+# Auth: admin user list + active sessions. users.json holds the
+# admin (and any operator-added) account password hashes; the master
+# writes it via the auth module whenever an account is created or
+# edited. sessions.json is rewritten on every login. Both are
+# strictly per-install — bundling them lets the entrypoint overlay
+# silently wipe an operator's admin account on `docker compose up
+# --build`. Bit us 2026-05-05 on test master: the operator had to
+# recreate their admin account after every rebuild because the
+# image's empty users.json overlaid the live populated copy.
+runtime/users.json
+runtime/sessions.json
+
+# Media-access secret cache (player side). Bound to a specific
+# master_url; bundling it would mean every fresh image install
+# starts pre-bound to whichever master happened to provision the
+# build host. Wrong by definition for the new install.
+runtime/media_secret.txt
+
+# Player-state durable file (last-tuned channel, PIN gate state,
+# etc.). Per-install only.
+runtime/player_state.json
+
+# Last-sync marker dropped by the player's master-sync agent.
+runtime/.last_sync
+
+# Operator-curated fleet client list (master). Per-install only.
+runtime/fleet_targets.json
+
+# Operator-curated auto-extend config (schedule extension policy).
+runtime/auto_extend_config.json
+
+# TMDB show-poster cache (master library enricher). Regenerated
+# from upstream on demand; baking it would freeze poster URLs.
+runtime/show_poster_cache.json
+
+# SQLite database + WAL/SHM. The master writes these continuously;
+# baking them into the image freezes the world to whatever moment
+# the build happened.
+runtime/krevon_fluid.db
+runtime/krevon_fluid.db-*
+runtime/krevon_fluid_*.db
+
+# Logs.
+runtime/*.log
+runtime/*.log.[0-9]*
+
+# Backups.
+runtime/backups
+
+# Live broadcast / queue artefacts.
+runtime/hls
+runtime/guide_videos
+# Each channel's generated screens (krevon/screens_agent.py). Baked into
+# the image, the start-up overlay would put stale copies back.
+runtime/screens
+# Mac player updates: placed by the maintainer's release.sh or relayed
+# from the release site (krevon/mac_update_relay.py), 100+ MB each.
+runtime/updates
+runtime/*.socket
+
+# Master-generated cache folders. Filled at runtime by the library
+# scanner / TMDB enricher / Cover Art Archive enricher / IGDB
+# enricher; never source-of-truth defaults.
+runtime/music_art
+runtime/musicbrainz_cache
+runtime/tmdb_cache
+runtime/.tmdb_cache
+runtime/ppv_tmdb_cache
+runtime/system_art
+
+# Channel logos uploaded by the operator via the portal. Per-install
+# only — would silently leak into a future fresh image build if not
+# excluded here.
+runtime/channel_logos
+
+# The user's own Guide pictures (none ship — release review
+# 2026-11-28). Same reason as channel logos above.
+runtime/guide_images
+
+# Misc dev / OS clutter that occasionally lands in runtime/.
+runtime/.DS_Store
+
+# --- never part of the image ---------------------------------------
+# Version control, CI, local environment and editor state.
+.git
+.github
+.env
+.env.*
+!.env.example
+**/__pycache__
+*.pyc
+env
+local
+# Tests and their configuration (release review 2026-11-28: the image
+# carried /app/tests — 232 files — and pytest.ini). The running server
+# never reads them. tests/test_dockerignore.py checks that nothing the
+# server imports, serves or the Dockerfile copies is listed in this file.
+tests
+pytest.ini
+.pytest_cache
+# The Windows player's and the Windows server app's build files and
+# remote bridge: no part of a Linux server.
+packaging
+windows
+# Private working notes and design documents.
+memory
+docs
+*.md
+!README.md
+!THIRD_PARTY_NOTICES.md
+!SECURITY.md
+!PRIVACY.md
+# Where the source of everything in the image is offered: it has to
+# travel with the image (release review 2026-11-28).
+!SOURCE.md
+# Per-install state the server writes into runtime/. Everything it
+# writes as JSON is state, with one shipped default.
+runtime/*.json
+!runtime/igdb_abbreviations.json
+runtime/models
+runtime/transcripts
+
+# The starter pack's source (ready-made channel logos). It is
+# an optional download from the site, made by tools/build-starter-pack.py,
+# and never part of the server (decision 2026-11-28).
+starter-pack
+
+# ./krevon-server's own notes (logs of builds and updates, downloads)
+# and the output of tools/release-server.sh. Left in, every build
+# would send them to Docker and bake the logs into the image.
+.krevon-server
+dist
+
+# Host-specific compose overrides stay on the host.
+docker-compose.override.yml
+docker-compose.override.yml.*
+!docker-compose.override.yml.example
+
+# Add-ons belong to an install, not to the image: the folder is mounted
+# into the container (docs/add-ons.md), never baked in.
+addons
+
+# The Mac player and Mac server app sources (the public repository's
+# mac/ folder) are built with Xcode, never into the image.
+mac
+mac/

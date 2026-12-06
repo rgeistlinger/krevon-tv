@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Printable guide - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .tvg-form {
+            display: grid;
+            grid-template-columns: max-content 1fr;
+            gap: 0.6em 1em;
+            align-items: center;
+            max-width: 36em;
+            margin-bottom: 1em;
+        }
+        .tvg-form label { font-weight: 600; color: var(--p-text); }
+        .tvg-form select, .tvg-form input[type="date"], .tvg-form input[type="text"] {
+            padding: 0.35em 0.55em;
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            background: var(--p-input-bg, var(--p-surface));
+            color: var(--p-text);
+        }
+        /* Layout switch — segmented-control pattern. Native radios
+           are visually hidden but still drive the form value; the
+           label-pills are the click targets and visibly fill with
+           the Krevon accent color when their radio is :checked.
+           More obvious than the dot-in-circle and keeps both
+           options on one row. */
+        .tvg-form .tvg-radio-row {
+            display: inline-flex;
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            overflow: hidden;
+            background: var(--p-surface);
+            white-space: nowrap;
+        }
+        .tvg-form .tvg-radio-row label {
+            padding: 0.5em 1.1em;
+            cursor: pointer;
+            font-weight: 500;
+            color: var(--p-text-muted);
+            border-right: 1px solid var(--p-border);
+            transition: background 0.12s, color 0.12s;
+            user-select: none;
+        }
+        .tvg-form .tvg-radio-row label:last-child { border-right: 0; }
+        .tvg-form .tvg-radio-row label:hover {
+            background: rgba(124,156,255,0.10);
+            color: var(--p-text);
+        }
+        /* The trick: visually hide the radios but keep them
+           accessible (focus + screen readers). When the input is
+           checked, its sibling label gets the active styling via
+           CSS sibling+adjacent selectors. We rely on adjacency
+           order: <input><span-content/></label> doesn't work, so
+           keep the <input> AS A SIBLING of the label below (next
+           to it in the DOM), not nested. */
+        .tvg-form .tvg-radio-row input[type="radio"] {
+            position: absolute;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .tvg-form .tvg-radio-row input[type="radio"]:checked + label {
+            background: var(--p-accent, #7c9cff);
+            color: #0b0d12;
+            font-weight: 700;
+        }
+        .tvg-form .tvg-radio-row input[type="radio"]:focus-visible + label {
+            outline: 2px solid var(--p-accent, #7c9cff);
+            outline-offset: 2px;
+        }
+        .tvg-action-row {
+            display: flex; gap: 0.6em; flex-wrap: wrap; margin-top: 0.5em;
+        }
+        .tvg-preview-frame {
+            width: 100%;
+            height: 70vh;
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            background: #ffffff;
+        }
+        .tvg-history-row {
+            display: flex; align-items: center; gap: 0.6em;
+            padding: 0.45em 0;
+            border-bottom: 1px solid var(--p-border);
+            font-size: 0.92em;
+        }
+        .tvg-history-row:last-child { border-bottom: 0; }
+        .tvg-history-name {
+            flex: 1; min-width: 0;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            font-family: ui-monospace, "SF Mono", Menlo, monospace;
+            font-size: 0.85em;
+            color: var(--p-text);
+        }
+        .tvg-history-meta {
+            color: var(--p-text-muted);
+            font-size: 0.82em;
+            white-space: nowrap;
+        }
+        .tvg-history-actions button {
+            padding: 0.2em 0.55em;
+            font-size: 0.8em;
+        }
+        .tvg-status {
+            display: none;
+            margin-top: 0.6em;
+            font-size: 0.9em;
+            color: var(--p-text-muted);
+            min-height: 1.2em;
+        }
+        .tvg-status.visible { display: block; }
+        .tvg-warn {
+            background: var(--p-accent-soft);
+            border-left: 3px solid var(--p-accent);
+            padding: 0.5em 0.8em;
+            font-size: 0.88em;
+            color: var(--p-text);
+            margin: 0.6em 0;
+            border-radius: 0 4px 4px 0;
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+    window.addEventListener('DOMContentLoaded', async () => {
+        krevonCommon.initTheme();
+
+        // Default the start date to today; cached refs use ISO YYYY-MM-DD.
+        const today = localISODate(new Date());
+
+        const content = `
+            <div class="p-page-title">
+                <div>
+                    <h1>Printable guide</h1>
+                    <p class="desc">
+                        Generate a printable, 1980s-magazine-style guide booklet
+                        from your fleet's schedule + library metadata.
+                        Preview in the browser, download as PDF, or pick
+                        the booklet layout for fold-and-staple printing.
+                    </p>
+                </div>
+            </div>
+
+            <div class="lib-card" style="background:var(--p-surface); border:1px solid var(--p-border); border-radius:6px; padding:1em 1.2em; margin-bottom:1.2em;">
+              <h2 style="margin-top:0;">Generate a guide</h2>
+              <div class="tvg-form">
+                <label for="tvgStart">Start date</label>
+                <input id="tvgStart" type="date" value="${today}">
+
+                <label for="tvgDays">Range</label>
+                <select id="tvgDays">
+                  <option value="1">1 day</option>
+                  <option value="2">2 days (weekend)</option>
+                  <option value="3">3 days</option>
+                  <option value="7" selected>7 days (week)</option>
+                  <option value="14">14 days</option>
+                </select>
+
+                <label for="tvgEdition">Edition name</label>
+                <input id="tvgEdition" type="text" value="Home Edition" maxlength="40">
+
+                <label for="tvgVolume">Volume</label>
+                <input id="tvgVolume" type="text" placeholder="auto" maxlength="12" style="max-width:8em;">
+
+                <label for="tvgIssue">Issue</label>
+                <input id="tvgIssue" type="text" placeholder="auto" maxlength="12" style="max-width:8em;">
+
+                <label>Layout</label>
+                <div class="tvg-radio-row" role="radiogroup" aria-label="Layout">
+                  <input type="radio" name="tvgMode" id="tvgModeSingle" value="single" checked>
+                  <label for="tvgModeSingle" title="One digest page per Letter sheet — screen-friendly, simple print.">Single</label>
+                  <input type="radio" name="tvgMode" id="tvgModeBooklet" value="booklet">
+                  <label for="tvgModeBooklet" title="Two pages per Letter sheet, landscape. Print double-sided with short-edge flip, then fold and staple down the center.">Booklet</label>
+                </div>
+              </div>
+
+              <div class="tvg-action-row" style="border-bottom: 1px solid var(--p-border); padding-bottom: 0.6em; margin-bottom: 0.6em;">
+                <span style="color:var(--p-text-muted); font-size:0.85em; align-self:center; margin-right:0.5em;">Presets:</span>
+                <button id="tvgPresetTonight" class="p-btn p-btn-outline" title="Today, single layout, 1 day">Tonight</button>
+                <button id="tvgPresetWeekend" class="p-btn p-btn-outline" title="Upcoming Saturday + Sunday, single layout">This Weekend</button>
+                <button id="tvgPresetWeek" class="p-btn p-btn-outline" title="Today and the following 6 days, booklet layout">Full Week (booklet)</button>
+              </div>
+
+              <div class="tvg-action-row">
+                <button id="tvgPreview" class="p-btn p-btn-outline">Preview in browser</button>
+                <button id="tvgPdf" class="p-btn p-btn-primary">Generate PDF</button>
+                <button id="tvgForce" class="p-btn p-btn-outline" title="Bypass the cache and re-render a fresh preview (no download)">Re-render preview</button>
+              </div>
+
+              <div id="tvgStatus" class="tvg-status"></div>
+
+              <div class="tvg-warn">
+                <strong>Heads up:</strong> first PDF on a fresh-restarted master takes 20-60 seconds while WeasyPrint warms its font cache. Re-running the same form is instant (served from a per-params disk cache). Booklet mode needs duplex + <strong>short-edge flip</strong> at print time.
+              </div>
+            </div>
+
+            <div class="lib-card" style="background:var(--p-surface); border:1px solid var(--p-border); border-radius:6px; padding:1em 1.2em; margin-bottom:1.2em;">
+              <h2 style="margin-top:0;">Preview</h2>
+              <iframe id="tvgPreviewFrame" class="tvg-preview-frame" srcdoc="<p style='padding:2em;font-family:Georgia,serif;color:#777;'>Click <em>Preview in browser</em> above to render the guide here.</p>"></iframe>
+            </div>
+
+            <div class="lib-card" style="background:var(--p-surface); border:1px solid var(--p-border); border-radius:6px; padding:1em 1.2em;">
+              <h2 style="margin-top:0;">Previously generated PDFs</h2>
+              <div id="tvgHistory"><p class="help">Loading…</p></div>
+            </div>
+        `;
+
+        document.body.innerHTML = await window.krevonCommon.createPageLayout('Printable guide', content);
+
+        document.getElementById('tvgPreview').addEventListener('click', () => onPreview(false));
+        document.getElementById('tvgPdf').addEventListener('click', () => onGeneratePdf(false));
+        document.getElementById('tvgForce').addEventListener('click', () => onPreview(true));
+        document.getElementById('tvgPresetTonight').addEventListener('click', () => applyPreset('tonight'));
+        document.getElementById('tvgPresetWeekend').addEventListener('click', () => applyPreset('weekend'));
+        document.getElementById('tvgPresetWeek').addEventListener('click', () => applyPreset('week'));
+
+        await refreshHistory();
+    });
+
+    // YYYY-MM-DD in the household's own time zone. toISOString() is
+    // UTC, which is already tomorrow on a US evening.
+    function localISODate(d) {
+        const p = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    }
+
+    function applyPreset(name) {
+        const start = document.getElementById('tvgStart');
+        const days = document.getElementById('tvgDays');
+        const today = new Date();
+        const iso = localISODate;
+        if (name === 'tonight') {
+            start.value = iso(today);
+            days.value = '1';
+            document.getElementById('tvgModeSingle').checked = true;
+        } else if (name === 'weekend') {
+            // Find the upcoming Saturday (or today if it's already Sat).
+            const dow = today.getDay(); // 0=Sun..6=Sat
+            const daysToSat = (6 - dow + 7) % 7;
+            const sat = new Date(today);
+            sat.setDate(today.getDate() + daysToSat);
+            start.value = iso(sat);
+            days.value = '2';  // Sat + Sun
+            document.getElementById('tvgModeSingle').checked = true;
+        } else if (name === 'week') {
+            start.value = iso(today);
+            days.value = '7';
+            document.getElementById('tvgModeBooklet').checked = true;
+        }
+    }
+
+    function _formParams(extra) {
+        const start = document.getElementById('tvgStart').value;
+        const days = document.getElementById('tvgDays').value;
+        const edition = document.getElementById('tvgEdition').value.trim() || 'Home Edition';
+        const volume = document.getElementById('tvgVolume').value.trim();
+        const issue = document.getElementById('tvgIssue').value.trim();
+        const mode = document.querySelector('input[name="tvgMode"]:checked').value;
+        const qs = new URLSearchParams({start, days, edition, mode});
+        if (volume) qs.set('volume', volume);
+        if (issue)  qs.set('issue', issue);
+        if (extra) Object.entries(extra).forEach(([k, v]) => qs.set(k, v));
+        return qs;
+    }
+
+    function _setStatus(text, busy) {
+        const el = document.getElementById('tvgStatus');
+        if (!el) return;
+        el.textContent = text || '';
+        el.classList.toggle('visible', !!text);
+        ['tvgPreview', 'tvgPdf', 'tvgForce'].forEach(id => {
+            const b = document.getElementById(id);
+            if (b) b.disabled = !!busy;
+        });
+    }
+
+    async function onPreview(forceRerender) {
+        const extra = {format: 'html'};
+        // HTML preview path doesn't pay the WeasyPrint render cost,
+        // but `force=true` still bypasses any future HTML-side cache
+        // and signals intent. Today it just guarantees a fresh fetch.
+        if (forceRerender) extra.force = 'true';
+        const qs = _formParams(extra);
+        const frame = document.getElementById('tvgPreviewFrame');
+        _setStatus(forceRerender ? 'Rendering fresh preview…' : 'Rendering preview…', true);
+        try {
+            const url = `/export/tvguide?${qs.toString()}`;
+            // Use srcdoc with a fetch so we can surface errors instead
+            // of letting the iframe show a broken-page chrome.
+            const res = await fetch(url, {cache: 'no-store'});
+            if (!res.ok) {
+                const detail = await res.text();
+                throw new Error(`HTTP ${res.status}: ${detail.slice(0, 200)}`);
+            }
+            const html = await res.text();
+            frame.srcdoc = html;
+            _setStatus('Preview ready. Use Generate PDF to download.', false);
+        } catch (e) {
+            _setStatus(`Preview failed: ${e.message}`, false);
+        }
+    }
+
+    async function onGeneratePdf(forceRerender) {
+        // Async path: POST returns immediately with a task_id, we
+        // poll status until done, then download the file. Necessary
+        // because a 7-day prod-data booklet can take 3-10 minutes
+        // and a single-shot fetch hits client timeouts.
+        const extra = {format: 'pdf', async: 'true'};
+        if (forceRerender) extra.force = 'true';
+        const qs = _formParams(extra);
+        const kickUrl = `/export/tvguide?${qs.toString()}`;
+        const startedAt = Date.now();
+        _setStatus('Starting PDF render…', true);
+
+        let task = null;
+        try {
+            const res = await fetch(kickUrl, {cache: 'no-store'});
+            if (!res.ok) {
+                const detail = await res.text();
+                throw new Error(`HTTP ${res.status}: ${detail.slice(0, 200)}`);
+            }
+            task = await res.json();
+        } catch (e) {
+            _setStatus(`PDF kick-off failed: ${e.message}`, false);
+            return;
+        }
+
+        if (task.status === 'done') {
+            // Cache hit — skip polling, go straight to download.
+            await _downloadByFilename(task.filename);
+            _setStatus(`Downloaded ${task.filename} (cached).`, false);
+            await refreshHistory();
+            return;
+        }
+
+        const tid = task.task_id;
+        const statusUrl = task.status_url || `/export/tvguide/status/${tid}`;
+        const POLL_MS = 2000;
+        const MAX_MS = 20 * 60 * 1000;  // 20 minute cap
+
+        const stageLabels = {
+            preparing:  ['Preparing schedule data',  10],
+            rendering:  ['Rendering HTML document', 20],
+            weasyprint: ['WeasyPrint layout (slow phase)', 30],
+            imposing:   ['Imposing booklet pages',  90],
+            writing:    ['Writing PDF to disk',     95],
+        };
+        let lastStage = 'preparing';
+        while (true) {
+            const elapsed = Math.round((Date.now() - startedAt) / 1000);
+            if (Date.now() - startedAt > MAX_MS) {
+                _setStatus('Timed out waiting for PDF (>20 min). Server may still be working — check History.', false);
+                await refreshHistory();
+                return;
+            }
+            try {
+                const r = await fetch(statusUrl, {cache: 'no-store'});
+                if (!r.ok) throw new Error(`status HTTP ${r.status}`);
+                const t = await r.json();
+                if (t.status === 'done') {
+                    const elapsed = Math.round((Date.now() - startedAt) / 1000);
+                    await _downloadByFilename(t.filename);
+                    _setStatus(`Downloaded ${t.filename} (${t.size_bytes.toLocaleString()} bytes, ${elapsed}s).`, false);
+                    await refreshHistory();
+                    return;
+                }
+                if (t.status === 'error') {
+                    _setStatus(`Render failed: ${t.error || 'unknown'}`, false);
+                    return;
+                }
+                lastStage = t.stage || lastStage;
+            } catch (e) {
+                // transient — retry
+            }
+            const [label, pct] = stageLabels[lastStage] || [lastStage, 0];
+            _setStatus(`${label} · ~${pct}% · ${elapsed}s elapsed`, true);
+            await new Promise(r => setTimeout(r, POLL_MS));
+        }
+    }
+
+    async function _downloadByFilename(filename) {
+        // Re-uses the existing /export/tvguide/file/<filename>
+        // endpoint so the cached PDF gets the right Content-
+        // Disposition + media-type and we get a real Save-As dialog.
+        const a = document.createElement('a');
+        a.href = `/export/tvguide/file/${encodeURIComponent(filename)}`;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+    }
+
+    async function refreshHistory() {
+        const host = document.getElementById('tvgHistory');
+        if (!host) return;
+        try {
+            const res = await fetch('/export/tvguide/list', {cache: 'no-store'});
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            const files = (data.files || []).slice().reverse();
+            if (!files.length) {
+                host.innerHTML = '<p class="help">No PDFs generated yet.</p>';
+                return;
+            }
+            host.innerHTML = files.map(renderHistoryRow).join('');
+            host.querySelectorAll('[data-action="dl"]').forEach(el => {
+                el.addEventListener('click', () => downloadCached(el.dataset.filename));
+            });
+            host.querySelectorAll('[data-action="rm"]').forEach(el => {
+                el.addEventListener('click', () => deleteCached(el.dataset.filename));
+            });
+        } catch (e) {
+            host.innerHTML = `<p class="help" style="color:var(--p-danger);">History load failed: ${e.message}</p>`;
+        }
+    }
+
+    function renderHistoryRow(f) {
+        const sizeKb = (f.size_bytes / 1024).toFixed(1) + ' KB';
+        const when = f.modified_at.replace('T', ' ');
+        const esc = s => String(s).replace(/[&<>"']/g, c => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+        })[c]);
+        return `
+            <div class="tvg-history-row">
+                <div class="tvg-history-name">${esc(f.filename)}</div>
+                <div class="tvg-history-meta">${sizeKb} · ${esc(when)}</div>
+                <div class="tvg-history-actions">
+                    <button class="p-btn p-btn-outline" data-action="dl" data-filename="${esc(f.filename)}">Download</button>
+                    <button class="p-btn p-btn-outline" style="color:#f85149;" data-action="rm" data-filename="${esc(f.filename)}">Delete</button>
+                </div>
+            </div>
+        `;
+    }
+
+    function downloadCached(filename) {
+        const url = `/export/tvguide/file/${encodeURIComponent(filename)}`;
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+    }
+
+    async function deleteCached(filename) {
+        if (!confirm(`Delete cached PDF\n\n${filename}?`)) return;
+        try {
+            const res = await fetch(`/export/tvguide/file/${encodeURIComponent(filename)}`, {method: 'DELETE'});
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            await refreshHistory();
+        } catch (e) {
+            alert(`Delete failed: ${e.message}`);
+        }
+    }
+    </script>
+</body>
+</html>

@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<!--
+   Adult Channels — PIN-gated admin page.
+
+   Standalone (no portal sidebar) on purpose. The whole point is to
+   silo this feature off so it's not browsable from the regular admin
+   nav. Direct URL only.
+
+   States the page renders:
+     - PRISTINE  : adult_pin not yet set in main_config → set-pin form
+     - LOCKED    : pin set, no token → unlock form
+     - UNLOCKED  : token in JS memory → admin UI
+
+   Token lives in JS memory only. Closing/reloading the tab forces
+   re-prompt. See docs/Krevon-Adult-Channels-Kickoff.md.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Adult Admin - Krevon</title>
+    <!-- default.css carries the shared-modal hiding rules
+         (.krevon-modal-overlay { display:none }) that common.js's
+         sync/clean-backups modals depend on. Without it, those
+         three modals render inline at the bottom of the page instead
+         of staying hidden until invoked. Every other portal page
+         loads default.css first; adult.html was missing it. -->
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <link rel="stylesheet" href="/static/themes/portal.css?v=portal8">
+    <style>
+        body {
+            background: var(--p-bg);
+            color: var(--p-text);
+            font-family: var(--p-font-sans);
+            margin: 0;
+            min-height: 100vh;
+        }
+        .ad-shell {
+            max-width: 1100px;
+            margin: 0 auto;
+            padding: 32px 24px;
+        }
+        .ad-pin-screen {
+            max-width: 420px;
+            margin: 64px auto;
+            text-align: center;
+        }
+        .ad-pin-screen h1 {
+            margin-bottom: 0.4em;
+        }
+        .ad-pin-screen .ad-help {
+            color: var(--p-text-muted);
+            font-size: 0.95em;
+            margin-bottom: 1.5em;
+        }
+        .ad-pin-input {
+            font-family: var(--p-font-mono);
+            font-size: 2.4em;
+            letter-spacing: 0.4em;
+            text-align: center;
+            width: 100%;
+            background: var(--p-bg);
+            border: 2px solid var(--p-border-strong);
+            color: var(--p-accent);
+            padding: 0.4em 0;
+            border-radius: 6px;
+            box-sizing: border-box;
+        }
+        .ad-pin-input:focus {
+            outline: none;
+            border-color: var(--p-accent);
+        }
+        .ad-actions {
+            display: flex;
+            gap: 0.6em;
+            margin-top: 1.2em;
+        }
+        .ad-actions button { flex: 1; }
+        .ad-error {
+            color: var(--p-danger);
+            font-size: 0.9em;
+            min-height: 1.4em;
+            margin-top: 0.6em;
+        }
+        .ad-success {
+            color: var(--p-success);
+            font-size: 0.9em;
+            margin-top: 0.6em;
+        }
+        .ad-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1em;
+        }
+        .ad-header h1 { margin: 0; }
+        .ad-grid {
+            display: grid;
+            gap: 16px;
+            margin-top: 12px;
+        }
+        .ad-row {
+            display: grid;
+            grid-template-columns: 1.5fr 1fr 0.6fr 0.6fr 0.6fr;
+            gap: 8px;
+            padding: 10px 12px;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            align-items: center;
+        }
+        .ad-row.ad-row-head {
+            background: transparent;
+            border: none;
+            font-weight: 600;
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        .ad-content-row {
+            display: grid;
+            grid-template-columns: 2fr 1fr 1fr;
+            gap: 8px;
+            padding: 8px 12px;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            font-size: 0.9em;
+            margin-bottom: 4px;
+        }
+        .ad-empty {
+            color: var(--p-text-muted);
+            font-style: italic;
+            padding: 12px 0;
+        }
+        .ad-form-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin: 1em 0;
+        }
+        .ad-form-grid .ad-field-full { grid-column: 1 / -1; }
+        .ad-form-grid label {
+            display: block;
+            font-weight: 600;
+            font-size: 0.9em;
+            margin-bottom: 0.3em;
+            color: var(--p-text);
+        }
+        .ad-form-grid input[type=text],
+        .ad-form-grid input[type=number],
+        .ad-form-grid select {
+            width: 100%;
+            padding: 0.5em;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border-strong);
+            color: var(--p-text);
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        .ad-form-grid .ad-field-help {
+            font-size: 0.85em;
+            color: var(--p-text-muted);
+            margin-top: 0.3em;
+        }
+        .ad-toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 0;
+        }
+        .danger-text { color: var(--p-danger); }
+        .ad-state-hidden { display: none !important; }
+    </style>
+</head>
+<body>
+    <div class="ad-shell">
+
+        <!-- ========== PRISTINE — first-time PIN setup ========== -->
+        <div id="ad-state-pristine" class="ad-state-hidden ad-pin-screen">
+            <h1>Set Adult PIN</h1>
+            <p class="ad-help">
+                This page is locked behind a separate 4-digit PIN. The PIN
+                you set here is independent of any other PIN in the system.
+                You can change it later from this page.
+            </p>
+            <input id="ad-setup-input" class="ad-pin-input"
+                   inputmode="numeric" pattern="[0-9]*" maxlength="4"
+                   autocomplete="off" placeholder="----">
+            <div class="ad-actions">
+                <button class="p-btn p-btn-primary"
+                        onclick="window.adult.setupPin()">Set PIN</button>
+            </div>
+            <div id="ad-setup-error" class="ad-error"></div>
+        </div>
+
+        <!-- ========== LOCKED — PIN entry ========== -->
+        <div id="ad-state-locked" class="ad-state-hidden ad-pin-screen">
+            <h1>Enter Adult PIN</h1>
+            <p class="ad-help">Enter the 4-digit PIN you set up earlier.</p>
+            <input id="ad-unlock-input" class="ad-pin-input"
+                   inputmode="numeric" pattern="[0-9]*" maxlength="4"
+                   autocomplete="off" placeholder="----">
+            <div class="ad-actions">
+                <button class="p-btn p-btn-primary"
+                        onclick="window.adult.unlock()">Unlock</button>
+            </div>
+            <div id="ad-unlock-error" class="ad-error"></div>
+        </div>
+
+        <!-- ========== UNLOCKED ========== -->
+        <div id="ad-state-unlocked" class="ad-state-hidden">
+
+            <div class="ad-header">
+                <div>
+                    <h1>Adult Admin</h1>
+                    <p class="desc">PIN-locked. Anything in this category is hidden from the regular Library, Schedule, and Guide — it only appears here.</p>
+                </div>
+                <div>
+                    <button class="p-btn p-btn-outline"
+                            onclick="window.adult.changePinPrompt()">Change PIN</button>
+                    <button class="p-btn p-btn-outline"
+                            onclick="window.adult.lockNow()">Lock Now</button>
+                </div>
+            </div>
+
+            <!-- Library root config -->
+            <div class="ad-card">
+                <h2>Library root</h2>
+                <p class="ad-field-help">
+                    The folder where adult content lives. Subfolders inside
+                    it become available as channel content directories.
+                    Loop channels you create on this page can point at
+                    the root itself OR any subfolder.
+                </p>
+                <div class="ad-form-grid">
+                    <div class="ad-field-full">
+                        <label for="ad-libroot">Path</label>
+                        <input type="text" id="ad-libroot"
+                               placeholder="the folder's full path">
+                        <div class="ad-field-help">The folder's full path on the server (on Docker, inside the container, e.g. <code>/app/media/adult</code>).</div>
+                    </div>
+                </div>
+                <div class="ad-actions" style="justify-content:flex-end">
+                    <button id="ad-libroot-save-btn" class="p-btn p-btn-primary"
+                            onclick="window.adult.saveLibraryRoot()">Save Path</button>
+                    <button class="p-btn p-btn-outline"
+                            onclick="window.adult.scanLibrary()">Scan Now</button>
+                </div>
+                <div id="ad-libroot-msg" class="ad-success"></div>
+            </div>
+
+            <!-- Visibility toggle -->
+            <div class="ad-card">
+                <h2>Visibility</h2>
+                <div class="ad-toggle-row">
+                    <div>
+                        <label style="font-weight:600">
+                            Show on regular Stations admin + on-TV guide
+                        </label>
+                        <div class="ad-field-help">
+                            Default OFF — adult channels are hidden everywhere
+                            except this page. Direct-tune via the channel keypad
+                            always works either way.
+                        </div>
+                    </div>
+                    <label class="p-switch">
+                        <input type="checkbox" id="ad-vis-toggle"
+                               onchange="window.adult.saveVisibility()">
+                        <span class="p-switch-slider"></span>
+                    </label>
+                </div>
+                <div id="ad-vis-msg" class="ad-success"></div>
+            </div>
+
+            <!-- Stations list -->
+            <div class="ad-card">
+                <div class="ad-header">
+                    <h2 style="margin:0">Channels</h2>
+                    <button class="p-btn p-btn-primary"
+                            onclick="window.adult.openCreateForm()">+ New Channel</button>
+                </div>
+                <div id="ad-stations-list">
+                    <div class="ad-empty">Loading…</div>
+                </div>
+            </div>
+
+            <!-- Content list -->
+            <div class="ad-card">
+                <div class="ad-header">
+                    <h2 style="margin:0">Content</h2>
+                    <span id="ad-content-count" style="color:var(--p-text-muted)"></span>
+                </div>
+                <div id="ad-content-list">
+                    <div class="ad-empty">Loading…</div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- ========== Channel create/edit modal ========== -->
+        <div id="ad-form-overlay" class="ad-state-hidden"
+             style="position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:9999;
+                    display:flex; align-items:center; justify-content:center; padding:24px;">
+            <div class="ad-card" style="max-width:640px; width:100%; margin:0;">
+                <h2 id="ad-form-title">New Channel</h2>
+                <div class="ad-form-grid">
+                    <div>
+                        <label for="ad-form-name">Channel name</label>
+                        <input type="text" id="ad-form-name" placeholder="e.g. Late Night">
+                    </div>
+                    <div>
+                        <label for="ad-form-channel">Channel number</label>
+                        <input type="number" id="ad-form-channel" min="1" max="9999">
+                    </div>
+                    <div class="ad-field-full">
+                        <label for="ad-form-content-dir">Content folder</label>
+                        <select id="ad-form-content-dir"></select>
+                        <div class="ad-field-help">
+                            Subfolders inside the adult library root. Pick "(entire adult root)" to play everything.
+                        </div>
+                    </div>
+                    <div>
+                        <div style="display:flex;align-items:center;gap:0.6em;">
+                            <label class="toggle-switch" style="display:inline-block;min-width:0;margin:0;"><input type="checkbox" id="ad-form-hidden" checked><span class="toggle-slider"></span></label>
+                            <span>Hide from channel-up/down (default)</span>
+                        </div>
+                        <div class="ad-field-help">Direct-tune still works.</div>
+                    </div>
+                    <div>
+                        <div style="display:flex;align-items:center;gap:0.6em;">
+                            <label class="toggle-switch" style="display:inline-block;min-width:0;margin:0;"><input type="checkbox" id="ad-form-keepaspect" checked><span class="toggle-slider"></span></label>
+                            <span>Keep aspect ratio</span>
+                        </div>
+                    </div>
+                    <div class="ad-field-full">
+                        <label for="ad-form-scramble">Scrambling effect</label>
+                        <select id="ad-form-scramble">
+                            <option value="">— Default (no effect) —</option>
+                            <option value="horizontal_line">Horizontal line</option>
+                            <option value="diagonal_lines">Diagonal lines</option>
+                            <option value="static_overlay">Static overlay</option>
+                            <option value="pixel_block">Pixel block</option>
+                            <option value="color_inversion">Color inversion</option>
+                            <option value="severe_noise">Severe noise</option>
+                            <option value="wavy">Wavy</option>
+                            <option value="random_block">Random block</option>
+                            <option value="chunky_scramble">Chunky scramble</option>
+                            <option value="spicy">Spicy</option>
+                        </select>
+                        <div class="ad-field-help">Optional visual scramble overlay — the unsubscribed-cable-channel look.</div>
+                    </div>
+                </div>
+                <div class="ad-actions">
+                    <button class="p-btn p-btn-outline"
+                            onclick="window.adult.closeForm()">Cancel</button>
+                    <button id="ad-station-save-btn" class="p-btn p-btn-primary"
+                            onclick="window.adult.saveStation()">Save</button>
+                </div>
+                <div id="ad-form-error" class="ad-error"></div>
+            </div>
+        </div>
+
+    </div>
+
+<script src="common.js"></script>
+<script>
+(async function () {
+    'use strict';
+
+    // Wrap the existing self-contained adult.html into the standard
+    // portal layout so the sidebar shows up. Done in JS so the page
+    // can keep its hand-built ad-shell markup unchanged. Capture
+    // current body innerHTML, then re-inject inside createPageLayout's
+    // .p-content slot.
+    if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+        // Curation cluster strip (sidebar consolidation 2026-06-11)
+        const inner = `<nav class="p-subnav" aria-label="Curation sections">
+            <a href="/static/genres.html" data-cap="library.genres" class="p-subnav-link">Genres</a>
+            <a href="/static/tags.html" data-cap="library.genres" class="p-subnav-link">Tags</a>
+            <a href="/static/adult.html" data-cap="library.adult.manage" style="display:none" class="p-subnav-link krevon-master-only active">Adult</a>
+        </nav>
+        ` + document.body.innerHTML;
+        document.body.innerHTML =
+            await window.krevonCommon.createPageLayout('Adult', inner);
+    }
+
+    // Token lives in JS memory only — closing the tab forces re-prompt.
+    let token = null;
+    // Editing-mode state for the channel form. null = create new.
+    let editingNetworkName = null;
+
+    function escHtml(s) {
+        if (s == null) return '';
+        return String(s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function showState(name) {
+        ['pristine', 'locked', 'unlocked'].forEach(s => {
+            document.getElementById('ad-state-' + s).classList.toggle('ad-state-hidden', s !== name);
+        });
+    }
+
+    async function api(method, path, body) {
+        const opts = { method, headers: { 'Content-Type': 'application/json' } };
+        if (token) opts.headers['X-Adult-Token'] = token;
+        if (body !== undefined) opts.body = JSON.stringify(body);
+        const r = await fetch('/system/adult' + path, opts);
+        let data = null;
+        try { data = await r.json(); } catch (_) { data = null; }
+        if (!r.ok) {
+            const err = new Error((data && data.detail) || ('HTTP ' + r.status));
+            err.status = r.status;
+            throw err;
+        }
+        return data;
+    }
+
+    async function bootstrap() {
+        // ALWAYS locked on page load — for everyone, admin included
+        // (2026-06-11). The earlier cap-bypass auto-unlocked
+        // admins, and the "Lock Now" memory lived in per-tab
+        // sessionStorage — so any fresh tab/session (e.g. after a
+        // container rebuild logged you out) came back unlocked. The
+        // PIN is the gate, not the account role; the token lives in
+        // JS memory only so every page visit re-prompts. Server-side
+        // API caps are unchanged.
+        try {
+            const status = await fetch('/system/adult/status').then(r => r.json());
+            if (!status.pin_configured) {
+                showState('pristine');
+                document.getElementById('ad-setup-input').focus();
+            } else {
+                showState('locked');
+                document.getElementById('ad-unlock-input').focus();
+            }
+        } catch (e) {
+            showState('locked');
+            document.getElementById('ad-unlock-error').textContent =
+                'Could not reach the server: ' + (e.message || e);
+        }
+    }
+
+    async function setupPin() {
+        const pin = document.getElementById('ad-setup-input').value.trim();
+        const errEl = document.getElementById('ad-setup-error');
+        errEl.textContent = '';
+        if (!/^\d{4}$/.test(pin)) {
+            errEl.textContent = 'PIN must be exactly 4 digits.';
+            return;
+        }
+        try {
+            const r = await api('POST', '/setup-pin', { pin });
+            token = r.token;
+            await onUnlock();
+        } catch (e) {
+            errEl.textContent = e.message || String(e);
+        }
+    }
+
+    async function unlock() {
+        const pin = document.getElementById('ad-unlock-input').value.trim();
+        const errEl = document.getElementById('ad-unlock-error');
+        errEl.textContent = '';
+        if (!/^\d{4}$/.test(pin)) {
+            errEl.textContent = 'PIN must be exactly 4 digits.';
+            return;
+        }
+        try {
+            const r = await api('POST', '/unlock', { pin });
+            token = r.token;
+            await onUnlock();
+        } catch (e) {
+            errEl.textContent = e.message || String(e);
+        }
+    }
+
+    async function onUnlock() {
+        showState('unlocked');
+        await Promise.all([
+            loadConfig(),
+            loadStations(),
+            loadContent(),
+        ]);
+    }
+
+    async function loadConfig() {
+        try {
+            const cfg = await api('GET', '/config');
+            document.getElementById('ad-libroot').value = cfg.library_root || '';
+            document.getElementById('ad-vis-toggle').checked = !!cfg.show_in_main_admin;
+        } catch (e) {
+            console.warn('loadConfig failed', e);
+        }
+    }
+
+    async function saveLibraryRoot() {
+        await window.krevonCommon.guardedSave('ad-libroot-save-btn', async () => {
+            const path = document.getElementById('ad-libroot').value.trim();
+            const msg = document.getElementById('ad-libroot-msg');
+            msg.textContent = '';
+            try {
+                await api('PUT', '/library-root', { path });
+                msg.textContent = 'Saved.';
+                setTimeout(() => { msg.textContent = ''; }, 3000);
+            } catch (e) {
+                msg.textContent = (e.message || String(e));
+                msg.style.color = 'var(--p-danger)';
+            }
+        });
+    }
+
+    async function scanLibrary() {
+        const btn = document.querySelector('button[onclick="window.adult.scanLibrary()"]');
+        const msg = document.getElementById('ad-libroot-msg');
+        msg.textContent = 'Scanning…';
+        try {
+            await window.krevonCommon.withButtonBusy(btn, 'Scanning…', async () => {
+                const r = await api('POST', '/scan');
+                const result = r && r.result || {};
+                msg.textContent = `Scan complete: added ${result.added || 0}, updated ${result.updated || 0}.`;
+                await loadContent();
+            });
+        } catch (e) {
+            msg.textContent = (e.message || String(e));
+        }
+    }
+
+    async function saveVisibility() {
+        const toggle = document.getElementById('ad-vis-toggle');
+        const on = toggle.checked;
+        const msg = document.getElementById('ad-vis-msg');
+        msg.textContent = '';
+        // toggle is a checkbox not a button — disable it during the
+        // PUT so a quick re-toggle doesn't race the network call.
+        toggle.disabled = true;
+        try {
+            await api('PUT', '/visibility', { show_in_main_admin: on });
+            msg.textContent = on
+                ? 'Adult channels now show on the regular admin + guide.'
+                : 'Adult channels are hidden everywhere except this page.';
+            setTimeout(() => { msg.textContent = ''; }, 3500);
+        } catch (e) {
+            msg.textContent = (e.message || String(e));
+        } finally {
+            toggle.disabled = false;
+        }
+    }
+
+    async function loadStations() {
+        const wrap = document.getElementById('ad-stations-list');
+        try {
+            const r = await api('GET', '/stations');
+            const stations = r.stations || [];
+            if (!stations.length) {
+                wrap.innerHTML = '<div class="ad-empty">No adult channels yet. Click <strong>+ New Channel</strong> to create one.</div>';
+                return;
+            }
+            const head = `
+                <div class="ad-row ad-row-head">
+                    <div>Name</div><div>Content folder</div><div>Channel</div><div>Hidden</div><div></div>
+                </div>`;
+            wrap.innerHTML = head + stations.map(s => {
+                const folder = (s.content_dir || '').split('/').pop() || '(root)';
+                return `
+                <div class="ad-row">
+                    <div>${escHtml(s.network_name || '')}</div>
+                    <div title="${escHtml(s.content_dir || '')}">${escHtml(folder)}</div>
+                    <div>${escHtml(String(s.channel_number || ''))}</div>
+                    <div>${s.hidden ? 'Yes' : 'No'}</div>
+                    <div style="display:flex; gap:4px; justify-content:flex-end;">
+                        <button class="p-btn p-btn-outline"
+                                onclick="window.adult.openEditForm(${escHtml(JSON.stringify(s.network_name || ''))})">Edit</button>
+                        <button class="p-btn p-btn-outline danger-text"
+                                onclick="window.adult.deleteStation(this, ${escHtml(JSON.stringify(s.network_name || ''))})">Delete</button>
+                    </div>
+                </div>`;
+            }).join('');
+        } catch (e) {
+            wrap.innerHTML = `<div class="ad-error">Could not load: ${escHtml(e.message || e)}</div>`;
+        }
+    }
+
+    async function loadContent() {
+        const wrap = document.getElementById('ad-content-list');
+        const countEl = document.getElementById('ad-content-count');
+        try {
+            const r = await api('GET', '/library/entries');
+            const entries = r.entries || [];
+            countEl.textContent = `${r.count || 0} item(s)`;
+            if (!entries.length) {
+                wrap.innerHTML = '<div class="ad-empty">No content indexed yet. Set the library root + click <strong>Scan Now</strong>.</div>';
+                return;
+            }
+            wrap.innerHTML = entries.map(e => {
+                const sub = (e.path || '').split('/').slice(0, -1).join('/');
+                return `
+                <div class="ad-content-row">
+                    <div>${escHtml(e.title || '(untitled)')}</div>
+                    <div title="${escHtml(e.path || '')}">${escHtml(sub)}</div>
+                    <div>${escHtml(e.duration ? Math.round(e.duration) + 's' : '')}</div>
+                </div>`;
+            }).join('');
+        } catch (e) {
+            wrap.innerHTML = `<div class="ad-error">Could not load: ${escHtml(e.message || e)}</div>`;
+        }
+    }
+
+    async function openCreateForm() {
+        editingNetworkName = null;
+        document.getElementById('ad-form-title').textContent = 'New Channel';
+        document.getElementById('ad-form-name').value = '';
+        document.getElementById('ad-form-channel').value = '';
+        document.getElementById('ad-form-hidden').checked = true;
+        document.getElementById('ad-form-keepaspect').checked = true;
+        document.getElementById('ad-form-scramble').value = '';
+        document.getElementById('ad-form-error').textContent = '';
+        await populateSubfolders();
+        document.getElementById('ad-form-overlay').classList.remove('ad-state-hidden');
+    }
+
+    async function openEditForm(networkName) {
+        try {
+            const r = await api('GET', '/stations');
+            const station = (r.stations || []).find(s => s.network_name === networkName);
+            if (!station) {
+                alert('Station not found.');
+                return;
+            }
+            editingNetworkName = networkName;
+            document.getElementById('ad-form-title').textContent = 'Edit ' + networkName;
+            document.getElementById('ad-form-name').value = station.network_name || '';
+            document.getElementById('ad-form-channel').value = station.channel_number || '';
+            document.getElementById('ad-form-hidden').checked = !!station.hidden;
+            document.getElementById('ad-form-keepaspect').checked =
+                station.video_keepaspect !== false;
+            document.getElementById('ad-form-scramble').value =
+                station.video_scramble_fx || '';
+            document.getElementById('ad-form-error').textContent = '';
+            await populateSubfolders(station.content_dir);
+            document.getElementById('ad-form-overlay').classList.remove('ad-state-hidden');
+        } catch (e) {
+            alert('Could not load station: ' + (e.message || e));
+        }
+    }
+
+    async function populateSubfolders(selectedPath) {
+        const sel = document.getElementById('ad-form-content-dir');
+        sel.innerHTML = '';
+        try {
+            const r = await api('GET', '/subfolders');
+            (r.folders || []).forEach(f => {
+                const opt = document.createElement('option');
+                opt.value = f.path;
+                opt.textContent = f.label;
+                if (selectedPath && f.path === selectedPath) opt.selected = true;
+                sel.appendChild(opt);
+            });
+        } catch (e) {
+            const opt = document.createElement('option');
+            opt.disabled = true;
+            opt.textContent = 'Could not load — ' + (e.message || e);
+            sel.appendChild(opt);
+        }
+    }
+
+    function closeForm() {
+        document.getElementById('ad-form-overlay').classList.add('ad-state-hidden');
+        editingNetworkName = null;
+    }
+
+    async function saveStation() {
+        await window.krevonCommon.guardedSave('ad-station-save-btn', async () => {
+            const errEl = document.getElementById('ad-form-error');
+            errEl.textContent = '';
+            const scramble = document.getElementById('ad-form-scramble').value || null;
+            const body = {
+                network_name: document.getElementById('ad-form-name').value.trim(),
+                channel_number: parseInt(document.getElementById('ad-form-channel').value, 10),
+                content_dir: document.getElementById('ad-form-content-dir').value,
+                hidden: document.getElementById('ad-form-hidden').checked,
+                video_keepaspect: document.getElementById('ad-form-keepaspect').checked,
+                video_scramble_fx: scramble,
+            };
+            if (!body.network_name) {
+                errEl.textContent = 'Channel name is required.';
+                return;
+            }
+            if (!Number.isFinite(body.channel_number)) {
+                errEl.textContent = 'Channel number is required.';
+                return;
+            }
+            try {
+                if (editingNetworkName) {
+                    await api('PUT', '/stations/' + encodeURIComponent(editingNetworkName), body);
+                } else {
+                    await api('POST', '/stations', body);
+                }
+                closeForm();
+                await loadStations();
+            } catch (e) {
+                errEl.textContent = (e.message || String(e));
+            }
+        });
+    }
+
+    async function deleteStation(btn, networkName) {
+        if (!confirm('Delete adult channel "' + networkName + '"? This cannot be undone.')) return;
+        try {
+            await window.krevonCommon.withButtonBusy(btn, 'Deleting…', async () => {
+                await api('DELETE', '/stations/' + encodeURIComponent(networkName));
+                await loadStations();
+            });
+        } catch (e) {
+            alert('Delete failed: ' + (e.message || e));
+        }
+    }
+
+    async function changePinPrompt() {
+        const oldPin = prompt('Current PIN (4 digits):');
+        if (!oldPin) return;
+        const newPin = prompt('New PIN (4 digits):');
+        if (!newPin) return;
+        if (!/^\d{4}$/.test(oldPin) || !/^\d{4}$/.test(newPin)) {
+            alert('PIN must be 4 digits.');
+            return;
+        }
+        try {
+            const r = await api('POST', '/change-pin', { old_pin: oldPin, new_pin: newPin });
+            token = r.token;
+            alert('PIN changed.');
+        } catch (e) {
+            alert('Change failed: ' + (e.message || e));
+        }
+    }
+
+    async function lockNow() {
+        try {
+            await api('POST', '/lock', {});
+        } catch (_) {}
+        token = null;
+        showState('locked');
+        document.getElementById('ad-unlock-input').value = '';
+        document.getElementById('ad-unlock-error').textContent = '';
+        document.getElementById('ad-unlock-input').focus();
+    }
+
+    // The IIFE is async (it awaits createPageLayout above), so by the
+    // time we get here DOMContentLoaded may have already fired. Run
+    // the boot directly instead of subscribing.
+    document.getElementById('ad-setup-input').addEventListener('keydown', e => {
+        if (e.key === 'Enter') setupPin();
+    });
+    document.getElementById('ad-unlock-input').addEventListener('keydown', e => {
+        if (e.key === 'Enter') unlock();
+    });
+    bootstrap();
+
+    window.adult = {
+        setupPin, unlock, saveLibraryRoot, scanLibrary, saveVisibility,
+        openCreateForm, openEditForm, closeForm, saveStation, deleteStation,
+        changePinPrompt, lockNow,
+    };
+})();
+</script>
+</body>
+</html>

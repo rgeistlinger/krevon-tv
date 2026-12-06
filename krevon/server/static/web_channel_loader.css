@@ -1,0 +1,32 @@
+/*
+   Shared "fade in from black" loader for any web channel page
+   served to a player's WebView (Linux Qt QtWebEngineQuick + Mac
+   WKWebView). Drop this stylesheet into every new web channel
+   HTML and the page will start as a black screen and fade in
+   when ready. Pair with web_channel_loader.js so the ready hook
+   fires automatically.
+
+   Pattern:
+     html { background: #000 }   — what shows during the cover
+     body { opacity: 0 }         — page is invisible at first
+     body.krevon-page-ready { opacity: 1 }  — fades in when JS adds
+                                            the ready class
+
+   Loaded BEFORE the page's own stylesheet so the page's body
+   styles can win on properties other than opacity (the loader
+   only sets opacity + transition + html bg).
+*/
+html, body {
+    margin: 0;
+    padding: 0;
+}
+html {
+    background: #000;
+}
+body {
+    opacity: 0;
+    transition: opacity 220ms ease-in;
+}
+body.krevon-page-ready {
+    opacity: 1;
+}

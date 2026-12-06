@@ -1,0 +1,1776 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Library - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .roots-table { width: 100%; border-collapse: collapse; font-size: 0.92em; margin-bottom: 1em; }
+        .roots-table th, .roots-table td { text-align: left; padding: 0.5em 0.6em; border-bottom: 1px solid var(--p-border); vertical-align: middle; }
+        .roots-table th { color: var(--p-text-muted); font-weight: 600; }
+        .roots-table input {
+            background: var(--p-bg); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.35em 0.55em; font-size: 0.95em;
+            width: 100%; box-sizing: border-box;
+        }
+        .lib-results-table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+        .lib-results-table th, .lib-results-table td {
+            text-align: left; padding: 0.5em 0.6em; border-bottom: 1px solid var(--p-border); vertical-align: middle;
+        }
+        .lib-results-table th { color: var(--p-text-muted); font-weight: 600; }
+        .lib-results-table tr:hover { background: var(--p-surface-2); }
+        .ctype-chip {
+            display: inline-block; padding: 2px 8px; border-radius: 12px;
+            font-size: 0.75em; background: var(--p-border); color: var(--p-text); margin-right: 4px;
+        }
+        /* content_type chips (legacy rows without a category) */
+        .ctype-chip.feature    { background: #1f6feb; color: #fff; }
+        .ctype-chip.commercial { background: #8b5a00; color: #fff; }
+        .ctype-chip.bump       { background: #6e3af2; color: #fff; }
+        /* category chips (preferred — one row per library_roots key) */
+        .ctype-chip.shows       { background: #1f6feb; color: #fff; }
+        .ctype-chip.movies      { background: #238636; color: #fff; }
+        .ctype-chip.specials    { background: #cb8c3f; color: #fff; }
+        .ctype-chip.commercials { background: #8b5a00; color: #fff; }
+        .ctype-chip.bumps       { background: #6e3af2; color: #fff; }
+        .ctype-chip.music       { background: #d946ef; color: #fff; }
+        .form-row { display: flex; gap: 0.75em; align-items: flex-end; flex-wrap: wrap; margin-bottom: 1em; }
+        .form-row label { color: var(--p-text-muted); font-size: 0.85em; display: block; margin-bottom: 2px; }
+        .form-row input, .form-row select {
+            background: var(--p-bg); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.4em 0.6em; font-size: 0.95em;
+        }
+        .form-row .wide { flex: 1; min-width: 16em; }
+        .form-row .medium { width: 12em; }
+        .truncate { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .danger-zone {
+            background: #2c0d11; border: 1px dashed var(--p-danger); border-radius: 6px;
+            padding: 1em; margin-top: 1em;
+        }
+        .danger-zone h3 { margin-top: 0; color: var(--p-danger); font-size: 0.95em; }
+
+        /* Rebuild scope picker.
+           Designed to be unambiguously a multi-select checkbox group:
+            - real native-looking checkboxes (sized, accented blue)
+            - plain text labels (no chip backgrounds — chips suggested
+              "is this a button?")
+            - explicit "Scope:" lead-in + helper text so the user knows
+              what the controls do before clicking
+            - "Select all / Clear" links for fast bulk action */
+        .rebuild-scope {
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            padding: 0.75em 0.9em;
+            margin: 0.6em 0 0.9em;
+        }
+        .rebuild-scope .scope-head {
+            display: flex; justify-content: space-between; align-items: center;
+            font-size: 0.85em; color: var(--p-text-muted);
+            margin-bottom: 0.5em;
+        }
+        .rebuild-scope .scope-head strong { color: var(--p-text); font-weight: 600; }
+        .rebuild-scope .scope-actions a {
+            color: var(--p-accent); text-decoration: none; cursor: pointer;
+            margin-left: 0.6em; font-size: 0.85em;
+        }
+        .rebuild-scope .scope-actions a:hover { text-decoration: underline; }
+        .scope-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+            gap: 0.2em 0.6em;
+        }
+        /* Theme's global `label { margin-top: 1em; color: #61afef }`
+           was misaligning these horizontally and recoloring them blue.
+           Explicit reset here. */
+        .scope-grid label {
+            display: flex !important;
+            align-items: center;
+            gap: 0.45em;
+            color: var(--p-text) !important;
+            font-size: 0.95em;
+            font-weight: 400 !important;
+            cursor: pointer;
+            user-select: none;
+            margin: 0 !important;
+            padding: 0.1em 0;
+        }
+        /* Theme has `input { background: #1f242c !important; padding:
+           0.7em; border: ... }` which kills the native checkbox
+           render entirely (you click and nothing visibly happens).
+           Force the native UA control back via appearance: auto and
+           override the conflicting properties. The !important on
+           `background` from the theme means we have to !important it
+           back; a sentinel transparent value isn't enough — needs
+           the actual auto/initial keyword. */
+        .scope-grid input[type="checkbox"] {
+            -webkit-appearance: auto !important;
+            -moz-appearance: auto !important;
+            appearance: auto !important;
+            width: 18px !important; height: 18px !important;
+            min-width: 18px;
+            margin: 0 !important;
+            padding: 0 !important;
+            background: revert !important;
+            border: revert !important;
+            accent-color: var(--p-accent);
+            cursor: pointer;
+            flex-shrink: 0;
+            box-sizing: content-box;
+        }
+
+        /* Directory-picker modal */
+        .dir-modal-backdrop {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+            display: none; align-items: center; justify-content: center;
+            z-index: 1000;
+        }
+        .dir-modal-backdrop.open { display: flex; }
+        .dir-modal {
+            background: var(--p-popover); border: 1px solid var(--p-border); border-radius: 8px;
+            padding: 1.25em; min-width: 480px; max-width: 720px;
+            max-height: 80vh; display: flex; flex-direction: column;
+        }
+        .dir-modal h2 { margin-top: 0; font-size: 1.1em; }
+        .dir-modal-path {
+            font-family: monospace; font-size: 0.85em; color: var(--p-accent);
+            background: var(--p-bg); padding: 0.5em 0.7em; border-radius: 4px;
+            margin-bottom: 0.5em; word-break: break-all;
+        }
+        .dir-modal-list {
+            flex: 1; overflow-y: auto; border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.25em; min-height: 240px;
+        }
+        .dir-row {
+            display: flex; align-items: center; gap: 0.5em;
+            padding: 0.45em 0.6em; cursor: pointer; border-radius: 3px;
+            font-size: 0.92em;
+        }
+        .dir-row:hover { background: var(--p-surface-2); }
+        .dir-row .icon { color: var(--p-accent); width: 1.2em; text-align: center; }
+        .dir-row.up .icon { color: var(--p-text-muted); }
+        .dir-modal-actions {
+            display: flex; gap: 0.5em; justify-content: flex-end; margin-top: 1em;
+        }
+    </style>
+</head>
+<body>
+<script src="/static/common.js?v=portal80"></script>
+<script src="/static/progress_panel.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+    const content = `
+                <nav class="p-subnav" aria-label="Library sections">
+                    <a href="/static/library.html" class="p-subnav-link active">Library</a>
+                    <a href="/static/incoming.html" class="p-subnav-link">Incoming</a>
+                    <a href="/static/library_health.html" class="p-subnav-link">Health</a>
+                    <a href="/static/transcode.html" class="p-subnav-link">Convert</a>
+                    <a href="/static/commercials.html" class="p-subnav-link">Commercials</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>Library</h1>
+                        <p class="desc">Universal library roots, scan status, and files.</p>
+                    </div>
+                </div>
+<div id="banner" class="banner" style="display:none;"></div>
+
+        <div class="lib-card">
+            <h2>Library Overview</h2>
+            <div id="statsRow" class="stat-row"><div class="empty">Loading…</div></div>
+            <div style="margin-top: 1em;">
+                <p class="help" style="margin-bottom: 0.4em;">A background agent periodically rescans every library root, picks up new files, and prunes deletions — you don't normally need to touch this. Use a button below if you just dropped content in and don't want to wait. Tick categories to scope the scan; leave them all blank to scan everything.</p>
+                <div id="rebuildCategories" class="rebuild-scope">
+                    <div class="empty" style="padding:0.5em">Loading categories…</div>
+                </div>
+                <button id="btnUpdate" class="p-btn p-btn-primary" onclick="doRebuild(false)">Update Library</button>
+                <button id="btnRebuild" class="p-btn p-btn-outline" onclick="doRebuild(true)" style="margin-left: 0.4em;">Rebuild Library</button>
+                <span id="rebuildHint" class="help" style="margin-left: 0.5em;"></span>
+                <p class="help" style="margin-top: 0.4em;">
+                  <strong>Update</strong>: fast incremental — picks up new + changed files only. Use this almost always.
+                  <strong>Rebuild</strong>: full re-read of every file (ffprobe, NFO + poster sidecars, ID3 tags). Use after editing sidecars or when something looks wrong.
+                </p>
+                <div id="scanProgress" style="display:none; margin-top:1em;"></div>
+            </div>
+        </div>
+
+        <!-- Reconcile renames — only renders when the scanner queued
+             ambiguous orphan/new-row pairs that need operator pick.
+             Kicked off by loadReconcilePending() at the bottom of the
+             DOMContentLoaded handler; stays display:none otherwise. -->
+        <div class="lib-card" id="reconcileCard" style="display:none;">
+            <h2>Reconcile renamed files <span id="reconcileBadge" style="color:#ff9357; font-size:0.7em; vertical-align:middle;"></span></h2>
+            <p class="help">
+              Files that disappeared from disk during the last scan, paired with newly-found files
+              that look like possible matches (same size + mtime). Pick the right partner from
+              each dropdown and click <strong>Link</strong> — the existing library row updates to
+              the new path in place, every schedule block that referenced it gets refreshed, and
+              your sequence position stays intact. Pick <strong>Skip</strong> if the missing file
+              is a true delete and the new files are unrelated.
+            </p>
+            <div style="display:flex; gap:0.5em; margin:0.6em 0 1em 0;">
+                <button class="p-btn p-btn-outline" onclick="loadReconcilePending()">Refresh</button>
+                <button class="p-btn p-btn-primary" id="btn-link-all-defaults" onclick="reconcileLinkAllDefaults()"
+                        title="Link every pending entry using its first (most-likely) candidate. Skip any with multiple equally-plausible candidates by leaving them and reviewing manually.">
+                    Link all using default candidate
+                </button>
+            </div>
+            <div id="reconcilePending"></div>
+        </div>
+
+        <div class="lib-card">
+            <h2>Chapter Markers</h2>
+            <p class="help" style="margin-bottom: 0.4em;">
+              The schedule generator places commercial breaks at chapter boundaries. We use baked-in chapters when a file has them, and otherwise auto-detect break points by scanning for fade-to-black, audio silence, and scene changes. <strong>New files added by a library scan are detected automatically</strong> in a background thread — the buttons below are for catching up the existing backlog or re-running after threshold tuning.
+            </p>
+            <p class="help" style="margin-bottom: 0.6em;">
+              Detection is CPU-heavy — figure roughly <strong>2-15 minutes per file</strong> depending on length and resolution. Movies dominate the cost; if you just dropped in TV episodes, scope to <em>TV Shows</em> to stay quick.
+            </p>
+            <div id="chapterStatsRow" class="stat-row" style="margin-bottom: 0.6em;">
+              <div class="empty">Loading…</div>
+            </div>
+            <div id="chapterCategories" class="rebuild-scope" style="margin-bottom: 0.6em;">
+              <div class="scope-head">
+                <span><strong>Scope:</strong> tick one or both categories, or leave both blank to scan everything.</span>
+                <span class="scope-actions">
+                  <a onclick="setAllChapterCats(true)">Select all</a>
+                  <a onclick="setAllChapterCats(false)">Clear</a>
+                </span>
+              </div>
+              <div class="scope-grid">
+                <label><input type="checkbox" class="chapter-cat" value="shows"> TV Shows</label>
+                <label><input type="checkbox" class="chapter-cat" value="movies"> Movies</label>
+              </div>
+            </div>
+            <button id="btnChapterDetect"  class="p-btn p-btn-primary" onclick="doChapterDetect(false)">Detect Chapters</button>
+            <button id="btnChapterRedetect" class="p-btn p-btn-outline" onclick="doChapterDetect(true)" style="margin-left: 0.4em;">Re-detect Derived</button>
+            <span id="chapterHint" class="help" style="margin-left: 0.5em;"></span>
+            <p class="help" style="margin-top: 0.4em;">
+              <strong>Detect Chapters</strong>: scans files with no chapters yet. Skips intrinsic, derived, and operator-overridden rows. Safe, incremental.
+              <strong>Re-detect Derived</strong>: re-runs detection on derived rows only — for after threshold tuning. Intrinsic and overridden rows are always preserved.
+            </p>
+            <p class="help" style="margin-top: 0.2em;">
+              Existing schedules are <em>not</em> regenerated when detection finishes; click <strong>Reset Schedule</strong> in the schedule editor when you want a station to use new break placements.
+            </p>
+            <div id="chapterProgress" style="display:none; margin-top:1em;"></div>
+        </div>
+
+        <div class="lib-card">
+            <h2>Metadata enrichment</h2>
+            <p class="help" style="margin-bottom: 0.4em;">
+              Reaches out to TMDB to fill in show titles, episode names, overviews, posters, and air dates for files that didn't ship with that metadata. New files added by a library scan are auto-enriched in the background — this card is for catching up the existing backlog, re-running after TMDB updates, or scoping a refresh to one category.
+            </p>
+            <p class="help" style="margin-bottom: 0.6em;">
+              Network-bound (TMDB rate-limits to ~4 req/s) and safe to re-run — already-enriched rows are skipped.
+            </p>
+            <div id="enrichCategories" class="rebuild-scope" style="margin-bottom: 0.6em;">
+              <div class="scope-head">
+                <span><strong>Scope:</strong> leave blank for everything, or tick a category.</span>
+                <span class="scope-actions">
+                  <a onclick="setAllEnrichCats(true)">Select all</a>
+                  <a onclick="setAllEnrichCats(false)">Clear</a>
+                </span>
+              </div>
+              <div class="scope-grid">
+                <label><input type="checkbox" class="enrich-cat" value="shows"> TV Shows</label>
+                <label><input type="checkbox" class="enrich-cat" value="movies"> Movies</label>
+              </div>
+            </div>
+            <button id="btnEnrich" class="p-btn p-btn-primary" onclick="doEnrich()">Enrich Metadata</button>
+            <span id="enrichHint" class="help" style="margin-left: 0.5em;"></span>
+            <p class="help" style="margin-top: 0.4em;">
+              Safe to leave running — the portal stays responsive. If you reload this page mid-run, the button picks back up where it was.
+            </p>
+            <div id="enrichProgress" style="display:none; margin-top:1em;"></div>
+        </div>
+
+        <div class="lib-card" id="quarantineCard" style="display:none;">
+            <h2>Transcode quarantine <span id="quarantineBadge" style="color:var(--p-text-muted); font-weight:normal; font-size:0.85em;"></span></h2>
+            <p class="help">
+              When the Convert tool replaces an original file in place, the original moves here rather than being deleted. The system auto-sweeps files older than 30 days at 03:15 daily; use this card to delete them sooner.
+            </p>
+            <p class="help" style="margin-top: 0.4em;">
+              <strong>Preview</strong> reads the quarantine and lists what's there. <strong>Delete</strong> removes the files you select. Deletes are permanent — they don't go to a second-stage trash.
+            </p>
+            <button id="btnQuarantinePreview" class="p-btn p-btn-primary" onclick="quarantinePreview()">Preview quarantine</button>
+            <button id="btnQuarantineDeleteAll" class="p-btn p-btn-danger" onclick="quarantineDeleteAll()" disabled style="margin-left: 0.4em;">Delete all</button>
+            <span id="quarantineHint" class="help" style="margin-left: 0.5em;"></span>
+            <div id="quarantineReport" style="display:none; margin-top:1em;"></div>
+        </div>
+
+        <div class="lib-card">
+            <h2>Sequence housekeeping</h2>
+            <p class="help">
+              Sequence cells in the schedule grid remember where they were in their rotation, so an interrupted run resumes in place. Deleting a cell leaves that bookmark behind — harmless until you re-add a cell with the same name and tag, which then picks up at the old position. Use this to clean up the leftovers.
+            </p>
+            <p class="help" style="margin-top: 0.4em;">
+              <strong>Preview</strong> runs a read-only scan and lists what would be deleted. Nothing changes. <strong>Delete orphans</strong> only enables after a preview reports orphans and commits the deletion.
+            </p>
+            <button id="btnOrphanPreview" class="p-btn p-btn-primary" onclick="doOrphanPreview()">Preview orphan sequences</button>
+            <button id="btnOrphanDelete" class="p-btn p-btn-danger" onclick="doOrphanDelete()" disabled style="margin-left: 0.4em;">Delete orphans</button>
+            <span id="orphanHint" class="help" style="margin-left: 0.5em;"></span>
+            <div id="orphanReport" style="display:none; margin-top:1em;"></div>
+        </div>
+
+        <div class="lib-card">
+            <h2>Library Roots</h2>
+            <p class="help">Map content categories to filesystem directories. Paths are as the Krevon server sees them — not your host machine's. In Docker, that means the path inside the container. Use <strong>Browse</strong> next to each row to pick a directory the server can see.</p>
+            <table class="roots-table" id="rootsTable"><tbody></tbody></table>
+            <button class="p-btn p-btn-outline" onclick="addRootRow()">+ Add category</button>
+            <button id="roots-save-btn" class="p-btn p-btn-primary" onclick="saveRoots()" style="margin-left: 0.5em;">Save</button>
+            <span id="rootsSavedHint" class="help" style="margin-left: 0.5em;"></span>
+        </div>
+
+        <!-- Directory-picker modal (hidden until openDirPicker fires) -->
+        <div id="dirModalBackdrop" class="dir-modal-backdrop" onclick="if(event.target===this)closeDirPicker()">
+            <div class="dir-modal">
+                <h2>Pick a directory</h2>
+                <p class="help" style="margin-top:0">Browsing the server's folders. Pick the folder that holds this kind of media (on Docker, a folder under <code>/app/media</code>).</p>
+                <div id="dirModalPath" class="dir-modal-path">/</div>
+                <div id="dirModalList" class="dir-modal-list"><div class="empty">Loading…</div></div>
+                <div class="dir-modal-actions">
+                    <button class="p-btn p-btn-outline" onclick="closeDirPicker()">Cancel</button>
+                    <button id="dirModalUseBtn" class="p-btn p-btn-primary" onclick="useCurrentDir()">Use this directory</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="lib-card" id="tx-queue-card" style="display:none;">
+            <h2>Convert queue <span id="tx-queue-counts" style="color:var(--p-text-muted); font-weight:normal; font-size:0.85em;"></span></h2>
+            <p class="help" style="margin-bottom:0.6em;">
+              Re-encoding jobs running in the background. Per-episode and show-level conversion is started from the
+              show detail page or the library edit modal &mdash; this card is the queue monitor.
+            </p>
+            <a href="/static/transcode.html" class="p-btn p-btn-outline">Open Convert queue</a>
+        </div>
+
+        <div class="lib-card">
+            <h2>Browse / Search</h2>
+            <div class="form-row">
+                <div>
+                    <label>Search</label>
+                    <input id="searchQ" class="wide" placeholder="title, episode, file path..." onkeydown="if(event.key==='Enter')doSearch()">
+                </div>
+                <div>
+                    <label>Type</label>
+                    <select id="searchType" class="medium" onchange="doSearch()">
+                        <option value="">All</option>
+                        <option value="cat:shows">TV</option>
+                        <option value="cat:movies">Movies</option>
+                        <option value="cat:specials">Specials</option>
+                        <option value="cat:commercials">Commercials</option>
+                        <option value="cat:bumps">Bumps</option>
+                        <option value="cat:music">Music</option>
+                    </select>
+                </div>
+                <button class="p-btn p-btn-outline" onclick="doSearch()">Search</button>
+            </div>
+            <div id="searchResults"><div class="help">Search the library to see matching files.</div></div>
+        </div>
+
+    `;
+    if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+        document.body.innerHTML = await window.krevonCommon.createPageLayout('Library', content);
+    } else {
+        document.body.innerHTML = content;
+    }
+    await Promise.all([loadStats(), loadRoots(), loadChapterStats(), loadReconcilePending(), loadTranscodeQueueSummary(), loadQuarantineSummary()]);
+});
+
+// ----- Transcode quarantine -------------------------------------
+// Mirrors the orphan-sequence two-step UX: Preview → Delete. The card
+// auto-shows when scan reveals any files in quarantine, stays hidden
+// otherwise. Auto-sweep removes files older than 30 days at 03:15
+// daily; this UI is for deleting sooner.
+let _quarantineReport = null;
+
+async function loadQuarantineSummary() {
+    // Cheap probe — if scan reports zero files, hide the card.
+    const card = document.getElementById('quarantineCard');
+    const badge = document.getElementById('quarantineBadge');
+    if (!card) return;
+    try {
+        const r = await fetch('/housekeeping/transcode_quarantine');
+        if (!r.ok) { card.style.display = 'none'; return; }
+        const d = await r.json();
+        if (!d.total_files) {
+            card.style.display = 'none';
+            return;
+        }
+        card.style.display = '';
+        const gb = (d.total_bytes / (1024 * 1024 * 1024)).toFixed(2);
+        badge.textContent = `· ${d.total_files} file${d.total_files === 1 ? '' : 's'} · ${gb} GB · oldest ${d.oldest_age_days}d`;
+    } catch (_) {
+        card.style.display = 'none';
+    }
+}
+
+async function quarantinePreview() {
+    const btnPreview = document.getElementById('btnQuarantinePreview');
+    const btnAll = document.getElementById('btnQuarantineDeleteAll');
+    const hint = document.getElementById('quarantineHint');
+    btnPreview.disabled = true;
+    btnPreview.textContent = 'Loading…';
+    hint.textContent = '';
+    try {
+        const r = await fetch('/housekeeping/transcode_quarantine');
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        _quarantineReport = d;
+        _renderQuarantineReport(d);
+        btnAll.disabled = (d.total_files === 0);
+    } catch (e) {
+        hint.textContent = `Preview failed: ${e.message || e}`;
+        hint.style.color = '#f0bdbd';
+    } finally {
+        btnPreview.disabled = false;
+        btnPreview.textContent = 'Preview quarantine';
+    }
+}
+
+function _renderQuarantineReport(d) {
+    const container = document.getElementById('quarantineReport');
+    container.style.display = 'block';
+    if (d.total_files === 0) {
+        container.innerHTML =
+            `<div style="padding:0.6em; background:#1a4a1a; color:#a3e7a3; border-radius:4px;">` +
+            `Quarantine is empty.</div>`;
+        return;
+    }
+    const dayBlocks = [];
+    const dayKeys = Object.keys(d.by_day || {}).sort().reverse(); // newest first
+    for (const k of dayKeys) {
+        const day = d.by_day[k];
+        const rows = day.files.map(f => {
+            const mb = (f.size / (1024 * 1024)).toFixed(1);
+            return `<tr>
+                <td><code style="font-size:0.82em;">${escapeHtml(f.name)}</code></td>
+                <td style="text-align:right; font-variant-numeric:tabular-nums;">${mb} MB</td>
+                <td><button class="p-btn p-btn-danger lib-qdel" style="padding:0.2em 0.6em; font-size:0.82em;"
+                            data-rel="${escapeHtml(f.rel)}">Delete</button></td>
+            </tr>`;
+        }).join('');
+        const gb = (day.bytes / (1024 * 1024 * 1024)).toFixed(2);
+        dayBlocks.push(`
+            <div style="margin-bottom:1em;">
+                <div style="font-weight:600; margin-bottom:0.3em;">
+                    ${escapeHtml(k)}
+                    <span style="color:var(--p-text-muted); font-weight:normal; font-size:0.85em;">
+                        · ${day.count} file${day.count === 1 ? '' : 's'} · ${gb} GB · ${day.age_days}d old
+                    </span>
+                </div>
+                <table class="lib-results-table" style="width:100%;">
+                    <thead><tr><th>File</th><th style="text-align:right;">Size</th><th></th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
+        `);
+    }
+    const totalGb = (d.total_bytes / (1024 * 1024 * 1024)).toFixed(2);
+    container.innerHTML = `
+        <div style="margin-bottom:0.8em; color:var(--p-text-muted); font-size:0.9em;">
+            ${d.total_files} file${d.total_files === 1 ? '' : 's'} · ${totalGb} GB total
+        </div>
+        ${dayBlocks.join('')}
+    `;
+    // data-attr + listener, NOT inline onclick with a quoted arg:
+    // escapeHtml turns ' into an entity the HTML parser decodes right
+    // back inside the attribute, so any filename with an apostrophe
+    // ("Don't Look Back…") produced a dead button (silent SyntaxError)
+    // — same class as the commercials Queue-button bug.
+    container.querySelectorAll('.lib-qdel').forEach(btn => {
+        btn.onclick = () => quarantineDeleteOne(btn.dataset.rel, btn);
+    });
+}
+
+async function quarantineDeleteOne(rel, btn) {
+    if (!confirm(`Permanently delete quarantined file?\n\n${rel}`)) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Deleting…'; }
+    try {
+        const r = await fetch('/housekeeping/transcode_quarantine/delete', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({names: [rel]}),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        await quarantinePreview();
+        await loadQuarantineSummary();
+    } catch (e) {
+        alert(`Delete failed: ${e.message || e}`);
+        if (btn) { btn.disabled = false; btn.textContent = 'Delete'; }
+    }
+}
+
+async function quarantineDeleteAll() {
+    if (!_quarantineReport || _quarantineReport.total_files === 0) return;
+    const n = _quarantineReport.total_files;
+    const gb = (_quarantineReport.total_bytes / (1024 * 1024 * 1024)).toFixed(2);
+    if (!confirm(
+        `Permanently delete ALL ${n} quarantined file${n === 1 ? '' : 's'} (${gb} GB)?\n\nThis cannot be undone.`
+    )) return;
+    const btn = document.getElementById('btnQuarantineDeleteAll');
+    btn.disabled = true;
+    btn.textContent = 'Deleting…';
+    try {
+        const r = await fetch('/housekeeping/transcode_quarantine/delete', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({delete_all: true}),
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        await quarantinePreview();
+        await loadQuarantineSummary();
+        const hint = document.getElementById('quarantineHint');
+        hint.style.color = '#a3e7a3';
+        const dgb = (d.deleted_bytes / (1024 * 1024 * 1024)).toFixed(2);
+        hint.textContent = `Deleted ${d.deleted_count} file(s), reclaimed ${dgb} GB.`;
+    } catch (e) {
+        alert(`Delete all failed: ${e.message || e}`);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Delete all';
+    }
+}
+
+// ----- Convert queue summary card --------------------------------
+// Polls /admin/transcode/jobs every 8s and reveals the Convert card
+// when there's any non-zero queued/running/recent activity.
+let _txCardPollTimer = null;
+async function loadTranscodeQueueSummary() {
+    const card = document.getElementById('tx-queue-card');
+    const counts = document.getElementById('tx-queue-counts');
+    if (!card || !counts) return;
+    if (_txCardPollTimer) { clearTimeout(_txCardPollTimer); _txCardPollTimer = null; }
+    try {
+        const r = await window.krevonApi.get('admin/transcode/jobs?limit=1');
+        const s = (r && r.summary) || {};
+        const q = s.queued || 0;
+        const run = s.running || 0;
+        const done = s.done || 0;
+        const failed = s.failed || 0;
+        const total = q + run + done + failed + (s.cancelled || 0);
+        if (total === 0) {
+            card.style.display = 'none';
+        } else {
+            card.style.display = '';
+            const parts = [];
+            if (run)   parts.push(`<span style="color:#bfe3ff;">${run} running</span>`);
+            if (q)     parts.push(`<span>${q} queued</span>`);
+            if (done)  parts.push(`<span style="color:#b6e8c2;">${done} done</span>`);
+            if (failed) parts.push(`<span style="color:#f0bdbd;">${failed} failed</span>`);
+            counts.innerHTML = '· ' + parts.join(' · ');
+        }
+        // Faster cadence when active; slow when idle.
+        const active = (q + run) > 0;
+        _txCardPollTimer = setTimeout(loadTranscodeQueueSummary, active ? 4000 : 20000);
+    } catch (e) {
+        // Hide the card on permission/auth errors — operator might
+        // not have system.features capability. Don't keep polling
+        // in that case to avoid 401 spam.
+        if (e && (e.status === 401 || e.status === 403)) {
+            card.style.display = 'none';
+            return;
+        }
+        _txCardPollTimer = setTimeout(loadTranscodeQueueSummary, 20000);
+    }
+}
+
+// ---------------------------------------------------------------------
+// Reconcile pending-renames inline section. Hidden when nothing pending.
+// ---------------------------------------------------------------------
+
+async function loadReconcilePending() {
+    const card = document.getElementById('reconcileCard');
+    const badge = document.getElementById('reconcileBadge');
+    const wrap = document.getElementById('reconcilePending');
+    if (!card || !wrap) return;
+    try {
+        const r = await fetch('/library/reconcile/pending');
+        if (!r.ok) { card.style.display = 'none'; return; }
+        const d = await r.json();
+        const items = d.pending || [];
+        if (!items.length) { card.style.display = 'none'; return; }
+        card.style.display = '';
+        if (badge) badge.textContent = `(${items.length})`;
+        wrap.innerHTML = items.map(it => {
+            const showCtx = it.episode_title
+                ? `${escapeHtml(it.show_title || it.derived_tag || '')} — ${escapeHtml(it.episode_title)}`
+                : escapeHtml(it.show_title || it.title || it.derived_tag || '(no metadata)');
+            const opts = (it.candidates || []).map((c, i) =>
+                `<option value="${escapeHtml(c)}"${i === 0 ? ' selected' : ''}>${escapeHtml(reconcileBasename(c))}</option>`
+            ).join('');
+            return `
+                <div class="reconcile-row" data-pending-id="${it.pending_id}"
+                     style="display:grid; grid-template-columns:1fr 1fr auto auto; gap:1em; align-items:center; padding:0.85em 0; border-bottom:1px solid var(--p-border);">
+                    <div>
+                        <div style="margin-bottom:0.2em;">${showCtx}</div>
+                        <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.8em;">
+                            <code>${escapeHtml(it.old_realpath)}</code>
+                        </div>
+                        <div class="help" style="font-size:0.75em;">dbid ${it.old_dbid} · detected ${escapeHtml(it.detected_at || '—')}</div>
+                    </div>
+                    <div>
+                        <select style="width:100%; background:var(--p-bg); color:var(--p-text); border:1px solid var(--p-border); padding:0.35em; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:0.8em;">
+                            ${opts}
+                        </select>
+                        <div class="help" style="font-size:0.75em;">${(it.candidates || []).length} candidate${(it.candidates || []).length === 1 ? '' : 's'} with same size + mtime</div>
+                    </div>
+                    <div><button class="p-btn p-btn-primary" onclick="reconcileLink(${it.pending_id}, this)">Link</button></div>
+                    <div><button class="p-btn p-btn-outline" onclick="reconcileSkip(${it.pending_id}, this)">Skip</button></div>
+                </div>
+            `;
+        }).join('');
+    } catch (e) {
+        card.style.display = 'none';
+    }
+}
+
+async function reconcileLink(pendingId, btn) {
+    const row = btn.closest('.reconcile-row');
+    const select = row.querySelector('select');
+    const chosen = select.value;
+    if (!chosen) return;
+    row.querySelectorAll('button').forEach(b => b.disabled = true);
+    try {
+        const r = await fetch('/library/reconcile/resolve', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({pending_id: pendingId, action: 'link', chosen_new_realpath: chosen}),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+        const rw = d.plan_rewrite || {};
+        showBanner(`Linked. ${rw.blocks_rewritten || 0} block(s) had their plan refreshed (${rw.paths_replaced || 0} path replacement${(rw.paths_replaced || 0) === 1 ? '' : 's'}).`, 'ok');
+        row.remove();
+        if (!document.querySelectorAll('.reconcile-row').length) {
+            document.getElementById('reconcileCard').style.display = 'none';
+        }
+    } catch (e) {
+        showBanner(`Link failed: ${e.message || e}`, 'err');
+        row.querySelectorAll('button').forEach(b => b.disabled = false);
+    }
+}
+
+async function reconcileSkip(pendingId, btn) {
+    const row = btn.closest('.reconcile-row');
+    row.querySelectorAll('button').forEach(b => b.disabled = true);
+    try {
+        const r = await fetch('/library/reconcile/resolve', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({pending_id: pendingId, action: 'skip'}),
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+        showBanner('Skipped. Old row will be pruned on the next scan.', 'ok');
+        row.remove();
+        if (!document.querySelectorAll('.reconcile-row').length) {
+            document.getElementById('reconcileCard').style.display = 'none';
+        }
+    } catch (e) {
+        showBanner(`Skip failed: ${e.message || e}`, 'err');
+        row.querySelectorAll('button').forEach(b => b.disabled = false);
+    }
+}
+
+async function reconcileLinkAllDefaults() {
+    const rows = document.querySelectorAll('.reconcile-row');
+    if (!rows.length) return;
+    if (!confirm(`Link all ${rows.length} pending entries using their first candidate? Anything with more than one candidate will need manual review for an alternate pick — using the default applies our best guess.`)) return;
+    let ok = 0, fail = 0;
+    for (const row of rows) {
+        const pendingId = parseInt(row.dataset.pendingId, 10);
+        const chosen = row.querySelector('select').value;
+        try {
+            const r = await fetch('/library/reconcile/resolve', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({pending_id: pendingId, action: 'link', chosen_new_realpath: chosen}),
+            });
+            if (r.ok) { ok++; row.remove(); } else { fail++; }
+        } catch (_) { fail++; }
+    }
+    if (!document.querySelectorAll('.reconcile-row').length) {
+        document.getElementById('reconcileCard').style.display = 'none';
+    }
+    showBanner(`Linked ${ok} / ${ok + fail}. ${fail ? `${fail} failed — check those manually.` : 'All done.'}`, fail ? 'warn' : 'ok');
+}
+
+function reconcileBasename(p) {
+    return p ? String(p).split('/').pop() : '';
+}
+
+function showBanner(msg, kind) {
+    const b = document.getElementById('banner');
+    if (!b) return;
+    b.style.display = '';
+    b.textContent = msg;
+    b.style.padding = '0.6em 1em';
+    b.style.borderRadius = '4px';
+    b.style.margin = '0.6em 0 1em 0';
+    b.style.background = (kind === 'ok')   ? '#1f3a1f'
+                       : (kind === 'warn') ? '#3a3a1f'
+                       : (kind === 'err')  ? '#3a1f1f'
+                       : 'var(--p-bg-tint)';
+    clearTimeout(showBanner._t);
+    showBanner._t = setTimeout(() => { b.style.display = 'none'; }, 6000);
+}
+
+// Friendly labels — what the user sees in chips. Maps the library's
+// raw category value (shows/movies/commercials/bumps/specials) to
+// title-cased display strings. Module scope so chips, filter dropdown,
+// and rebuild-category checkboxes all use the same vocabulary.
+const CATEGORY_LABELS = {
+    shows:       'TV',
+    movies:      'Movies',
+    specials:    'Specials',
+    commercials: 'Commercials',
+    bumps:       'Bumps',
+    music:       'Music',
+    // The 'other' root (media/Other) holds the music-video channels'
+    // folders (MTV); its key stays 'other', the label says what it is.
+    other:       'Music Videos',
+    games:       'Games',
+    adult:       'Adult',
+};
+// ---------- Stats ----------
+async function loadStats() {
+    const wrap = document.getElementById('statsRow');
+    try {
+        const res = await fetch('/library/stats');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const s = await res.json();
+        const cells = [`
+            <div class="stat-cell"><div class="stat-num">${s.total}</div><div class="stat-label">Total entries</div></div>
+        `];
+        // Prefer category breakdown — 'feature' content_type lumps
+        // shows/movies/music together and isn't useful on its own.
+        const cats = s.by_category || {};
+        // Canonical order — required categories first, then anything
+        // else (unknown / user-added) alphabetically.
+        const order = ['shows', 'movies', 'music', 'commercials', 'bumps', 'specials'];
+        const seen = new Set();
+        for (const k of order) {
+            if (cats[k] !== undefined) {
+                cells.push(`<div class="stat-cell"><div class="stat-num">${cats[k]}</div><div class="stat-label">${escapeHtml(categoryLabel(k))}</div></div>`);
+                seen.add(k);
+            }
+        }
+        for (const k of Object.keys(cats).sort()) {
+            if (seen.has(k)) continue;
+            cells.push(`<div class="stat-cell"><div class="stat-num">${cats[k]}</div><div class="stat-label">${escapeHtml(categoryLabel(k))}</div></div>`);
+        }
+        wrap.innerHTML = cells.join('');
+    } catch (e) {
+        wrap.innerHTML = `<div class="empty">Stats failed: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+// ---------- Roots editor ----------
+let LOADED_ROOTS = {};
+async function loadRoots() {
+    const tbody = document.querySelector('#rootsTable tbody');
+    try {
+        const res = await fetch('/library/roots');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json();
+        LOADED_ROOTS = body.library_roots || {};
+        renderRoots();
+        renderRebuildCategories();
+    } catch (e) {
+        tbody.innerHTML = `<tr><td colspan="3" class="empty">Roots failed: ${escapeHtml(e.message)}</td></tr>`;
+    }
+}
+function renderRebuildCategories() {
+    const wrap = document.getElementById('rebuildCategories');
+    if (!wrap) return;
+    // Always include the 4/5 required categories even if they're
+    // missing from the saved roots (user may not have saved them yet
+    // after an upgrade that added a new required one). Extra
+    // user-added categories appear after.
+    const seen = new Set();
+    const cats = [];
+    for (const r of REQUIRED_ROOT_CATEGORIES) { cats.push(r); seen.add(r); }
+    for (const c of Object.keys(LOADED_ROOTS)) {
+        // The Coming Up render folder ("Coming_Up", legacy "Bumpers") is
+        // never scanned — ticking it (next to "Bumps") scanned nothing
+        // (2026-09-30).
+        if (c === 'Coming_Up' || c === 'Bumpers') continue;
+        if (!seen.has(c)) cats.push(c);
+    }
+    if (!cats.length) {
+        wrap.innerHTML = '<div class="empty" style="padding:0.5em">No categories configured — add one in Library Roots first.</div>';
+        return;
+    }
+    const labelFor = (c) => CATEGORY_LABELS[c] || c;
+    const checkboxes = cats.map(c => `
+        <label>
+            <input type="checkbox" class="rebuild-cat" value="${escapeHtml(c)}">
+            ${escapeHtml(labelFor(c))}
+        </label>
+    `).join('');
+    wrap.innerHTML = `
+        <div class="scope-head">
+            <span><strong>Scope:</strong> tick one or more categories, or leave all blank to scan everything.</span>
+            <span class="scope-actions">
+                <a onclick="setAllRebuildCats(true)">Select all</a>
+                <a onclick="setAllRebuildCats(false)">Clear</a>
+            </span>
+        </div>
+        <div class="scope-grid">
+            ${checkboxes}
+        </div>
+    `;
+}
+
+function setAllRebuildCats(checked) {
+    document.querySelectorAll('.rebuild-cat').forEach(el => { el.checked = checked; });
+}
+
+// The four categories the scheduler and library scanner require —
+// they're referenced by fixed string literals across Python + JS and
+// getting the name wrong silently breaks content discovery. The UI
+// shows them as locked labels; users can still edit the path (their
+// Docker bind mount or bare-metal filesystem may put the files
+// somewhere other than /app/media/*) but they can't rename or remove.
+const REQUIRED_ROOT_CATEGORIES = ['shows', 'movies', 'commercials', 'bumps', 'music'];
+
+function renderRoots() {
+    const tbody = document.querySelector('#rootsTable tbody');
+    const headRow = `<tr><th style="width:14em">Category</th><th>Path</th><th style="width:13em"></th></tr>`;
+    // Always render the four required rows first (in canonical order),
+    // even if they're missing from LOADED_ROOTS — missing ones render
+    // with an empty path so the user sees what still needs filling in.
+    const renderedCats = new Set();
+    const required = REQUIRED_ROOT_CATEGORIES.map(cat => {
+        renderedCats.add(cat);
+        const path = LOADED_ROOTS[cat] || '';
+        return { cat, path, locked: true };
+    });
+    const custom = Object.entries(LOADED_ROOTS)
+        .filter(([cat]) => !renderedCats.has(cat))
+        .map(([cat, path], i) => ({ cat, path, locked: false, idx: REQUIRED_ROOT_CATEGORIES.length + i }));
+    const all = [...required, ...custom];
+    if (!all.length) {
+        tbody.innerHTML = `${headRow}<tr><td colspan="3" class="empty">No roots configured.</td></tr>`;
+        return;
+    }
+    const rows = all.map(({ cat, path, locked, idx }) => {
+        const catCell = locked
+            ? `<input value="${escapeHtml(cat)}" readonly style="opacity:0.75; cursor:not-allowed;" title="${escapeHtml(cat)} is a required category and can't be renamed">`
+            : `<input value="${escapeHtml(cat)}" onchange="setRootKey(${idx}, this.value)">`;
+        const actions = locked
+            ? `<button class="p-btn p-btn-outline" onclick="openDirPicker(${escapeHtml(JSON.stringify(cat))})">Browse…</button>`
+            : `<button class="p-btn p-btn-outline" onclick="openDirPicker(${escapeHtml(JSON.stringify(cat))})">Browse…</button>
+               <button class="p-btn p-btn-danger" onclick="removeRoot(${escapeHtml(JSON.stringify(cat))})">Remove</button>`;
+        return `
+            <tr>
+                <td>${catCell}</td>
+                <td><input id="rootPath_${escapeHtml(cat)}" value="${escapeHtml(path)}" onchange="setRootValue(${escapeHtml(JSON.stringify(cat))}, this.value)"></td>
+                <td style="text-align: right; white-space: nowrap;">
+                    ${actions}
+                </td>
+            </tr>
+        `;
+    }).join('');
+    tbody.innerHTML = headRow + rows;
+}
+function setRootKey(idx, newKey) {
+    const entries = Object.entries(LOADED_ROOTS);
+    const [oldKey, val] = entries[idx];
+    if (newKey === oldKey) return;
+    if (LOADED_ROOTS[newKey] !== undefined) {
+        showBanner(`Category "${newKey}" already exists`, 'error');
+        renderRoots();
+        return;
+    }
+    delete LOADED_ROOTS[oldKey];
+    LOADED_ROOTS[newKey] = val;
+    renderRoots();
+}
+function setRootValue(cat, newVal) {
+    LOADED_ROOTS[cat] = newVal;
+}
+function addRootRow() {
+    let i = 1;
+    while (LOADED_ROOTS[`new_category_${i}`] !== undefined) i++;
+    LOADED_ROOTS[`new_category_${i}`] = '';
+    renderRoots();
+}
+function removeRoot(cat) {
+    if (!confirm(`Remove library root "${cat}"?`)) return;
+    delete LOADED_ROOTS[cat];
+    renderRoots();
+}
+// ---------- Directory picker modal ----------
+let DIR_PICKER_TARGET_CAT = null;   // which category we're picking for
+let DIR_PICKER_CURRENT = null;       // currently-browsed absolute path
+
+async function openDirPicker(category) {
+    DIR_PICKER_TARGET_CAT = category;
+    document.getElementById('dirModalBackdrop').classList.add('open');
+    // Start at the current value if it exists + is a directory; otherwise
+    // let the backend pick a sensible default (defaults to /app/media).
+    const cur = LOADED_ROOTS[category];
+    await loadDirPicker(cur || '');
+}
+
+function closeDirPicker() {
+    document.getElementById('dirModalBackdrop').classList.remove('open');
+    DIR_PICKER_TARGET_CAT = null;
+    DIR_PICKER_CURRENT = null;
+}
+
+async function loadDirPicker(path) {
+    const list = document.getElementById('dirModalList');
+    const pathEl = document.getElementById('dirModalPath');
+    list.innerHTML = '<div class="empty">Loading…</div>';
+    try {
+        const url = path
+            ? `/library/browse?path=${encodeURIComponent(path)}`
+            : '/library/browse';
+        const res = await fetch(url);
+        if (!res.ok) {
+            const txt = await res.text();
+            throw new Error(`HTTP ${res.status}: ${txt}`);
+        }
+        const body = await res.json();
+        DIR_PICKER_CURRENT = body.path;
+        pathEl.textContent = body.path;
+        // Embed the path as a JS string literal via JSON.stringify so
+        // any quotes / backslashes in the path are properly escaped,
+        // then HTML-escape the whole literal so it can sit safely
+        // inside a single-quoted onclick attribute. Critically: do
+        // NOT URL-encode here — loadDirPicker URL-encodes inside
+        // (an earlier double-encode caused 404s on .. and on dirs
+        // with spaces).
+        function makeClickHandler(p) {
+            return escapeHtml(JSON.stringify(p));
+        }
+        const rows = [];
+        if (!body.is_root) {
+            rows.push(`
+                <div class="dir-row up" onclick='loadDirPicker(${makeClickHandler(body.parent)})'>
+                    <span class="icon">↑</span><span>..</span>
+                </div>
+            `);
+        }
+        for (const e of body.entries) {
+            rows.push(`
+                <div class="dir-row" onclick='loadDirPicker(${makeClickHandler(e.path)})'>
+                    <span class="icon">📁</span><span>${escapeHtml(e.name)}</span>
+                </div>
+            `);
+        }
+        // If there are no subdirs, still useful to show "(empty)"
+        // so users know the click worked + can pick this directory.
+        list.innerHTML = rows.length
+            ? rows.join('')
+            : '<div class="empty">No subdirectories here. Use this directory if it\'s the one you want.</div>';
+    } catch (e) {
+        list.innerHTML = `<div class="empty">Failed: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+function useCurrentDir() {
+    if (!DIR_PICKER_TARGET_CAT || !DIR_PICKER_CURRENT) {
+        closeDirPicker();
+        return;
+    }
+    LOADED_ROOTS[DIR_PICKER_TARGET_CAT] = DIR_PICKER_CURRENT;
+    renderRoots();
+    closeDirPicker();
+}
+
+async function saveRoots() {
+    await window.krevonCommon.guardedSave('roots-save-btn', async () => {
+        const hint = document.getElementById('rootsSavedHint');
+        hint.textContent = 'Saving…';
+        try {
+            const res = await fetch('/library/roots', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ library_roots: LOADED_ROOTS }),
+            });
+            if (!res.ok) {
+                const txt = await res.text();
+                throw new Error(`HTTP ${res.status}: ${txt}`);
+            }
+            hint.textContent = 'Saved. Run "Update Library" (or full "Rebuild Library") to pick up the new mapping.';
+            showBanner('Library roots saved.', 'success');
+        } catch (e) {
+            hint.textContent = '';
+            showBanner(`Save failed: ${e.message}`, 'error');
+        }
+    });
+}
+
+// ---------- Search ----------
+// (CATEGORY_LABELS lives at module scope above so it's also reachable
+// from the rebuild-category checkbox renderer.)
+function categoryLabel(cat) {
+    if (!cat) return '';
+    return CATEGORY_LABELS[cat] || cat;
+}
+
+async function doSearch() {
+    const q = document.getElementById('searchQ').value.trim();
+    const filter = document.getElementById('searchType').value;
+    const wrap = document.getElementById('searchResults');
+    if (!q) { wrap.innerHTML = '<div class="help">Type a query above.</div>'; return; }
+    wrap.innerHTML = '<div class="empty">Searching…</div>';
+    try {
+        let url = `/library/search?query=${encodeURIComponent(q)}&limit=200`;
+        // Filter values are prefixed: "cat:shows" → category=shows;
+        // unprefixed values fall back to content_type for back-compat.
+        if (filter.startsWith('cat:')) {
+            url += `&category=${encodeURIComponent(filter.slice(4))}`;
+        } else if (filter) {
+            url += `&content_type=${encodeURIComponent(filter)}`;
+        }
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json();
+        const rows = body.entries || [];
+        if (!rows.length) { wrap.innerHTML = '<div class="empty">No results.</div>'; return; }
+        const head = `<thead><tr><th>Type / Tag</th><th>Title</th><th>Duration</th><th>Path</th></tr></thead>`;
+        const body_html = rows.map(e => {
+            const ct = e.content_type || 'feature';
+            const cat = e.category || '';
+            const dur = e.duration ? `${Math.floor(e.duration / 60)}m ${Math.round(e.duration % 60)}s` : '—';
+            // Show category chip ("TV", "Movie") if known; otherwise
+            // fall back to content_type ("feature") so old rows still
+            // display something. derived_tag chip shows show name etc.
+            const primaryLabel = cat ? categoryLabel(cat) : ct;
+            const primaryClass = cat || ct; // for color theming
+            const tagChip = e.derived_tag ? `<span class="ctype-chip">${escapeHtml(e.derived_tag)}</span>` : '';
+            return `
+                <tr>
+                    <td><span class="ctype-chip ${escapeHtml(primaryClass)}">${escapeHtml(primaryLabel)}</span>${tagChip}</td>
+                    <td>${escapeHtml(e.title || '')}</td>
+                    <td>${dur}</td>
+                    <td class="truncate" title="${escapeHtml(e.path)}"><code>${escapeHtml(e.path)}</code></td>
+                </tr>
+            `;
+        }).join('');
+        wrap.innerHTML = `<table class="lib-results-table">${head}<tbody>${body_html}</tbody></table>${rows.length >= 200 ? '<div class="help">Showing first 200 — refine your query to narrow.</div>' : ''}`;
+    } catch (e) {
+        wrap.innerHTML = `<div class="empty">Search failed: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+// ---------- Rebuild ----------
+//
+// V2: kick off a fire-and-forget scan, then poll
+// /library/rebuild/status on a 1.5s cadence to render live progress.
+// Replaces the pre-V2 synchronous flow which blocked the response
+// until the scan finished — fine on small libraries, but on a
+// NAS-backed Plex tree the "Scanning…" button could spin for several
+// minutes with zero feedback.
+async function doRebuild(force) {
+    // `force=true` re-reads every file (ffprobe, NFO/sidecars, ID3)
+    // — full Rebuild button. `force=false` (default Update button)
+    // uses the incremental fast-path: skips files whose size+mtime
+    // haven't changed since the last scan.
+    force = !!force;
+    const btnUpdate = document.getElementById('btnUpdate');
+    const btnRebuild = document.getElementById('btnRebuild');
+    const activeBtn = force ? btnRebuild : btnUpdate;
+    const idleLabel = force ? 'Rebuild Library' : 'Update Library';
+    const verb = force ? 'Rebuild' : 'Update';
+    const hint = document.getElementById('rebuildHint');
+    const panel = document.getElementById('scanProgress');
+    const selectedCats = Array.from(document.querySelectorAll('.rebuild-cat:checked'))
+        .map(el => el.value);
+    btnUpdate.disabled = true;
+    btnRebuild.disabled = true;
+    activeBtn.textContent = 'Starting…';
+    if (hint) hint.textContent = '';
+    panel.style.display = 'block';
+    panel.innerHTML = renderScanPanel({state: 'starting'});
+    try {
+        const bodyObj = {};
+        if (selectedCats.length) bodyObj.categories = selectedCats;
+        if (force)               bodyObj.force = true;
+        const res = await fetch('/library/rebuild', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(bodyObj),
+        });
+        if (res.status === 409) {
+            // Another scan is already running (likely the hourly
+            // agent caught us right at the top of the hour). Just
+            // attach to the existing run via the poller.
+            // Fall through to the poll loop.
+        } else if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+    } catch (e) {
+        panel.innerHTML = renderScanPanel({state: 'error', errorMsg: e.message});
+        btnUpdate.disabled = false;  btnUpdate.textContent  = 'Update Library';
+        btnRebuild.disabled = false; btnRebuild.textContent = 'Rebuild Library';
+        return;
+    }
+    // Poll until done.
+    activeBtn.textContent = 'Scanning…';
+    const scope = selectedCats.length
+        ? selectedCats.map(c => CATEGORY_LABELS[c] || c).join(', ')
+        : 'all categories';
+    while (true) {
+        let snap = null;
+        try {
+            const r = await fetch('/library/rebuild/status', {cache: 'no-store'});
+            if (r.ok) snap = await r.json();
+        } catch (_) { /* transient — retry */ }
+        if (snap) panel.innerHTML = renderScanPanel({state: snap.state || 'starting', snap, scope});
+        if (snap && (snap.state === 'done' || snap.state === 'error')) break;
+        await new Promise(res => setTimeout(res, 1500));
+    }
+    btnUpdate.disabled = false;  btnUpdate.textContent  = 'Update Library';
+    btnRebuild.disabled = false; btnRebuild.textContent = 'Rebuild Library';
+    // Refresh the stats card so the totals reflect the new entries.
+    // Failure here is non-fatal — the scan already completed; if stats
+    // can't reload, the banner below still tells the user the result.
+    try { await loadStats(); } catch (e) { console.warn('loadStats post-rebuild failed:', e); }
+    // Banner mirrors the inline panel for consistency with the rest
+    // of the admin page (other actions surface success/error in the
+    // banner row).
+    try {
+        const r = await fetch('/library/rebuild/status', {cache: 'no-store'});
+        if (!r.ok) throw new Error(`status HTTP ${r.status}`);
+        const final = await r.json();
+        if (final.state === 'done') {
+            const s = final.summary || {};
+            const unchangedNote = (s.unchanged != null && s.unchanged > 0)
+                ? `, ${s.unchanged} unchanged (skipped)` : '';
+            showBanner(
+                `Library ${verb.toLowerCase()} (${scope}): ${s.added ?? 0} added, ${s.updated ?? 0} updated${unchangedNote}, ${s.orphans_deleted ?? 0} orphans pruned. Total: ${s.total_entries ?? 0}.` +
+                (s.settling ? ` ${s.settling} file${s.settling === 1 ? ' was' : 's were'} still copying — they'll be picked up automatically in a few minutes.` : ''),
+                'success',
+            );
+        } else if (final.state === 'error') {
+            showBanner(`${verb} failed: ${final.error || 'see server logs'}`, 'error');
+        }
+    } catch (e) {
+        // Status fetch failed AFTER the scan loop returned — we can't
+        // tell the user definitively that the scan succeeded, so show
+        // an info banner with what we know.
+        console.warn('rebuild status final-fetch failed:', e);
+        showBanner(
+            `Scan finished but the status fetch failed (${e.message}). Refresh to see updated counts.`,
+            'warning',
+        );
+    }
+}
+
+// Render a progress card. Same shape used during scanning + at done.
+// The wizard's setup.js has its own renderer with very similar UX —
+// kept separate because library.html and setup.js are loaded in
+// different page contexts and shouldn't reach into each other.
+//
+// 2026-05-12: shells extracted to /static/progress_panel.js so the
+// wizard and any future caller share one source of truth. The thin
+// _scanShell / _chapterShell wrappers below stay for call-site
+// readability — they're just `renderProgressShell` with different
+// header layouts.
+function _scanShell({status, title, body}) {
+    return renderProgressShell({status, title, body});
+}
+
+function renderScanPanel({state, snap, scope, errorMsg}) {
+    if (state === 'starting') {
+        return _scanShell({status: 'running', title: 'Starting scan…'});
+    }
+    if (state === 'error') {
+        const msg = escapeHtml(errorMsg || (snap && snap.error) || 'unknown');
+        return _scanShell({
+            status: 'error',
+            title: 'Scan failed',
+            body: `<div>${msg}</div>`,
+        });
+    }
+    if (state === 'done') {
+        const s = (snap && snap.summary) || {};
+        return _scanShell({
+            status: 'done',
+            title: 'Scan complete',
+            body: `<div>
+                <span class="progress-panel-bigstat">${(s.total_entries ?? 0).toLocaleString()}</span>
+                entries indexed
+                <div class="progress-panel-meta">
+                    ${s.added ?? 0} added · ${s.updated ?? 0} updated · ${s.orphans_deleted ?? 0} orphans pruned
+                    ${s.settling ? ` · ${s.settling} still copying (picked up automatically in a few minutes)` : ''}
+                </div>
+            </div>`,
+        });
+    }
+    if (state === 'running' && snap) {
+        // Per-category rows + last-file footer come from the shared
+        // helper so wizard + library + any future caller stay
+        // visually identical.
+        const rendered = KrevonProgressPanel.renderScanRows(snap, CATEGORY_LABELS);
+        const triggerSuffix = snap.trigger === 'agent' ? ' (background agent)' : '';
+        const title = `Indexing ${escapeHtml(scope || 'library')}${triggerSuffix}`;
+        const body = `
+            <div class="progress-panel-meta">${rendered.total.toLocaleString()} files</div>
+            ${rendered.rowsHtml}
+            ${rendered.lastFileHtml}
+        `;
+        return _scanShell({status: 'running', title, body});
+    }
+    return _scanShell({status: 'idle', title: 'Waiting for scan to start…'});
+}
+
+// ---------- Chapter detection ----------
+//
+// Mirrors the rebuild card pattern: stats-row at top, two buttons,
+// progress panel below. The progress shape from the server is its
+// own snapshot (not the scan_progress shape) — see chapter_progress.py.
+
+async function loadChapterStats() {
+    const row = document.getElementById('chapterStatsRow');
+    if (!row) return;
+    try {
+        const r = await fetch('/library/chapters/stats', {cache: 'no-store'});
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const s = await r.json();
+        const cells = [
+            ['Total shows + movies', s.total_targets],
+            ['Intrinsic',            s.intrinsic],
+            ['Derived',              s.derived],
+            ['Operator override',    s.manual_override],
+            ['Empty (no chapters found)', s.empty],
+            ['Unscanned',            s.unscanned],
+        ];
+        row.innerHTML = cells.map(([label, n]) =>
+            `<div class="stat-cell">
+                <div class="stat-num">${(n ?? 0).toLocaleString()}</div>
+                <div class="stat-label">${escapeHtml(label)}</div>
+             </div>`
+        ).join('');
+    } catch (e) {
+        row.innerHTML = `<div class="empty">Stats unavailable: ${escapeHtml(e.message)}</div>`;
+    }
+}
+
+function setAllChapterCats(checked) {
+    document.querySelectorAll('.chapter-cat').forEach(el => { el.checked = !!checked; });
+}
+
+async function doChapterDetect(force) {
+    force = !!force;
+    const btnDetect   = document.getElementById('btnChapterDetect');
+    const btnRedetect = document.getElementById('btnChapterRedetect');
+    const activeBtn   = force ? btnRedetect : btnDetect;
+    const verb        = force ? 'Re-detect' : 'Detect';
+    const hint        = document.getElementById('chapterHint');
+    const panel       = document.getElementById('chapterProgress');
+    // Empty list = scan everything (matches rebuild-card semantics).
+    const selectedCats = Array.from(document.querySelectorAll('.chapter-cat:checked'))
+        .map(el => el.value);
+
+    btnDetect.disabled   = true;
+    btnRedetect.disabled = true;
+    activeBtn.textContent = 'Starting…';
+    if (hint) hint.textContent = '';
+    panel.style.display = 'block';
+    panel.innerHTML = renderChapterPanel({state: 'starting'});
+
+    try {
+        const bodyObj = {force};
+        if (selectedCats.length) bodyObj.categories = selectedCats;
+        const res = await fetch('/library/chapters/detect', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify(bodyObj),
+        });
+        if (res.status === 409) {
+            // already running — fall through to polling
+        } else if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+    } catch (e) {
+        panel.innerHTML = renderChapterPanel({state: 'error', errorMsg: e.message});
+        btnDetect.disabled   = false; btnDetect.textContent   = 'Detect Chapters';
+        btnRedetect.disabled = false; btnRedetect.textContent = 'Re-detect Derived';
+        return;
+    }
+
+    activeBtn.textContent = `${verb}ing…`;
+    // Track consecutive transient failures so a flapping endpoint
+    // can't hide indefinitely behind silent retries — surface a
+    // warning if status polls have been failing repeatedly.
+    let consecutiveFailures = 0;
+    const FAILURE_THRESHOLD = 4;  // ~6 sec of failed polls
+    // Defense-in-depth against the race the server fixed in chapter_
+    // worker.run_pass_async: don't break out on state==='idle' until
+    // we've seen at least one running/done/error snapshot. Without
+    // this, an old server that hasn't been redeployed yet (or any
+    // future regression) could send the polling loop home before a
+    // pass actually started.
+    let sawActive = false;
+    while (true) {
+        let snap = null;
+        try {
+            const r = await fetch('/library/chapters/detect/status', {cache: 'no-store'});
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            snap = await r.json();
+            consecutiveFailures = 0;
+        } catch (e) {
+            consecutiveFailures += 1;
+            if (consecutiveFailures >= FAILURE_THRESHOLD) {
+                panel.innerHTML = renderChapterPanel({
+                    state: 'error',
+                    errorMsg: `Status endpoint not responding (${e.message}). Detection may still be running — check server logs.`,
+                });
+                break;
+            }
+        }
+        if (snap) {
+            panel.innerHTML = renderChapterPanel({state: snap.state || 'starting', snap});
+            if (snap.state && snap.state !== 'idle') sawActive = true;
+            if (snap.state === 'done' || snap.state === 'error') break;
+            if (snap.state === 'idle' && sawActive) break;
+            // Bail if we sit at idle for too long with no activity — old
+            // server that never flipped state. ~12 sec then give up.
+            if (snap.state === 'idle' && consecutiveFailures === 0 && !sawActive) {
+                consecutiveFailures = 0;   // reuse counter for idle ticks
+                if ((window.__chapterIdleTicks = (window.__chapterIdleTicks || 0) + 1) > 8) {
+                    panel.innerHTML = renderChapterPanel({
+                        state: 'error',
+                        errorMsg: 'Detection didn\'t start (server still reports idle). Check server logs.',
+                    });
+                    window.__chapterIdleTicks = 0;
+                    break;
+                }
+            } else {
+                window.__chapterIdleTicks = 0;
+            }
+        }
+        await new Promise(res => setTimeout(res, 1500));
+    }
+
+    btnDetect.disabled   = false; btnDetect.textContent   = 'Detect Chapters';
+    btnRedetect.disabled = false; btnRedetect.textContent = 'Re-detect Derived';
+    try { await loadChapterStats(); } catch (e) { console.warn('loadChapterStats post-detect failed:', e); }
+
+    try {
+        const r = await fetch('/library/chapters/detect/status', {cache: 'no-store'});
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const final = await r.json();
+        if (final.state === 'done') {
+            const s = final.summary || {};
+            showBanner(
+                `Chapter ${verb.toLowerCase()} complete: ${s.processed ?? 0} files processed (${s.intrinsic ?? 0} intrinsic, ${s.derived ?? 0} derived, ${s.empty ?? 0} empty, ${s.errors ?? 0} errors). Existing schedules unchanged — Reset Schedule on a station to apply new break points.`,
+                'success',
+            );
+        } else if (final.state === 'error') {
+            showBanner(`${verb} failed: ${final.error || 'see server logs'}`, 'error');
+        }
+    } catch (e) {
+        console.warn('chapter detect final-status fetch failed:', e);
+        showBanner(
+            `Detection finished but the status fetch failed (${e.message}). Refresh to see updated counts.`,
+            'warning',
+        );
+    }
+}
+
+async function cancelChapterDetect() {
+    if (!confirm('Cancel chapter detection?\n\nIt will finish the current file (a few seconds), then stop. Already-processed files keep their results; the rest stay queued for next time.')) {
+        return;
+    }
+    try {
+        const r = await fetch('/library/chapters/detect/cancel', {method: 'POST'});
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    } catch (e) {
+        alert('Cancel request failed: ' + e.message);
+    }
+    // Don't update UI here — the running poll loop will pick up
+    // cancel_requested=true on its next tick and switch the
+    // header to "cancelling — finishing current file…".
+}
+
+// 2026-05-09: ported from inline `.alert info` markup to the
+// Same shared shell via /static/progress_panel.js — the Cancel
+// button slot is the optional `headerExtra` parameter.
+function _chapterShell({status, title, headerExtra, body}) {
+    return renderProgressShell({status, title, headerExtra, body});
+}
+
+function renderChapterPanel({state, snap, errorMsg}) {
+    if (state === 'starting') {
+        return _chapterShell({status: 'running', title: 'Starting detection…'});
+    }
+    if (state === 'error') {
+        const msg = escapeHtml(errorMsg || (snap && snap.error) || 'unknown');
+        return _chapterShell({
+            status: 'error',
+            title: 'Detection failed',
+            body: `<div>${msg}</div>`,
+        });
+    }
+    if (state === 'done') {
+        const s = (snap && snap.summary) || {};
+        const wasCancelled = (snap && snap.cancelled) || s.cancelled;
+        const errSuffix = s.errors ? ` · ${s.errors} errors` : '';
+        const meta = `${s.intrinsic ?? 0} intrinsic · ${s.derived ?? 0} derived · ${s.empty ?? 0} empty${errSuffix}`;
+        if (wasCancelled) {
+            return _chapterShell({
+                status: 'idle',
+                title: 'Detection cancelled',
+                body: `<div>
+                    <span class="progress-panel-bigstat">${(s.processed ?? 0).toLocaleString()}</span>
+                    files processed before stop
+                    <div class="progress-panel-meta">${meta}</div>
+                    <div class="progress-panel-meta">Remaining files stay queued for the next run.</div>
+                </div>`,
+            });
+        }
+        return _chapterShell({
+            status: 'done',
+            title: 'Detection complete',
+            body: `<div>
+                <span class="progress-panel-bigstat">${(s.processed ?? 0).toLocaleString()}</span>
+                files processed
+                <div class="progress-panel-meta">${meta}</div>
+            </div>`,
+        });
+    }
+    if (state === 'running' && snap) {
+        const total = snap.total_files || 0;
+        const done = snap.processed || 0;
+        const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+        const last = snap.last_file || snap.current_file || '';
+        const lastShort = last ? last.split('/').slice(-2).join('/') : '';
+        const triggerLabel = ({
+            'auto': 'background — after library scan',
+            'manual': 'manual — Detect Chapters',
+            'manual_force': 'manual — Re-detect Derived',
+        })[snap.trigger] || snap.trigger || '';
+        const cancelPending = !!snap.cancel_requested;
+        const headerExtra = cancelPending
+            ? `<span class="progress-panel-meta" style="margin:0; font-style:italic;">cancelling — finishing current file…</span>`
+            : `<button class="p-btn p-btn-outline p-btn-sm" onclick="cancelChapterDetect()">Cancel</button>`;
+        const title = `Detecting chapters <span style="color:var(--p-text-muted); font-weight:400;">(${done.toLocaleString()} / ${total.toLocaleString()}, ${pct}%)</span>`;
+        const body = `
+            ${triggerLabel ? `<div class="progress-panel-meta">${escapeHtml(triggerLabel)}</div>` : ''}
+            <div class="progress-panel-meta">
+                ${snap.with_chapters ?? 0} with chapters · ${snap.empty ?? 0} empty${snap.errors ? ` · ${snap.errors} errors` : ''}
+            </div>
+            ${lastShort ? `<div class="progress-panel-current-file">…${escapeHtml(lastShort)}</div>` : ''}
+        `;
+        return _chapterShell({status: 'running', title, headerExtra, body});
+    }
+    if (state === 'idle') {
+        return _chapterShell({status: 'idle', title: 'No detection running.'});
+    }
+    return _chapterShell({status: 'idle', title: 'Waiting for detection to start…'});
+}
+
+// --------------------------------------------------------------------
+// Metadata enrichment — fire-and-forget TMDB enrichment.
+// Mirrors the chapter-detection card pattern: scope checkboxes,
+// one primary button, poll-loop progress panel below.
+// Backend: POST /library/enrich, GET /library/enrich/status.
+// --------------------------------------------------------------------
+
+function setAllEnrichCats(checked) {
+    document.querySelectorAll('.enrich-cat').forEach(el => { el.checked = !!checked; });
+}
+
+async function doEnrich() {
+    const btn = document.getElementById('btnEnrich');
+    const hint = document.getElementById('enrichHint');
+    const panel = document.getElementById('enrichProgress');
+    const selectedCats = Array.from(document.querySelectorAll('.enrich-cat:checked'))
+        .map(el => el.value);
+
+    btn.disabled = true;
+    btn.textContent = 'Starting…';
+    if (hint) hint.textContent = '';
+    panel.style.display = 'block';
+    panel.innerHTML = renderEnrichPanel({state: 'starting'});
+
+    try {
+        // Endpoint takes ONE category at a time. If the operator
+        // scoped to a single tick we forward it; if they scoped to
+        // both, OR if they left both blank (= "all categories"),
+        // we send null so the backend runs unfiltered. Multi-tick
+        // would mean firing two sequential runs — overkill for now.
+        const bodyObj = {};
+        if (selectedCats.length === 1) bodyObj.category = selectedCats[0];
+        const res = await fetch('/library/enrich', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(bodyObj),
+        });
+        if (res.status === 409) {
+            // Another enrichment is already in progress (auto-fired
+            // after a library scan, etc.). Attach to it.
+        } else if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+    } catch (e) {
+        panel.innerHTML = renderEnrichPanel({state: 'error', errorMsg: e.message});
+        btn.disabled = false;
+        btn.textContent = 'Enrich Metadata';
+        return;
+    }
+
+    btn.textContent = 'Enriching…';
+    const scope = selectedCats.length === 1
+        ? (CATEGORY_LABELS[selectedCats[0]] || selectedCats[0])
+        : 'all categories';
+    while (true) {
+        let snap = null;
+        try {
+            const r = await fetch('/library/enrich/status', {cache: 'no-store'});
+            if (r.ok) snap = await r.json();
+        } catch (_) { /* transient — retry */ }
+        if (snap) panel.innerHTML = renderEnrichPanel({state: snap.state || 'starting', snap, scope});
+        if (snap && (snap.state === 'done' || snap.state === 'error' || snap.state === 'idle')) break;
+        await new Promise(res => setTimeout(res, 1500));
+    }
+    btn.disabled = false;
+    btn.textContent = 'Enrich Metadata';
+
+    // Result banner — mirrors the rebuild banner.
+    try {
+        const r = await fetch('/library/enrich/status', {cache: 'no-store'});
+        if (!r.ok) throw new Error(`status HTTP ${r.status}`);
+        const final = await r.json();
+        if (final.state === 'done') {
+            const s = final.summary || {};
+            const errCount = Array.isArray(s.errors) ? s.errors.length : (s.errors || 0);
+            const errSuffix = errCount ? `, ${errCount} errors` : '';
+            showBanner(
+                `Enrichment (${scope}): ${s.enriched ?? 0} enriched, ${s.unchanged ?? 0} unchanged${errSuffix} (examined ${s.total_examined ?? 0}).`,
+                'success',
+            );
+        } else if (final.state === 'error') {
+            showBanner(`Enrichment failed: ${final.error || 'see server logs'}`, 'error');
+        }
+    } catch (e) {
+        console.warn('enrich banner fetch failed:', e);
+    }
+}
+
+function renderEnrichPanel({state, snap, scope, errorMsg}) {
+    if (state === 'starting') {
+        return _chapterShell({status: 'running', title: 'Starting enrichment…'});
+    }
+    if (state === 'error') {
+        const msg = escapeHtml(errorMsg || (snap && snap.error) || 'unknown');
+        return _chapterShell({
+            status: 'error',
+            title: 'Enrichment failed',
+            body: `<div>${msg}</div>`,
+        });
+    }
+    if (state === 'done') {
+        const s = (snap && snap.summary) || {};
+        const errCount = Array.isArray(s.errors) ? s.errors.length : (s.errors || 0);
+        const errSuffix = errCount ? ` · ${errCount} errors` : '';
+        const meta = `${s.enriched ?? 0} enriched · ${s.unchanged ?? 0} unchanged${errSuffix}`;
+        return _chapterShell({
+            status: 'done',
+            title: 'Enrichment complete',
+            body: `<div>
+                <span class="progress-panel-bigstat">${(s.total_examined ?? 0).toLocaleString()}</span>
+                rows examined
+                <div class="progress-panel-meta">${meta}</div>
+            </div>`,
+        });
+    }
+    if (state === 'idle') {
+        return _chapterShell({status: 'idle', title: 'No enrichment running.'});
+    }
+    if (state === 'running' && snap) {
+        const total = snap.total_examined || 0;
+        const done = snap.processed || 0;
+        const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+        const cur = snap.current_entry || '';
+        const curShort = cur.length > 80 ? cur.slice(0, 77) + '…' : cur;
+        const triggerLabel = ({
+            'agent': 'background — after library scan',
+            'manual': 'manual — Enrich Metadata',
+            'wizard': 'first-run wizard',
+        })[snap.trigger] || snap.trigger || '';
+        const title = `Enriching ${escapeHtml(scope || 'library')} <span style="color:var(--p-text-muted); font-weight:400;">(${done.toLocaleString()} / ${total.toLocaleString()}, ${pct}%)</span>`;
+        const body = `
+            ${triggerLabel ? `<div class="progress-panel-meta">${escapeHtml(triggerLabel)}</div>` : ''}
+            <div class="progress-panel-meta">
+                ${snap.enriched ?? 0} enriched · ${snap.unchanged ?? 0} unchanged${snap.errors ? ` · ${snap.errors} errors` : ''}
+            </div>
+            ${curShort ? `<div class="progress-panel-current-file">${escapeHtml(curShort)}</div>` : ''}
+        `;
+        return _chapterShell({status: 'running', title, body});
+    }
+    return _chapterShell({status: 'idle', title: 'Waiting for enrichment to start…'});
+}
+
+// On page load, re-attach to an enrichment that's currently running
+// (e.g. the auto-fire after a library scan, or someone refreshed
+// this page mid-run). Mirrors the chapter / rebuild attach pattern.
+async function _enrichAttachIfRunning() {
+    try {
+        const r = await fetch('/library/enrich/status', {cache: 'no-store'});
+        if (!r.ok) return;
+        const snap = await r.json();
+        if (snap.state !== 'running') return;
+        const btn = document.getElementById('btnEnrich');
+        const panel = document.getElementById('enrichProgress');
+        if (!btn || !panel) return;
+        btn.disabled = true;
+        btn.textContent = 'Enriching…';
+        panel.style.display = 'block';
+        panel.innerHTML = renderEnrichPanel({state: 'running', snap, scope: snap.category || 'all categories'});
+        // Fall into the same polling loop as a manual click.
+        while (true) {
+            let s = null;
+            try {
+                const r2 = await fetch('/library/enrich/status', {cache: 'no-store'});
+                if (r2.ok) s = await r2.json();
+            } catch (_) {}
+            if (s) panel.innerHTML = renderEnrichPanel({state: s.state || 'running', snap: s, scope: s.category || 'all categories'});
+            if (s && (s.state === 'done' || s.state === 'error' || s.state === 'idle')) break;
+            await new Promise(res => setTimeout(res, 1500));
+        }
+        btn.disabled = false;
+        btn.textContent = 'Enrich Metadata';
+    } catch (_) {
+        /* non-fatal */
+    }
+}
+
+// Kick the attach probe after DOMContentLoaded so the existing
+// inline boot script doesn't race it.
+window.addEventListener('DOMContentLoaded', () => {
+    setTimeout(_enrichAttachIfRunning, 100);
+});
+
+// --------------------------------------------------------------------
+// Sequence housekeeping — orphan named_sequence preview + delete.
+// Two-step UX: preview button hits dry_run=true and renders a report.
+// "Delete orphans" stays disabled until preview returns >0 orphans;
+// hitting it re-hits the endpoint with dry_run=false. Same orphan
+// list re-rendered with a "deleted" badge on success.
+// --------------------------------------------------------------------
+let _orphanReport = null;
+
+async function _orphanSweep(dryRun) {
+    const res = await fetch('/housekeeping/sweep_orphan_sequences', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({dry_run: dryRun}),
+    });
+    if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    return await res.json();
+}
+
+function _renderOrphanReport(result, mode) {
+    const container = document.getElementById('orphanReport');
+    container.style.display = 'block';
+    if (result.total_orphans === 0) {
+        container.innerHTML =
+            `<div style="padding:0.6em; background:#1a4a1a; color:#a3e7a3; border-radius:4px;">` +
+            `No orphan sequences found. DB is clean.</div>`;
+        return;
+    }
+    const stationBlocks = [];
+    for (const [name, s] of Object.entries(result.stations)) {
+        if (s.orphans.length === 0) continue;
+        const rows = s.orphans.map(o => {
+            const status = (mode === 'commit')
+                ? '<span style="color:#28a745;">deleted</span>'
+                : '<span style="color:#ff9357;">would delete</span>';
+            return `<tr>
+                <td>${escapeHtml(o.sequence_name)}</td>
+                <td>${escapeHtml(o.tag_path)}</td>
+                <td style="text-align:right;">${o.episode_count}</td>
+                <td>${status}</td>
+            </tr>`;
+        }).join('');
+        stationBlocks.push(`
+            <h3 style="margin-top:0.8em;">${escapeHtml(name)}
+              <span class="help" style="font-weight:normal;">
+                authored=${s.authored_count},
+                scheduled=${s.scheduled_count ?? 0},
+                in_use=${s.in_use_count ?? s.authored_count},
+                db=${s.db_count},
+                orphans=${s.orphans.length}
+              </span></h3>
+            <table class="roots-table">
+              <thead><tr>
+                <th>Sequence</th><th>Tag</th>
+                <th style="text-align:right;">Episodes</th><th>Status</th>
+              </tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+        `);
+    }
+    const banner = (mode === 'commit')
+        ? `<div style="padding:0.6em; background:#1a4a1a; color:#a3e7a3; border-radius:4px; margin-bottom:0.6em;">Deleted ${result.total_deleted} orphan sequence row(s).</div>`
+        : `<div style="padding:0.6em; background:#4a2a1a; color:#f5b48a; border-radius:4px; margin-bottom:0.6em;">${result.total_orphans} orphan(s) found across ${stationBlocks.length} station(s). Click <strong>Delete orphans</strong> to remove them.</div>`;
+    container.innerHTML = banner + stationBlocks.join('');
+}
+
+async function doOrphanPreview() {
+    const btnP = document.getElementById('btnOrphanPreview');
+    const btnD = document.getElementById('btnOrphanDelete');
+    const hint = document.getElementById('orphanHint');
+    btnP.disabled = true;
+    btnD.disabled = true;
+    hint.textContent = 'Scanning…';
+    try {
+        const result = await _orphanSweep(true);
+        _orphanReport = result;
+        _renderOrphanReport(result, 'preview');
+        hint.textContent = '';
+        // Only enable Delete if the preview actually found orphans.
+        btnD.disabled = (result.total_orphans === 0);
+    } catch (e) {
+        hint.textContent = `Error: ${e.message}`;
+    } finally {
+        btnP.disabled = false;
+    }
+}
+
+async function doOrphanDelete() {
+    if (!_orphanReport || _orphanReport.total_orphans === 0) {
+        return;
+    }
+    const n = _orphanReport.total_orphans;
+    if (!confirm(`Delete ${n} orphan sequence row(s)? This cannot be undone.`)) {
+        return;
+    }
+    const btnP = document.getElementById('btnOrphanPreview');
+    const btnD = document.getElementById('btnOrphanDelete');
+    const hint = document.getElementById('orphanHint');
+    btnP.disabled = true;
+    btnD.disabled = true;
+    hint.textContent = 'Deleting…';
+    try {
+        const result = await _orphanSweep(false);
+        _orphanReport = null;
+        _renderOrphanReport(result, 'commit');
+        hint.textContent = '';
+    } catch (e) {
+        hint.textContent = `Error: ${e.message}`;
+    } finally {
+        btnP.disabled = false;
+        // Delete stays disabled until next preview turns up orphans.
+    }
+}
+
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Krevon Server for Mac: the text-layout libraries its printed Guide uses,
+# pinned (2026-12-01).
+#
+# Read by Server/build-pango.sh (the format of tools-versions.txt):
+#   <package> <version> <sha256 of the tarball> <url> [<unpack into>]
+#
+# The printed Guide is a PDF made by WeasyPrint, which lays text out with
+# Pango (the Docker image takes Debian's libpango). freetype, fribidi and
+# harfbuzz are the versions and tarballs tools-versions.txt pins, built
+# again here with what Pango needs (harfbuzz with its subsetter, which
+# WeasyPrint embeds fonts with). glib, pango and fontconfig at their
+# newest stable releases that day, with the checksums upstream publishes;
+# pcre2 (which glib needs) likewise; proxy-libintl is the stand-in for
+# gettext that glib's own build uses on macOS (checksum from glib's wrap).
+# libffi, expat, iconv and zlib are macOS's own.
+
+set server-pango1.58.2
+
+pcre2         10.49   53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384  https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2
+glib          2.90.2  edf473b4f5ee70a31d2410622ee605dc4a2c8c46dbc0ec53c9abbaf3960232fd  https://download.gnome.org/sources/glib/2.90/glib-2.90.2.tar.xz
+proxy-libintl 0.5     f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303  https://github.com/frida/proxy-libintl/archive/refs/tags/0.5.tar.gz  glib:subprojects/proxy-libintl-0.5
+freetype      2.15.0  93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5  https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz
+fribidi       1.0.18  1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f  https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz
+harfbuzz      15.2.0  e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb  https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz
+fontconfig    2.18.4  95013637eff5f81d4871dd16cd098c273264c16d0f9f0b27cc43b81b2794bee3  https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.18.4/fontconfig-2.18.4.tar.xz
+pango         1.58.2  342385b6ca3b7c73455d7c80a13b7dbe4489e00bc3bd4c5bd6ed4dce421e374a  https://download.gnome.org/sources/pango/1.58/pango-1.58.2.tar.xz

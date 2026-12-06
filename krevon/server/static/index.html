@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal10">
+    <style>
+        /* Page-specific minor tweaks. The bulk of the dashboard's
+           styling now lives in themes/portal.css under the .p-rail-*,
+           .p-np-*, .p-rental-*, .p-ch-* component classes. */
+        .dash-loading {
+            color: var(--p-text-muted);
+            font-size: 0.9em;
+            padding: 0.6em 0;
+        }
+        .dash-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0.8em; }
+        .dash-start-step {
+            display: flex; gap: 0.8em; align-items: flex-start;
+            padding: 0.9em 1em; border-radius: 10px;
+            border: 1px solid var(--p-border, #2a2f3a);
+            background: var(--p-surface, #151922);
+            color: var(--p-text, #e7e9ee); text-decoration: none; line-height: 1.35;
+        }
+        .dash-start-step:hover { border-color: var(--p-accent, #7c9cff); }
+        .dash-start-step .n {
+            flex: 0 0 auto; width: 1.7em; height: 1.7em; border-radius: 50%;
+            display: inline-flex; align-items: center; justify-content: center;
+            background: var(--p-accent, #7c9cff); color: #0b0d12; font-weight: 700;
+        }
+        .dash-start-step span:last-child { color: var(--p-text-muted, #9aa3b2); }
+        .dash-start-step b { color: var(--p-text, #e7e9ee); }
+        .dash-empty {
+            color: var(--p-text-muted);
+            font-style: italic;
+            padding: 0.6em 0;
+        }
+        /* When a Now Playing card has no cover image, render a soft
+           gradient anchored on the channel index so each player's
+           card is visually distinct without us having to bundle
+           per-station art. */
+        .p-np-cover[data-bgkey="0"]  { background: linear-gradient(135deg, #1e3a5f, #2c5380); }
+        .p-np-cover[data-bgkey="1"]  { background: linear-gradient(135deg, #2c1e5f, #4d3580); }
+        .p-np-cover[data-bgkey="2"]  { background: linear-gradient(135deg, #3a2c10, #6c5018); }
+        .p-np-cover[data-bgkey="3"]  { background: linear-gradient(135deg, #103a3a, #186c6c); }
+        .p-np-cover[data-bgkey="4"]  { background: linear-gradient(135deg, #5f2c1e, #804a35); }
+        .p-np-cover[data-bgkey="5"]  { background: linear-gradient(135deg, #2c5f1e, #4a8035); }
+    </style>
+</head>
+
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+        // ------------------------------------------------------------
+        // Krevon Dashboard — content-first hub view (Plex-flavored).
+        //
+        // Top-down layout:
+        //   1. On now across your channels — every station as a glanceable tile
+        //   2. Now playing on your TVs — per-active-player card with cover + progress
+        //   3. Active game rentals — cover-art tiles
+        //   4. Active PPV rentals — cover-art tiles
+        //
+        // System health is no longer a hero card — the footer pulse strip
+        // (rendered by createPageLayout in common.js) carries fleet status.
+        // The dedicated /static/clients.html page covers per-host detail.
+        // ------------------------------------------------------------
+
+        document.addEventListener('DOMContentLoaded', async function () {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <div class="p-page-title">
+                    <div>
+                        <h1>On now</h1>
+                    </div>
+                </div>
+
+                <!-- 1. On now across your channels — master-only.
+                     Player portals get a focused home page with just
+                     their game + PPV rentals; the channels grid is
+                     fleet-wide admin info, not viewer-relevant. -->
+                <!-- Shown only while this server has no channels of its
+                     own yet (a fresh install): the setup wizard ends at
+                     "library indexed" and nothing said what comes next. -->
+                <div class="p-rail-section krevon-master-only" id="getting-started" style="display:none">
+                    <div class="p-rail-header">
+                        <div class="p-rail-title">Getting started</div>
+                        <div class="p-rail-meta">Four steps to your first channel</div>
+                    </div>
+                    <div class="dash-start">
+                        <a class="dash-start-step" href="/static/library.html">
+                            <span class="n">1</span>
+                            <span><b>Check your library</b><br>See what Krevon found in your media folders, and add folders it missed.</span>
+                        </a>
+                        <a class="dash-start-step" href="/static/stations.html">
+                            <span class="n">2</span>
+                            <span><b>Create a channel</b><br>Add a station from a template and pick what it shows.</span>
+                        </a>
+                        <a class="dash-start-step" href="/static/lineup.html">
+                            <span class="n">3</span>
+                            <span><b>Build its schedule</b><br>Schedules then keep themselves filled.</span>
+                        </a>
+                        <a class="dash-start-step" href="/static/clients.html">
+                            <span class="n">4</span>
+                            <span><b>Connect a TV</b><br>Install a player on a TV box; it asks to pair and you approve it here.</span>
+                        </a>
+                    </div>
+                </div>
+
+                <div class="p-rail-section krevon-master-only">
+                    <div class="p-rail-header">
+                        <div class="p-rail-title">Lineup</div>
+                        <div class="p-rail-meta" id="channels-meta">…</div>
+                    </div>
+                    <div class="p-channels-grid" id="channels-grid">
+                        <div class="dash-loading">Loading channels…</div>
+                    </div>
+                </div>
+
+                <!-- 2. Now playing on your TVs -->
+                <!-- master-only: data source is /system/clients which lists the
+                     fleet from master's perspective. Hidden on player boxes
+                     (a player doesn't manage other players). -->
+                <div class="p-rail-section krevon-master-only">
+                    <div class="p-rail-header">
+                        <div class="p-rail-title">Now playing on your TVs</div>
+                        <div class="p-rail-meta" id="now-playing-meta">…</div>
+                    </div>
+                    <div class="p-rail-track" id="now-playing-rail">
+                        <div class="dash-loading">Loading players…</div>
+                    </div>
+                </div>
+
+                <!-- 3. Active game rentals -->
+                <div class="p-rail-section">
+                    <div class="p-rail-header">
+                        <div class="p-rail-title">Active game rentals</div>
+                        <div class="p-rail-meta" id="game-rentals-meta">…</div>
+                    </div>
+                    <div class="p-rail-track" id="game-rentals-rail">
+                        <div class="dash-loading">Loading rentals…</div>
+                    </div>
+                </div>
+
+                <!-- 4. Active PPV rentals -->
+                <div class="p-rail-section">
+                    <div class="p-rail-header">
+                        <div class="p-rail-title">Active PPV rentals</div>
+                        <div class="p-rail-meta" id="ppv-rentals-meta">…</div>
+                    </div>
+                    <div class="p-rail-track" id="ppv-rentals-rail">
+                        <div class="dash-loading">Loading rentals…</div>
+                    </div>
+                </div>
+
+            `;
+
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('Dashboard', content);
+
+            // Initial fetches in parallel — each section renders as soon
+            // as its data lands, no blocking on the slowest one.
+            refreshAll();
+            // Polling cadence:
+            //   - now-playing + channel grid: every 15s (current item changes)
+            //   - rentals: every 60s (new rentals are a deliberate user action,
+            //     don't need sub-minute fidelity)
+            setInterval(refreshChannels,    15000);
+            setInterval(refreshNowPlaying,  15000);
+            setInterval(refreshGameRentals, 60000);
+            setInterval(refreshPpvRentals,  60000);
+        });
+
+        function refreshAll() {
+            refreshChannels();
+            refreshNowPlaying();
+            refreshGameRentals();
+            refreshPpvRentals();
+        }
+
+        // Shared cache of "what's on each channel right now" — populated
+        // by refreshChannels and read by Now Playing to find cover art
+        // for the show currently airing on a given player's channel.
+        // Keyed by network_name (lowercase) to match player /status's
+        // network_name field.
+        let nowByNet = new Map();
+        // Shared cache of station rows from /summary, keyed by
+        // channel_number. Now Playing reads this to find the station's
+        // channel_logo as a final cover-art fallback (covers the
+        // reserved-channel case where no enrichment exists).
+        let stationByCh = new Map();
+
+        // ===========================================================
+        // 1. Channels grid
+        // ===========================================================
+
+        // MASTER_BASE: empty on master/standalone so calls hit
+        // same-origin; on a player, set to the absolute master URL
+        // so /system/now-showing (and any other /system/* path that
+        // the Mac PortalProxy blocklists for security) reaches master
+        // directly. /summary, /games/rentals etc. don't need this —
+        // PortalProxy's catchall happily forwards them.
+        function masterBase() {
+            try {
+                const cached = JSON.parse(sessionStorage.getItem('krevon-server-info') || '{}');
+                if (cached && cached.role === 'player' && cached.master_url) {
+                    return String(cached.master_url).replace(/\/$/, '');
+                }
+            } catch (_) { /* private mode etc. */ }
+            return '';
+        }
+        async function fetchFromMasterIfPlayer(path) {
+            const base = masterBase();
+            if (!base) return window.krevonApi.get(path);
+            const url = `${base}/${path}`;
+            const r = await fetch(url);
+            if (!r.ok) {
+                const err = new Error(`GET ${path} failed: ${r.status}`);
+                err.status = r.status;
+                throw err;
+            }
+            return r.json();
+        }
+
+        // Channel numbers the server keeps for itself (asked once): the
+        // built-in channels, and any an installed add-on holds.
+        let serverReserved = null;
+        async function loadServerReserved() {
+            if (serverReserved) return;
+            try {
+                const r = await window.krevonApi.get('system/reserved-channels');
+                serverReserved = new Set((r && r.channels) || []);
+            } catch (_) { /* asked again at the next refresh */ }
+        }
+
+        async function refreshChannels() {
+            try {
+                const [summary, nowShowing] = await Promise.all([
+                    window.krevonApi.get('summary'),
+                    fetchFromMasterIfPlayer('system/now-showing'),
+                    loadServerReserved(),
+                ]);
+                // Drop stations the operator has hidden (manual hide
+                // OR features-disabled toggles like `features.tvshows=false`
+                // for the TV Shows channel). The /summary endpoint marks
+                // these with `hidden: true` but doesn't filter — that
+                // call is made by every consumer; the dashboard wants
+                // them gone, the admin tools want them visible (with
+                // a "(hidden)" pill). Filter at the consumer.
+                const stations = (summary.summary_data || summary.summary || [])
+                    .filter(s => !s.hidden)
+                    .slice();
+                stations.sort((a, b) => (a.channel_number || 9999) - (b.channel_number || 9999));
+                // Index now-showing by channel_number for the channel grid
+                // AND by network_name for the Now Playing rail's cover-
+                // art lookup. (Players report network_name in their
+                // currently_playing_raw, so that's the join key.)
+                const nowByCh = new Map();
+                nowByNet = new Map();
+                stationByCh = new Map();
+                for (const item of (nowShowing.now || [])) {
+                    nowByCh.set(item.channel_number, item);
+                    if (item.network_name) {
+                        nowByNet.set(String(item.network_name).toLowerCase(), item);
+                    }
+                }
+                for (const s of stations) {
+                    if (s.channel_number != null) stationByCh.set(s.channel_number, s);
+                }
+                renderChannelsGrid(stations, nowByCh);
+                // If Now Playing already rendered before this fetch
+                // landed, repaint it now that cover art is available.
+                refreshNowPlaying();
+            } catch (e) {
+                document.getElementById('channels-grid').innerHTML =
+                    '<div class="dash-empty">Couldn\'t load channels: ' + escapeHtml(e.message || e) + '</div>';
+            }
+        }
+
+        function renderChannelsGrid(stations, nowByCh) {
+            const meta = document.getElementById('channels-meta');
+            const grid = document.getElementById('channels-grid');
+            // Fresh install: only the built-in channels exist so far.
+            // (1-6 and 99 are built in; 400+ are game-rental slots;
+            // the server's own list adds whatever else it keeps.)
+            const builtIn = ch => isReservedChannel(ch) || ch === 6
+                || ch === 99 || isRentalSlot(ch)
+                || (serverReserved !== null && serverReserved.has(ch));
+            const own = stations.filter(s => !builtIn(s.channel_number));
+            const start = document.getElementById('getting-started');
+            if (start) start.style.display = own.length ? 'none' : '';
+            if (!stations.length) {
+                meta.textContent = '0 channels';
+                grid.innerHTML = '<div class="dash-empty">No stations configured. <a href="/static/stations.html">Add one →</a></div>';
+                return;
+            }
+            const reservedCount = stations.filter(s => isReservedChannel(s.channel_number)).length;
+            meta.innerHTML = `${stations.length} channels · ${reservedCount} reserved · <a href="/static/guide.html">full guide →</a>`;
+
+            const cards = stations.map(s => renderChannelCard(s, nowByCh.get(s.channel_number)));
+            grid.innerHTML = cards.join('');
+        }
+
+        // Channel-card footer — just the logo block. Progress bars +
+        // ends-at meta row were tried (pulled 2026-05-05
+        // PM — the logo + show info reads cleaner without them, and
+        // grid-auto-rows: 1fr keeps every card the same height
+        // regardless). The `progress` arg is intentionally ignored;
+        // kept in the signature so callers don't have to be updated
+        // if we ever bring a progress affordance back.
+        function chCardFooter(station, _progress) {
+            const logoUrl = (station && station.channel_logo)
+                ? '/' + String(station.channel_logo).replace(/^\/+/, '')
+                : null;
+            return logoUrl
+                ? `<div class="ch-logo-block"><img src="${escapeHtml(logoUrl)}" alt="" /></div>`
+                : `<div class="ch-logo-block" aria-hidden="true"></div>`;
+        }
+
+        function renderChannelCard(station, now) {
+            const chNum = Number(station.channel_number);
+            const ch = escapeHtml(String(station.channel_number ?? ''));
+            const rawName = station.network_name || 'Untitled';
+            const name = escapeHtml(rawName);
+            const type = (station.network_type || '').toLowerCase();
+
+            // Reserved system channels — no live program; describe role.
+            // Compare the number itself: `ch` is an escaped string.
+            if (isReservedChannel(chNum) && !station._has_schedule) {
+                const desc = reservedDescription(chNum, type, station);
+                return `
+                    <div class="p-ch-card reserved">
+                        <div class="p-ch-row1">
+                            <span class="p-ch-num">${ch}</span>
+                            <span class="p-ch-net">${name}</span>
+                        </div>
+                        <div class="p-ch-now"><span class="p-ch-now-show">${escapeHtml(desc)}</span></div>
+                        ${chCardFooter(station, null)}
+                    </div>
+                `;
+            }
+
+            // Rental-pool slots: idle vs rented (the now-showing endpoint
+            // doesn't include them; introspect via emulator system tag).
+            if (type === 'emulator' && isRentalSlot(ch)) {
+                const isRented = !!(station.network_name && !looksLikeIdleSlot(station.network_name));
+                if (isRented) {
+                    return `
+                        <div class="p-ch-card rented">
+                            <div class="p-ch-row1">
+                                <span class="p-ch-num">${ch}</span>
+                                <span class="p-ch-net">${name}</span>
+                            </div>
+                            <div class="p-ch-now">
+                                <div class="p-ch-now-show">Rented to viewer</div>
+                            </div>
+                            ${chCardFooter(station, null)}
+                        </div>
+                    `;
+                }
+                return `
+                    <div class="p-ch-card idle">
+                        <div class="p-ch-row1">
+                            <span class="p-ch-num">${ch}</span>
+                            <span class="p-ch-net">${name}</span>
+                        </div>
+                        <div class="p-ch-now"><span class="p-ch-now-show">Available · ready to rent</span></div>
+                        ${chCardFooter(station, null)}
+                    </div>
+                `;
+            }
+
+            // Music / streaming / web / loop / playlist — these don't
+            // have per-block "episode" info that's meaningful to surface.
+            // Show the operator-set guide_description (the same blurb
+            // that appears on the on-screen TV guide) so each card
+            // tells the viewer what the station IS. This branch runs
+            // BEFORE the schedule-empty check (2026-09-26): web channels
+            // never have a liquid schedule, and "No schedule loaded" on
+            // Studio/TV Shows/Music was nonsense.
+            if (type === 'music' || type === 'streaming' || type === 'loop'
+                    || type === 'web' || type === 'playlist') {
+                const friendly = {
+                    music: 'Music channel',
+                    loop: 'Continuous loop',
+                    streaming: 'Live stream',
+                    web: 'Web channel',
+                    playlist: 'Playlist channel',
+                }[type] || 'Active';
+                const desc = (station.guide_description || '').trim();
+                return `
+                    <div class="p-ch-card">
+                        <div class="p-ch-row1">
+                            <span class="p-ch-num">${ch}</span>
+                            <span class="p-ch-net">${name}</span>
+                        </div>
+                        <div class="p-ch-now">
+                            <div class="p-ch-now-show">${escapeHtml(friendly)}</div>
+                        </div>
+                        ${desc ? `<div class="p-ch-desc">${escapeHtml(desc)}</div>` : ''}
+                        ${chCardFooter(station, null)}
+                    </div>
+                `;
+            }
+
+            // Schedule-empty stations (standard type with nothing
+            // generated yet)
+            if (!station._has_schedule) {
+                return `
+                    <div class="p-ch-card idle">
+                        <div class="p-ch-row1">
+                            <span class="p-ch-num">${ch}</span>
+                            <span class="p-ch-net">${name}</span>
+                        </div>
+                        <div class="p-ch-now"><span class="p-ch-now-show">No schedule loaded</span></div>
+                        ${chCardFooter(station, null)}
+                    </div>
+                `;
+            }
+
+            // Standard / playlist — render show + episode + progress if
+            // we have now-showing data for this channel.
+            if (!now) {
+                return `
+                    <div class="p-ch-card idle">
+                        <div class="p-ch-row1">
+                            <span class="p-ch-num">${ch}</span>
+                            <span class="p-ch-net">${name}</span>
+                        </div>
+                        <div class="p-ch-now"><span class="p-ch-now-show">Off air right now</span></div>
+                        ${chCardFooter(station, null)}
+                    </div>
+                `;
+            }
+
+            const showTitle = now.show_title || now.title || rawName;
+            const epLine = composeEpLine(now);
+            const progress = computeBlockProgress(now);
+
+            // AZURE hero tile — when the airing show has real artwork
+            // (episode still / show poster / movie poster), the art
+            // paints the card per the approved azure_home mockup. The
+            // channel_logo fallback stays on the TEXT card path: logos
+            // are transparent PNGs that look wrong stretched to cover.
+            const heroCover = chooseNowPlayingCover(now, null);
+            if (heroCover) {
+                const kicker = `${name} · CH ${ch}`;
+                // %27-escape apostrophes — the value sits inside a
+                // single-quoted CSS url() in a style attribute.
+                const coverUrl = escapeHtml(heroCover.replace(/'/g, '%27'));
+                return `
+                    <div class="p-ch-card p-ch-hero"
+                         style="background-image:url('${coverUrl}')">
+                        <div class="p-ch-shade"></div>
+                        <div class="p-ch-hero-body">
+                            <div class="p-ch-kicker">${kicker}</div>
+                            <div class="p-ch-hero-show">${escapeHtml(showTitle)}</div>
+                            ${epLine ? `<div class="p-ch-hero-ep">${escapeHtml(epLine)}</div>` : ''}
+                        </div>
+                        ${progress ? `<div class="p-ch-hero-prog" style="width:${progress.pct}%"></div>` : ''}
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="p-ch-card">
+                    <div class="p-ch-row1">
+                        <span class="p-ch-num">${ch}</span>
+                        <span class="p-ch-net">${name}</span>
+                    </div>
+                    <div class="p-ch-now">
+                        <div class="p-ch-now-show">${escapeHtml(showTitle)}</div>
+                        ${epLine ? `<div class="p-ch-now-ep">${escapeHtml(epLine)}</div>` : ''}
+                    </div>
+                    ${chCardFooter(station, progress)}
+                </div>
+            `;
+        }
+
+        function reservedDescription(ch, type, station) {
+            const map = {
+                1: 'On-screen guide',
+                2: 'Local weather',
+                3: 'Pay-per-view movies',
+                4: 'Game library browser',
+                5: 'TV Shows on demand',
+            };
+            return map[ch] || (type === 'web' ? 'Web channel' : 'Reserved');
+        }
+
+        function looksLikeIdleSlot(name) {
+            const n = (name || '').toLowerCase();
+            return n.includes('slot') && (n.includes('(nes)') || n.includes('(snes)') || n.includes('idle'));
+        }
+
+        function isReservedChannel(ch) {
+            return ch === 1 || ch === 2 || ch === 3 || ch === 4 || ch === 5;
+        }
+
+        function isRentalSlot(ch) {
+            // Rental pool channels are 401-410+ for NES, 501-510+ for SNES, etc.
+            return ch >= 400 && ch < 1000;
+        }
+
+        function composeEpLine(now) {
+            const sn = now.season_number;
+            const en = now.episode_number;
+            const et = now.episode_title;
+            const parts = [];
+            if (sn != null && en != null) {
+                parts.push(`S${String(sn).padStart(2, '0')}E${String(en).padStart(2, '0')}`);
+            }
+            if (et) parts.push(et);
+            return parts.join(' · ');
+        }
+
+        // Compute "X / Y · ends Z" for a now-showing entry. The
+        // master surfaces block_duration_seconds + current_position_
+        // seconds; we derive elapsed/duration/endsAt off that pair.
+        // Falls back to block_start/end if a future API revision
+        // brings those back. Returns null → caller renders no
+        // progress section.
+        function computeBlockProgress(now) {
+            // Preferred path: explicit duration + position pair.
+            const duration = Number(now.block_duration_seconds);
+            const position = Number(now.current_position_seconds);
+            if (Number.isFinite(duration) && duration > 0
+                    && Number.isFinite(position) && position >= 0) {
+                const pct = Math.max(0, Math.min(100, Math.round((position / duration) * 100)));
+                const remainingMs = Math.max(0, (duration - position) * 1000);
+                const endsAt = formatClockTime(Date.now() + remainingMs);
+                return {
+                    pct,
+                    elapsed: formatBlockTime(position * 1000),
+                    duration: formatBlockTime(duration * 1000),
+                    endsAt,
+                };
+            }
+            // Legacy / fallback: ISO timestamps if a caller provides them.
+            const start = now.block_start || now.start_time;
+            const end = now.block_end || now.end_time;
+            if (!start || !end) return null;
+            try {
+                const s = new Date(start).getTime();
+                const e = new Date(end).getTime();
+                const t = Date.now();
+                if (!isFinite(s) || !isFinite(e) || e <= s) return null;
+                const pct = Math.max(0, Math.min(100, Math.round(((t - s) / (e - s)) * 100)));
+                return {
+                    pct,
+                    elapsed: formatBlockTime(t - s),
+                    duration: formatBlockTime(e - s),
+                    endsAt: formatClockTime(e),
+                };
+            } catch (_) { return null; }
+        }
+
+        function formatBlockTime(ms) {
+            const s = Math.max(0, Math.floor(ms / 1000));
+            const m = Math.floor(s / 60);
+            const sec = s % 60;
+            return `${m}:${String(sec).padStart(2, '0')}`;
+        }
+
+        function formatClockTime(ms) {
+            const d = new Date(ms);
+            const h = d.getHours();
+            const m = d.getMinutes();
+            const ampm = h >= 12 ? 'PM' : 'AM';
+            const h12 = ((h % 12) || 12);
+            return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+        }
+
+        // ===========================================================
+        // 2. Now Playing on your TVs
+        // ===========================================================
+
+        async function refreshNowPlaying() {
+            // Skip fleet fetch on player boxes — the section is CSS-hidden
+            // via .krevon-master-only and the /system/clients endpoint is
+            // master-only anyway (would 403/404). Saves a doomed request
+            // per dashboard load.
+            if (document.body.classList.contains('krevon-role-player')) return;
+            try {
+                const res = await window.krevonApi.get('system/clients');
+                const players = (res.players || []).filter(p => p.role === 'player');
+                renderNowPlaying(players);
+            } catch (e) {
+                document.getElementById('now-playing-rail').innerHTML =
+                    '<div class="dash-empty">Couldn\'t load player fleet: ' + escapeHtml(e.message || e) + '</div>';
+            }
+        }
+
+        function renderNowPlaying(players) {
+            const meta = document.getElementById('now-playing-meta');
+            const rail = document.getElementById('now-playing-rail');
+            if (!players.length) {
+                meta.textContent = '0 players online';
+                rail.innerHTML = '<div class="p-rail-empty"><span class="icon">📺</span><span class="label">No players paired with this master yet.</span><a href="/static/clients.html">Add a player →</a></div>';
+                return;
+            }
+            const onlineCount = players.filter(p => p.health === 'green').length;
+            meta.innerHTML = `${onlineCount} of ${players.length} online · <a href="/static/clients.html">manage fleet →</a>`;
+
+            const cards = players.map((p, idx) => renderNowPlayingCard(p, idx));
+            rail.innerHTML = cards.join('');
+        }
+
+        function renderNowPlayingCard(p, idx) {
+            const name = escapeHtml(p.name || p.ip || 'Unknown player');
+            const raw = p.currently_playing_raw || {};
+            const status = raw.status;
+            // Idle / standby states.
+            if (!raw || status === 'stopped' || (!raw.network_name && !raw.title)) {
+                return `
+                    <div class="p-np-card empty">
+                        <div class="icon">📺</div>
+                        <div class="label">${p.health === 'green' ? 'Standby' : 'Offline'}</div>
+                        <div class="player-id">${name}</div>
+                    </div>
+                `;
+            }
+            // Cross-reference /system/now-showing by network_name to
+            // pick up cover art (player /status doesn't carry image
+            // fields). Falls back to gradient placeholder if the
+            // station has no enriched metadata yet.
+            // An on-demand TV Shows episode is this TV's own pick — the
+            // channel's schedule entry says nothing about it, and the
+            // master already filled show / SxxEyy / still from the
+            // library into the player's status.
+            const netKey = String(raw.network_name || '').toLowerCase();
+            const nowEntry = raw.content_type === 'tvshow'
+                ? raw : (nowByNet.get(netKey) || {});
+            // A break's own name (a commercial, a bump) is never the
+            // title: the channel's programme, else the channel.
+            const inBreak = ['commercial', 'bump', 'filler', 'clip'].includes(raw.content_type);
+            const showTitle = nowEntry.show_title || raw.show_title
+                || (inBreak ? '' : raw.title) || raw.network_name || 'Now Playing';
+            const epLine = composeEpLine({ ...raw, ...nowEntry });
+            const ch = raw.channel_number;
+            const progress = computeBlockProgress(raw);
+            const bgkey = (idx % 6);
+            const station = ch != null ? stationByCh.get(ch) : null;
+            const cover = chooseNowPlayingCover(nowEntry, station);
+            // Channel logos are usually transparent PNGs that look
+            // best on a brand-tinted bg rather than letterboxed
+            // black. When the cover came from station.channel_logo
+            // (no enrichment available), use `contain` against the
+            // accent-tinted card surface; otherwise full-bleed cover.
+            const isLogoFallback = !!(station && station.channel_logo
+                && cover && cover.includes(station.channel_logo));
+            // CSS shorthand for stacked backgrounds requires commas:
+            // image layer first (top), then color/gradient underneath.
+            // The previous space-separated combo silently failed to
+            // parse in some browsers and showed only the gradient.
+            const coverStyle = cover
+                ? (isLogoFallback
+                    ? `background-image: url('${escapeHtml(cover)}'), linear-gradient(135deg, var(--p-bg-elev), var(--p-bg)); background-size: contain, auto; background-position: center, center; background-repeat: no-repeat, no-repeat;`
+                    : `background-image: url('${escapeHtml(cover)}'); background-color: #000; background-size: cover; background-position: center; background-repeat: no-repeat;`)
+                : '';
+
+            return `
+                <div class="p-np-card">
+                    <div class="p-np-cover" data-bgkey="${bgkey}" ${coverStyle ? `style="${coverStyle}"` : ''}>
+                        <div class="p-np-live-badge">LIVE</div>
+                        <div class="p-np-cover-overlay">
+                            <div>
+                                <div class="p-np-cover-show">${escapeHtml(showTitle)}</div>
+                                ${epLine ? `<div class="p-np-cover-episode">${escapeHtml(epLine)}</div>` : ''}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="p-np-meta">
+                        <div class="p-np-row1">
+                            <span class="p-np-player-name">${name}</span>
+                            ${ch != null ? `<span class="p-np-channel">CH ${escapeHtml(String(ch))}</span>` : ''}
+                        </div>
+                        ${progress ? `
+                            <div class="p-np-progress"><div class="p-np-progress-fill" style="width: ${progress.pct}%;"></div></div>
+                            <div class="p-np-time">
+                                <span>${escapeHtml(progress.elapsed)}</span>
+                                <span class="right">→ ${escapeHtml(progress.duration)} · ends ${escapeHtml(progress.endsAt)}</span>
+                            </div>
+                        ` : ''}
+                    </div>
+                </div>
+            `;
+        }
+
+        // Pick the best cover image for a Now Playing card given an
+        // entry from /system/now-showing AND the station row (for the
+        // channel_logo fallback). Order of preference:
+        //   1. episode_still_path (TMDB episode-specific frame —
+        //      most "what's airing" of the options)
+        //   2. show_poster_url (TMDB show poster — always available
+        //      for enriched shows; nice fallback for episodes with
+        //      no still)
+        //   3. image_url (movie poster)
+        //   4. channel_logo (operator-uploaded; covers reserved
+        //      channels like Guide / Weather / PPV / Games / TV Shows
+        //      that never have enrichment data of their own)
+        // TMDB still paths arrive as bare /xxx.jpg paths; prefix the
+        // configured CDN. Show + movie urls are already absolute.
+        // channel_logo paths are master-relative ("runtime/...") —
+        // prepend "/" so the player's webview fetches them via the
+        // master HTTP root.
+        function chooseNowPlayingCover(entry, station) {
+            if (entry) {
+                if (entry.episode_still_path) {
+                    // Canonical still-path resolution (same rule as
+                    // continueCardHtml in tv_shows.html / show.html):
+                    //   http(s)://    — absolute, use as-is
+                    //   /library/...  — local image cache (D.1), as-is
+                    //   /abc.jpg      — bare TMDB partial, prefix CDN
+                    // This fn predated the local cache and CDN-prefixed
+                    // /library/ paths into 404s (black hero tiles).
+                    const path = entry.episode_still_path;
+                    if (path.startsWith('http')) return path;
+                    if (path.startsWith('/library/')) return path;
+                    return 'https://image.tmdb.org/t/p/w780' + path;
+                }
+                if (entry.show_poster_url) return entry.show_poster_url;
+                if (entry.image_url) return entry.image_url;
+            }
+            if (station && station.channel_logo) {
+                const lg = station.channel_logo;
+                return lg.startsWith('http') ? lg : ('/' + lg.replace(/^\/+/, ''));
+            }
+            return null;
+        }
+
+        // ===========================================================
+        // 3. Active game rentals
+        // ===========================================================
+
+        async function refreshGameRentals() {
+            try {
+                const res = await window.krevonApi.get('games/rentals');
+                renderGameRentals(res.rentals || []);
+            } catch (e) {
+                document.getElementById('game-rentals-rail').innerHTML =
+                    '<div class="dash-empty">Couldn\'t load rentals: ' + escapeHtml(e.message || e) + '</div>';
+            }
+        }
+
+        function renderGameRentals(rentals) {
+            const meta = document.getElementById('game-rentals-meta');
+            const rail = document.getElementById('game-rentals-rail');
+            meta.innerHTML = `${rentals.length} active · <a href="/static/games.html">games library →</a>`;
+            if (!rentals.length) {
+                rail.innerHTML = '<div class="p-rail-empty"><span class="icon">🎮</span><span class="label">No games rented right now.</span><a href="/static/games.html">Browse the library →</a></div>';
+                return;
+            }
+            const cards = rentals.map((r, i) => renderGameRentalCard(r, i));
+            rail.innerHTML = cards.join('');
+        }
+
+        function renderGameRentalCard(r, idx) {
+            const title = r.title || r.game_title || 'Untitled';
+            const system = (r.system || '').toUpperCase();
+            const cover = r.image_url || r.box_art_url;
+            const expiresAt = r.expires_at;
+            const timeLeft = expiresAt ? humanTimeUntil(expiresAt) : '';
+            const expiring = expiresAt ? msUntil(expiresAt) < 30 * 60 * 1000 : false;
+            const credits = r.credits_cost ?? r.credits ?? '';
+            const bgkey = (idx % 6);
+            const coverStyle = cover
+                ? `background-image: url('${escapeHtml(cover)}');`
+                : '';
+
+            return `
+                <div class="p-rental-card">
+                    <div class="p-rental-cover" ${cover ? `style="${coverStyle}"` : `data-bgkey="${bgkey}"`}>
+                        <span class="p-rental-system-tag">${escapeHtml(system)}</span>
+                    </div>
+                    <div class="p-rental-meta">
+                        <div class="p-rental-title">${escapeHtml(title)}</div>
+                        <div class="p-rental-sub">
+                            <span class="time-left ${expiring ? 'expiring' : ''}">${escapeHtml(timeLeft || '—')}</span>
+                            ${credits !== '' ? `<span class="credits">${escapeHtml(String(credits))} cr</span>` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ===========================================================
+        // 4. Active PPV rentals
+        // ===========================================================
+
+        async function refreshPpvRentals() {
+            try {
+                const res = await window.krevonApi.get('ppv/credits/rented');
+                renderPpvRentals(res.purchases || []);
+            } catch (e) {
+                document.getElementById('ppv-rentals-rail').innerHTML =
+                    '<div class="dash-empty">Couldn\'t load PPV rentals: ' + escapeHtml(e.message || e) + '</div>';
+            }
+        }
+
+        function renderPpvRentals(purchases) {
+            const meta = document.getElementById('ppv-rentals-meta');
+            const rail = document.getElementById('ppv-rentals-rail');
+            meta.innerHTML = `${purchases.length} rented this week · <a href="/static/ppv_movies.html">PPV catalog →</a>`;
+            if (!purchases.length) {
+                rail.innerHTML = '<div class="p-rail-empty"><span class="icon">🎬</span><span class="label">No PPV rentals this week.</span><a href="/static/ppv_movies.html">Browse PPV →</a></div>';
+                return;
+            }
+            const cards = purchases.map((pp, i) => renderPpvRentalCard(pp, i));
+            rail.innerHTML = cards.join('');
+        }
+
+        function renderPpvRentalCard(p, idx) {
+            // Purchase rows carry filename + purchased_at. Title falls
+            // back to a cleaned-up filename until we add a title join
+            // server-side.
+            const filename = p.filename || '';
+            const title = p.title || cleanFilenameTitle(filename);
+            const cover = p.image_url || p.show_poster_url;
+            const credits = p.credits_cost ?? '';
+            // PPV rentals last through end-of-week. Show days remaining.
+            const expiresAt = p.expires_at || endOfWeekIso();
+            const timeLeft = humanTimeUntil(expiresAt);
+            const expiring = msUntil(expiresAt) < 24 * 60 * 60 * 1000;
+            const coverStyle = cover ? `background-image: url('${escapeHtml(cover)}');` : '';
+            const bgkey = (idx % 6);
+
+            return `
+                <div class="p-rental-card">
+                    <div class="p-rental-cover" ${cover ? `style="${coverStyle}"` : `data-bgkey="${bgkey}"`}>
+                        <span class="p-rental-system-tag ppv">PPV</span>
+                    </div>
+                    <div class="p-rental-meta">
+                        <div class="p-rental-title">${escapeHtml(title)}</div>
+                        <div class="p-rental-sub">
+                            <span class="time-left ${expiring ? 'expiring' : ''}">${escapeHtml(timeLeft || '—')}</span>
+                            ${credits !== '' ? `<span class="credits">${escapeHtml(String(credits))} cr</span>` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function cleanFilenameTitle(filename) {
+            // Strip extension + replace separators with spaces. Cheap
+            // best-effort title until master-side joins library_entries.
+            const base = filename.replace(/\.[^.]+$/, '');
+            return base.replace(/[._-]+/g, ' ').replace(/\s+/g, ' ').trim() || filename;
+        }
+
+        function endOfWeekIso() {
+            // Krevon's weekly PPV cycle is Monday → next Monday. Compute
+            // the next Monday at 00:00 local.
+            const now = new Date();
+            const d = new Date(now);
+            const dow = d.getDay(); // 0=Sun ... 1=Mon
+            const daysUntilMon = (8 - dow) % 7 || 7;
+            d.setDate(d.getDate() + daysUntilMon);
+            d.setHours(0, 0, 0, 0);
+            return d.toISOString();
+        }
+
+        // ===========================================================
+        // Helpers
+        // ===========================================================
+
+        function msUntil(iso) {
+            try {
+                return Math.max(0, new Date(iso).getTime() - Date.now());
+            } catch (_) { return 0; }
+        }
+
+        function humanTimeUntil(iso) {
+            const ms = msUntil(iso);
+            if (ms <= 0) return 'expired';
+            const totalMin = Math.floor(ms / 60000);
+            if (totalMin >= 60 * 24) {
+                const days = Math.floor(totalMin / (60 * 24));
+                const hrs = Math.floor((totalMin % (60 * 24)) / 60);
+                return hrs ? `${days}d ${hrs}h left` : `${days}d left`;
+            }
+            if (totalMin >= 60) {
+                const hrs = Math.floor(totalMin / 60);
+                const mins = totalMin % 60;
+                return mins ? `${hrs}h ${mins}m left` : `${hrs}h left`;
+            }
+            return `${totalMin}m left`;
+        }
+
+        function escapeHtml(s) {
+            if (s == null) return '';
+            return String(s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+    </script>
+</body>
+
+</html>

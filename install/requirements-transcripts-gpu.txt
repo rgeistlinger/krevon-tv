@@ -1,0 +1,7 @@
+# NVIDIA runtime libraries for Whisper on a GPU (KREVON_TRANSCRIPTS=gpu).
+# The pip wheels provide cuBLAS/cuDNN for ctranslate2; the transcripts
+# module preloads them via ctypes (no LD_LIBRARY_PATH). The host still
+# needs the NVIDIA driver + container toolkit — see
+# docker-compose.override.yml.example.
+nvidia-cublas-cu12
+nvidia-cudnn-cu12

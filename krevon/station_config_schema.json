@@ -1,0 +1,492 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://krevon.example.com/station-config.schema.json",
+  "title": "Krevon station configuration",
+  "description": "One Krevon channel: a file in confs/ holding a single station_conf object. The portal's station form writes these files; Krevon checks every save against this schema.",
+  "type": "object",
+  "required": ["station_conf"],
+  "properties": {
+    "station_conf": {
+      "type": "object",
+      "required": ["network_name", "channel_number"],
+      "properties": {
+
+        "network_name": {
+          "type": "string",
+          "description": "Short name shown on the channel banner (e.g. 'KREV', 'TBS'). Long-form blurbs go in guide_description. Renaming this also renames the station's config file."
+        },
+        "channel_number": {
+          "type": "integer",
+          "description": "The number viewers tune to. Must be unique across all stations."
+        },
+        "network_type": {
+          "type": "string",
+          "enum": ["standard", "web", "guide", "loop", "playlist", "streaming", "music", "emulator"],
+          "description": "Kind of channel this is.\n\n`playlist`: time-anchored continuous shuffle from a single folder (recursive). Variable-length items back-to-back, no slot grid, no commercials, optional bumps at a configurable cadence. Tune-away and back resumes in the right place because the schedule is real and time-anchored. Picks the least-recently-played item each time, so playback distributes evenly over weeks."
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "Hidden channels still tune via direct number entry but are excluded from the Guide and channel-up/down rotation."
+        },
+        "guide_description": {
+          "type": "string",
+          "description": "Free-form blurb shown on the guide row for channels without scheduled blocks (web, loop, streaming, guide). When set, replaces the generic fallback or the long/short network name. Lets each non-scheduled channel describe what it actually plays, e.g. 'Punk and post-punk from the 80s and 90s'."
+        },
+        "channel_logo": {
+          "type": "string",
+          "description": "Path to the channel's logo image, shown as the left-side image of the on-screen channel-info banner that fires on tune-in. Path is master-relative (e.g. 'runtime/channel_logos/testnbc.png'). Recommended ~16:9 or square — the banner crops to fit. Optional; banner renders text-only when blank."
+        },
+        "info_banner_title": {
+          "type": "string",
+          "description": "Fallback title for the on-screen channel-info banner when no live show metadata is available — e.g. between scheduled blocks on a standard station, OR for station types that don't carry per-block episode info (loop / music / web / streaming). Defaults to network_name when blank."
+        },
+        "info_banner_subtitle": {
+          "type": "string",
+          "description": "Fallback subtitle for the on-screen channel-info banner. Sits under info_banner_title in the same slot the live-show 'S?E? — episode title' line would occupy. Useful for loop / music stations that want a tagline (e.g. 'All punk, all the time'). Standard stations only see this when no live show data is available."
+        },
+
+        "scheduler_version": {
+          "type": "string",
+          "description": "Which schedule generator builds this station: `v2` (lineup rules; what the Standard template sets) or `v1` (the original grid). Leave it as created."
+        },
+        "uses_library": {
+          "type": "boolean",
+          "description": "When true, the station takes its content from the library (library_roots plus tags) instead of scanning its own content_dir. Set by the Standard template."
+        },
+        "schedule_increment": {
+          "type": "integer",
+          "description": "Slot grid spacing in minutes (typical: 30 or 60)."
+        },
+        "schedule_offset": {
+          "type": "integer",
+          "description": "Minutes past the hour where the slot grid starts. Default 0 = top of the hour."
+        },
+        "fallback_tag_id": {
+          "type": ["string", "null"],
+          "description": "Per-station override of the global fallback tag. UUID of a tag whose pool fills cells that would otherwise go off-air. Leave unset to use the global default; if both are unset, off-air plays."
+        },
+        "fallback_tag": {
+          "type": "string",
+          "description": "Legacy string-based fallback tag. Prefer `fallback_tag_id` (UUID) for new stations — this field is kept for old configs that still reference tags by name."
+        },
+        "overrun_bleed": {
+          "type": "boolean",
+          "description": "An episode a few minutes longer than its slot keeps running; the next show starts a little late and makes the time up out of its commercials. Default true. False: the long episode takes the next slot as well. Takes effect on the next schedule rebuild."
+        },
+
+        "day_templates": {
+          "type": "object",
+          "description": "Reusable days, by name. A weekday key that holds a name instead of a day plays the day stored here under that name.",
+          "additionalProperties": { "$ref": "#/$defs/day" }
+        },
+        "monday":    { "$ref": "#/$defs/weekday" },
+        "tuesday":   { "$ref": "#/$defs/weekday" },
+        "wednesday": { "$ref": "#/$defs/weekday" },
+        "thursday":  { "$ref": "#/$defs/weekday" },
+        "friday":    { "$ref": "#/$defs/weekday" },
+        "saturday":  { "$ref": "#/$defs/weekday" },
+        "sunday":    { "$ref": "#/$defs/weekday" },
+        "slot_overrides": {
+          "type": "object",
+          "description": "Slot settings stored under a name. A slot picks one up with its `overrides` key.",
+          "additionalProperties": { "$ref": "#/$defs/slot" }
+        },
+        "tag_overrides": {
+          "type": "object",
+          "description": "Slot settings keyed by tag path, applied whenever the scheduler picks content from that tag.",
+          "additionalProperties": { "$ref": "#/$defs/slot" }
+        },
+
+        "break_strategy": {
+          "type": "string",
+          "enum": ["standard", "end", "center"],
+          "description": "Where commercial breaks land within a block. `standard`: between segments at natural cut points. `end`: only after the program ends. `center`: only mid-program."
+        },
+        "commercial_free": {
+          "type": "boolean",
+          "description": "When true, no commercials are scheduled on this channel."
+        },
+        "break_duration": {
+          "type": "integer",
+          "description": "Target seconds per commercial break. Actual length ends on the next clip boundary."
+        },
+        "break_mode": {
+          "type": "string",
+          "description": "Break quality mode. `scheduled` (default): always fill the planned breaks. `natural`: place a mid-show break only where a break point is proven (a fingerprinted intro, an LLM break verdict, or a scene cut at or above natural_breaks_min_confidence); otherwise the show plays through and its commercials air after it. `end`: no mid-show breaks; the whole pod airs at the end of the block. Takes effect on the next schedule rebuild."
+        },
+        "natural_breaks_min_confidence": {
+          "type": "number",
+          "description": "For break_mode=natural: the detector confidence, 0 to 1, a scene cut needs to count as a break point. Default 0.7."
+        },
+        "commercial_dir": {
+          "type": "string",
+          "description": "Folder of commercial videos (e.g. 'commercials/80s'). Path is relative to your commercials library root."
+        },
+        "commercial_pools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Which commercial-pool subfolders this station draws from (top-level folder names under your commercials library root). Leave empty to draw from every pool. Files directly in the commercials root are always available regardless."
+        },
+        "commercial_pools_exclude_default": {
+          "type": "boolean",
+          "description": "When true, commercials that sit directly in the commercials root (in no pool folder) are left out for this station. Only meaningful when commercial_pools names at least one pool. Default false."
+        },
+        "commercial_era_match": {
+          "type": "boolean",
+          "description": "Era-match commercials to the show airing: a 1985 program's breaks prefer 1980s ads, an early-2000s show prefers 2000s ads, etc. Each show's decade comes from its release year / first-air date; ads carry a decade in the Commercial Vault. ON by default — set false to opt a station out. Only affects FUTURE generations; existing baked schedules keep their current ads until they regenerate."
+        },
+        "commercial_era_tolerance": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many DECADES of slack when era-matching (0 = same decade only, then auto-widen by one decade if that pool is thin). Default 0."
+        },
+        "commercial_era_strict": {
+          "type": "boolean",
+          "description": "When era-matching, refuse to fall back to off-era ads: rather run a station ID / be-right-back than break the period. Default false (a thin-era show falls back to the full pool so breaks never go silent)."
+        },
+
+        "bump_dir": {
+          "type": "string",
+          "description": "Folder of bump videos in the bumps library (e.g. 'AfterHours'). Standard stations play only its bumps; unset, the folder named after the station, else every bump."
+        },
+        "coming_up_bumper": {
+          "type": "boolean",
+          "description": "Play a generated \"Coming Up Next\" card (channel logo plus now / next / later) at the end of each programme, in place of end-of-block filler. Default false. Takes effect on the next schedule rebuild."
+        },
+        "mid_show_promo": {
+          "type": "boolean",
+          "description": "Also open the last commercial break inside each show with the Coming Up Next card. Needs coming_up_bumper. Default false. Takes effect on the next schedule rebuild."
+        },
+        "squeeze_credits": {
+          "type": "boolean",
+          "description": "When an episode's end credits start, shrink them into a box and show what is up next around it. Default false."
+        },
+        "music_video_info": {
+          "type": "boolean",
+          "description": "Show the music-video info strap (song, artist, album, label, director) for the first and last seconds of items classified as music videos. Default false."
+        },
+
+        "content_dir": {
+          "type": "string",
+          "description": "Folder the channel plays from. Used by `loop` and `music` stations. Standard stations get content via tags + library_roots instead."
+        },
+        "media_filter": {
+          "type": "string",
+          "enum": ["video", "audio", "mixed"],
+          "description": "Which files in the content folder count: `video` (the default), `audio`, or `mixed` for both."
+        },
+        "library_filter": {
+          "type": ["object", "null"],
+          "description": "PPV stations. Which library entries the channel lists, as {\"category\": \"movies\", \"tag\": \"...\"}. Unset: every movie in the library. null: list the files in content_dir instead."
+        },
+        "loop_shuffle": {
+          "type": "boolean",
+          "description": "Loop stations only. When true, files in content_dir are shuffled into a random play order each time the channel is tuned. When false (default), files play in alphabetical order by title — useful for mini-series, episodic content, or anything where sequence matters."
+        },
+        "playlist_dir": {
+          "type": "string",
+          "description": "Playlist stations only. Path relative to a media root (e.g. 'shows/My Mix Folder' or 'movies/Late Night Mix') containing the videos this channel rotates through. The folder and all its subfolders are eligible. Must be inside one of your library_roots so the scanner indexes it."
+        },
+        "playlist_bumps_enabled": {
+          "type": "boolean",
+          "description": "Playlist stations only. Whether to inject bumps between videos. Default false (pure back-to-back). When true, requires bump_dir + playlist_bump_cadence_minutes."
+        },
+        "playlist_bump_cadence_minutes": {
+          "type": "integer",
+          "description": "Playlist stations only. Minimum minutes between bumps. Bumps only land between videos, never mid-video. Set to 0 to disable bumps for this station even if the toggle above is on. Typical: 15, 30, 60."
+        },
+
+        "runtime_dir": {
+          "type": "string",
+          "description": "Folder Krevon writes per-station runtime files into (catalog, schedule, logs). Defaults to runtime/<station>; leave blank unless you need a custom path."
+        },
+        "catalog_path": {
+          "type": "string",
+          "description": "Path to the cached catalog file Krevon writes for this station. Auto-generated; only override if you need it somewhere specific."
+        },
+        "schedule_path": {
+          "type": "string",
+          "description": "Path to the cached schedule file Krevon writes for this station. Auto-generated; only override if you need it somewhere specific."
+        },
+        "standby_image": {
+          "type": "string",
+          "description": "Image shown when the channel is on standby (e.g. between tune-in and the first frame). Defaults to runtime/standby.png."
+        },
+        "be_right_back_media": {
+          "type": "string",
+          "description": "Filler shown when the scheduled plan comes up short of a slot's wall-clock duration — by default a black frame (runtime/brb.png)."
+        },
+        "sign_off_video": {
+          "type": "string",
+          "description": "The cinematic that plays once when this channel goes off-air, before the off-air pattern starts looping. Defaults to runtime/signoff.mp4."
+        },
+        "off_air_video": {
+          "type": "string",
+          "description": "The pattern looped while this channel is off-air (test pattern, color bars, station ident). Defaults to runtime/off_air_pattern.mp4."
+        },
+
+        "video_keepaspect": {
+          "type": "boolean",
+          "description": "When true, videos play at their original aspect ratio (letterboxing if needed). When false, videos stretch to fill."
+        },
+        "panscan": {
+          "type": "number",
+          "description": "Zoom-and-crop amount, 0–1. 1.0 fills the screen by cropping edges; 0 (default) keeps the full frame with letterbox bars where needed."
+        },
+        "video_scramble_fx": {
+          "type": "string",
+          "enum": ["horizontal_line", "diagonal_lines", "static_overlay", "pixel_block", "color_inversion", "severe_noise", "wavy", "random_block", "chunky_scramble", "spicy"],
+          "description": "Optional visual scramble overlay — the unsubscribed-cable-channel look. Useful for premium / adult / signed-off stations you want to advertise without showing the content."
+        },
+        "livetv_multi_aspect": {
+          "type": ["boolean", "null"],
+          "description": "Browser streams (Live TV). true: always encode a 16:9 and a 4:3 version of this station side by side; false: never. Unset: follow main_config livetv_multi_aspect_default."
+        },
+        "livetv_aspect": {
+          "type": "string",
+          "description": "Browser streams (Live TV). Frame shape this station is encoded at: `16_9` or `4_3`. Unset: main_config livetv_default_aspect. Worth setting to `4_3` only on a channel that is all 4:3 content."
+        },
+
+        "emulator_system": {
+          "type": "string",
+          "enum": ["nes", "snes", "genesis", "n64", "ps1"],
+          "description": "For network_type=emulator: which console family. Drives defaults for core + rom_dir when those are absent. Only NES is fully supported today; the others are placeholders."
+        },
+        "emulator_core": {
+          "type": "string",
+          "description": "For network_type=emulator: libretro core name (e.g. 'nestopia_libretro', 'fceumm_libretro'). Passed to retroarch as -L <core>."
+        },
+        "emulator_rom_dir": {
+          "type": "string",
+          "description": "For network_type=emulator: directory containing ROM files. RetroArch's built-in menu lets the user pick from here. Typically under library_roots.games, e.g. 'games/nes'."
+        },
+        "emulator_rom": {
+          "type": "string",
+          "description": "For network_type=emulator: optional single-ROM lock. When set, RetroArch launches directly into this ROM (skips the picker). Path is resolved relative to emulator_rom_dir when not absolute."
+        },
+        "emulator_persist_state": {
+          "type": "boolean",
+          "description": "When true, tuning away saves emulator state and tuning back restores it. Default false — every tune-in starts at the title screen. Battery-backed SRAM saves are independent and persist either way."
+        },
+
+        "web_url": {
+          "type": "string",
+          "description": "URL the web channel loads (e.g. https://krevon.tv/static/weather/). Used by network_type=web."
+        },
+        "web_app": {
+          "type": "string",
+          "description": "Marks a web station that is one of Krevon's own on-TV apps. `music`: Krevon Music — the player keeps audio playing under the page and the remote's play / skip buttons drive it. Set by Krevon on the built-in channel; leave it unset on your own web stations."
+        },
+        "web_inject_js": {
+          "type": "string",
+          "description": "Web stations. JavaScript the player runs in the page after it loads — for example to press a Start button or dismiss a banner."
+        },
+        "web_inject_delay": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Web stations. Milliseconds to wait after the page loads before running web_inject_js. Default 3000."
+        },
+        "web_inject_poll": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Web stations. Milliseconds between repeat runs of web_inject_js while the channel stays tuned. Default 30000."
+        },
+        "fullscreen": {
+          "type": "boolean",
+          "description": "When true, web stations open with no chrome. Default true for kiosk-style use."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Render width in pixels. Used by web stations (the embedded view) and the in-app guide. Leave blank to inherit display size."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Render height in pixels. Used by web stations (the embedded view) and the in-app guide. Leave blank to inherit display size."
+        },
+
+        "messages": {
+          "type": "array",
+          "description": "Lines of text the guide channel scrolls between schedule rows. One entry per message.",
+          "items": { "type": "string" }
+        },
+        "images": {
+          "type": "array",
+          "description": "Image files the guide channel rotates through (logos, promo cards, etc.). One path per entry.",
+          "items": { "type": "string" }
+        },
+        "play_sound": {
+          "type": "boolean",
+          "description": "When true, the guide channel plays sound_to_play in the background."
+        },
+        "sound_to_play": {
+          "description": "Guide stations. What plays under the guide when play_sound is on: one sound file, or a list the guide shuffles through.",
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "scroll_speed": {
+          "type": "number",
+          "description": "How fast the on-channel guide ticker scrolls. Higher = faster. Default is fine for most TVs."
+        },
+        "auto_scale": {
+          "type": "boolean",
+          "description": "Guide stations. Work out the UI scale from the screen width against a 1920-pixel baseline, so everything keeps its physical size on any display. When true, ui_scale is not needed."
+        },
+        "ui_scale": {
+          "type": "number",
+          "description": "Guide stations. Manual UI scale, used when auto_scale is off. 1.0 is the 1080p baseline; 2.0 matches it on a 4K display."
+        },
+        "schedule_font_size": {
+          "type": "number",
+          "description": "Guide stations. Base text size, in points, for show titles in the schedule grid."
+        },
+        "network_font_size": {
+          "type": "number",
+          "description": "Guide stations. Text size, in points, for the channel name and number column. Unset: follows schedule_font_size."
+        },
+        "top_section_ratio": {
+          "type": "number",
+          "description": "Guide stations. Share of the screen height given to the top section, 0 to 1. 0.5 splits the screen in half."
+        },
+
+        "streams": {
+          "type": "array",
+          "description": "Streaming stations. The live streams the channel cycles through, each held for `duration` seconds before the next.",
+          "items": {
+            "type": "object",
+            "required": ["url", "duration"],
+            "properties": {
+              "url": { "type": "string", "format": "uri", "description": "Address of the stream." },
+              "duration": { "type": "integer", "description": "Seconds this stream stays on before the channel moves to the next." },
+              "title": {
+                "type": "string",
+                "description": "Optional note that tells streams apart in the station editor. Not shown on the TV."
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+
+  "$defs": {
+    "weekday": {
+      "description": "One day of the week: either a day written out in full, or the name of an entry in day_templates.",
+      "oneOf": [
+        { "type": "string" },
+        { "$ref": "#/$defs/day" }
+      ]
+    },
+    "day": {
+      "type": "object",
+      "description": "A day's slots, keyed by the hour they start (\"0\" to \"23\").",
+      "additionalProperties": { "$ref": "#/$defs/slot" }
+    },
+    "breakPlacement": {
+      "type": "string",
+      "enum": ["standard", "end", "center"],
+      "description": "Where commercial breaks land within a block. `standard`: between segments at natural cut points. `end`: only after the program ends. `center`: only mid-program."
+    },
+    "scrambleEffect": {
+      "type": "string",
+      "enum": ["horizontal_line", "diagonal_lines", "static_overlay", "pixel_block", "color_inversion", "severe_noise", "wavy", "random_block", "chunky_scramble", "spicy"]
+    },
+    "slot": {
+      "type": "object",
+      "description": "What one slot of the schedule plays, and how.",
+      "properties": {
+        "tags": {
+          "description": "The tag the slot draws from, or a list of tags.",
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "random_tags": {
+          "type": "boolean",
+          "description": "With a list of tags: pick one of them at random for each airing instead of going through them in turn."
+        },
+        "event": {
+          "type": "string",
+          "enum": ["signoff", "offair", "continued"],
+          "description": "Special marker for this slot. `signoff` plays the sign-off cinematic then loops the off-air pattern. `offair` is dark with no cinematic. `continued` marks a cell that's part of the previous head's multi-cell span."
+        },
+        "overrides": {
+          "type": "string",
+          "description": "Name of an entry in slot_overrides whose settings this slot takes."
+        },
+        "start_bump": {
+          "type": "string",
+          "description": "Bump video played before the slot's programme."
+        },
+        "end_bump": {
+          "type": "string",
+          "description": "Bump video played after the slot's programme."
+        },
+        "bump_dir": {
+          "type": "string",
+          "description": "This slot's own bump folder, in place of the station's."
+        },
+        "commercial_dir": {
+          "type": "string",
+          "description": "This slot's own commercial folder, in place of the station's."
+        },
+        "commercial_pools": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "List of commercial-pool names (= top-level subfolder names under library_roots.commercials) this station may draw commercials from. Empty/missing = all pools."
+        },
+        "break_strategy": {
+          "$ref": "#/$defs/breakPlacement",
+          "description": "This slot's break placement, in place of the station's."
+        },
+        "schedule_increment": {
+          "type": "integer",
+          "description": "This slot's grid spacing in minutes, in place of the station's."
+        },
+        "sequence": {
+          "type": "string",
+          "description": "Name of a sequence: the slot plays the show's episodes in order, carrying on where the last airing stopped."
+        },
+        "sequence_start": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Where in the sequence this slot's share begins, as a fraction from 0 to 1."
+        },
+        "sequence_end": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Where in the sequence this slot's share ends, as a fraction from 0 to 1."
+        },
+        "marathon": {
+          "type": "object",
+          "description": "Now and then, air several episodes back to back instead of one.",
+          "required": ["chance", "count"],
+          "properties": {
+            "chance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "How likely a marathon is on any one airing, from 0 to 1."
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Episodes in a marathon."
+            }
+          }
+        },
+        "video_scramble_fx": {
+          "description": "This slot's scramble overlay, or false to switch the station's off for the slot.",
+          "oneOf": [
+            { "$ref": "#/$defs/scrambleEffect" },
+            { "type": "boolean", "enum": [false] }
+          ]
+        }
+      }
+    }
+  }
+}

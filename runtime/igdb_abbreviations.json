@@ -1,0 +1,5 @@
+{
+  "_README": "Custom abbreviation expansions for IGDB game search. Add filename abbreviations as 'KEY': 'Full Title' pairs — they get word-boundary-matched (\\b...\\b) and substituted before IGDB search. Case-sensitive. Restart not required; loaded at the next bulk-enrich job. Built-in expansions (AD&D, TMNT, etc.) are still applied — user entries here are merged on top, and a same-key entry here wins. Use a leading underscore for comment keys (e.g. _note); they're skipped by the loader.",
+  "_example_RBI": "R.B.I.",
+  "_example_NHLPA": "NHLPA"
+}

@@ -1,0 +1,39 @@
+/*!
+ * Tabler Icons 3.7.0 by tabler - https://tabler.io
+ * License - MIT, see the LICENSE file in this folder
+ *
+ * A cut-down copy of the package's tabler-icons.css, for the on-TV pages:
+ * the font rule, the .ti base class, and only the icons Krevon uses.
+ * tabler-icons.woff2 is the package's file, unchanged, and holds every icon.
+ *
+ * To use another icon, copy its ".ti-<name>:before" rule from
+ * dist/tabler-icons.css of @tabler/icons-webfont 3.7.0 and add it below.
+ */
+@font-face {
+  font-family: "tabler-icons";
+  font-style: normal;
+  font-weight: 400;
+  src: url("./tabler-icons.woff2?v3.7.0") format("woff2");
+}
+
+.ti {
+  font-family: "tabler-icons" !important;
+  speak: none;
+  font-style: normal;
+  font-weight: normal;
+  font-variant: normal;
+  text-transform: none;
+  line-height: 1;
+  /* Better Font Rendering */
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.ti-check:before { content: "\ea5e"; }
+.ti-chevron-left:before { content: "\ea60"; }
+.ti-clock:before { content: "\ea70"; }
+.ti-list-details:before { content: "\ef40"; }
+.ti-player-play:before { content: "\ed46"; }
+.ti-rotate:before { content: "\eb16"; }
+.ti-search:before { content: "\eb1c"; }
+.ti-trash:before { content: "\eb41"; }

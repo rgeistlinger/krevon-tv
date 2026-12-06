@@ -1,0 +1,69 @@
+# Requirements for Krevon headless master server (Docker).
+# FastAPI admin server, background agents, AND the libmpv-driven
+# Live TV broadcaster (master-side per-channel HLS streams).
+
+fastapi>=0.115
+# Needed by FastAPI's request.form() — used by every upload endpoint
+# (PPV upload-poster, library upload-poster, etc). Without it the
+# upload routes 500 with "The python-multipart library must be installed"
+# from deep in starlette. The full Krevon install pulls it transitively;
+# the slimmed headless image needs it explicitly.
+python-multipart>=0.0.9
+uvicorn>=0.34
+pydantic>=2.11
+requests>=2.31
+# Commercial and break detection, the quality check and audio matching use
+# numpy directly (media_segments, media_quality, audio_match); it had only
+# arrived through opencv, which the Mac server app leaves out (2026-11-30).
+numpy>=2.2
+jsonschema>=4.0
+mutagen>=1.47
+# mDNS / Bonjour advertisement so players + Studio can discover the
+# master on the LAN without typing an IP. Used by krevon_server.py's
+# lifespan. Without this the bonjour code path silently bails out
+# in `except ImportError`. Required for the First-Run Wizard's
+# "Browse" master-discovery affordance.
+zeroconf>=0.130
+# Offline astronomy compute (sunrise/sunset/moon phase) for the
+# weather channel's Almanac slide. No network calls, no API keys.
+# BSD-licensed.
+astral>=3.2
+# HTML → PDF renderer for the printable Guide export
+# (/export/tvguide?format=pdf). v62 drops the GObject Introspection
+# requirement and just needs libpango + libpangoft2 at the apt
+# layer (added to the Dockerfile). Pure-Python on the wheel side.
+weasyprint>=62
+# PDF post-processor — booklet mode composes the WeasyPrint digest
+# pages 2-up onto landscape Letter sheets in saddle-stitch order.
+# Pure-Python wheel, no system deps. Critical for booklet speed:
+# WeasyPrint flex-layout-based imposition was 5×+ slower than the
+# pypdf merge_translated_page approach we ship now.
+pypdf>=5.0
+# NOTE: python-mpv was tried in the v3 broadcaster (libmpv in-process)
+# and removed in v4. mpv's encode mode has no rate clock when run
+# headless (no display vsync, no real audio device), so it ran the
+# encoder at 12-15× wall-clock and the HLS rolling window deleted
+# segments before browsers could fetch them. v4 returned to a
+# subprocess pair (mpv → ffmpeg -re -c copy) where ffmpeg's `-re`
+# is the canonical real-time clock. Don't add python-mpv back unless
+# you've solved the encode-mode pacing problem upstream in mpv.
+
+# Phase D.2 — PGS subtitle OCR for image-only Blu-ray rips.
+# pgsrip uses mkvextract (mkvtoolnix) + tesseract to extract PGS
+# tracks from .mkv and OCR them to .srt sidecars. VOBSUB (DVD)
+# is still a follow-up — pgsrip is PGS-only.
+pgsrip>=0.1.10,<0.3   # 0.3.0 (2026-10) dropped the `pgsrip.rip` / `Mkv` API subtitle_ocr.py calls
+
+# Commercial Vault — era-aware commercial sourcing engine.
+# yt-dlp: download single commercials / playlists / compilations from
+#   YouTube (the youtube ingest adapter). Pure-Python; uses the ffmpeg
+#   already installed at the apt layer for muxing/extraction.
+# archive.org (the primary, metadata-rich ingest adapter) needs no
+#   package: commercial_ingest.py calls its public HTTP API directly.
+yt-dlp>=2024.1.0
+
+# Whisper transcripts (and the NVIDIA libraries they use) are NOT here:
+# they are several GB and only make sense with a GPU. They live in
+# requirements-transcripts*.txt and are installed when the image is built
+# with KREVON_TRANSCRIPTS=gpu (or =cpu) — see the Dockerfile.
+

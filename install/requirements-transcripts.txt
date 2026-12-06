@@ -1,0 +1,13 @@
+# Whisper transcription for the library (transcript-aware commercial-break
+# judging, generated subtitles). OPTIONAL: without these the transcripts
+# agent idles quietly and everything else works.
+#
+# Installed by the Dockerfile when built with KREVON_TRANSCRIPTS=cpu or
+# =gpu. On CPU a whole library takes a very long time — use a GPU if you
+# can. Versions are held by constraints-headless.txt.
+faster-whisper
+# PyAV 19 dropped av.open(metadata_errors=…), which faster-whisper 1.2.1
+# passes for every file: the 2026-10-02 image rebuild pulled av 19 and
+# every transcription failed. Raise this only with a faster-whisper that
+# no longer passes it.
+av<19

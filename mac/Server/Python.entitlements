@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The server's Python only (build-app.sh). On Intel, CTranslate2
+	     (Whisper transcripts) multiplies matrices with oneDNN, which
+	     writes its machine code at run time; under the hardened runtime
+	     without this, the first transcription crashed (2026-12-02). Apple
+	     silicon doesn't use oneDNN. Everything else in the app keeps the
+	     plain hardened runtime (KrevonServer.entitlements). -->
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+</dict>
+</plist>

@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<!--
+  TV Shows — MANAGE (library admin). The Manage tab of the TV Shows
+  cluster (split 2026-06-11): needs-attention triage, straggler audit,
+  mismatch dots, click-through to tv_show_detail.html. The family-
+  facing Watch hub lives at tv_shows.html. Admin-gated — the Watch
+  page's Manage tab carries krevon-master-only + data-cap.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TV Shows · Manage - Krevon</title>
+    <script>window.Krevon_NAV = 'tv-shows-admin';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .tvs-toolbar {
+            display: flex; flex-wrap: wrap; align-items: center;
+            gap: 0.6em 1em; margin-bottom: 1em;
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 0.7em 1em;
+        }
+        .tvs-toolbar input[type="text"] {
+            background: var(--p-bg); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.4em 0.6em; font-size: 0.92em;
+            min-width: 18em;
+        }
+        .tvs-toolbar .summary { color: var(--p-text-muted); font-size: 0.85em; }
+        .tvs-toolbar .summary strong { color: var(--p-text); }
+        .tvs-toolbar .spacer { flex: 1; }
+        .tvs-page-btn {
+            background: var(--p-surface-2); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.35em 0.8em; cursor: pointer;
+            font-family: inherit; font-size: 0.88em;
+        }
+        .tvs-page-btn:hover:not(:disabled) { border-color: var(--p-accent); color: #fff; }
+        .tvs-page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .tvs-page-info {
+            color: var(--p-text-muted); font-size: 0.85em; padding: 0 0.4em;
+        }
+
+        .tvs-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+            gap: 1.1em;
+        }
+        /* AZURE (Plex-style): posters float free — no boxed card.
+           The artwork carries the tile; caption text sits under it. */
+        .tvs-card {
+            background: none; border: none;
+            cursor: pointer; transition: transform 0.12s ease;
+            display: flex; flex-direction: column;
+        }
+        .tvs-card:hover { transform: translateY(-3px); }
+        .tvs-card:hover .tvs-title { color: var(--p-accent-hover); }
+        .tvs-poster {
+            position: relative;
+            aspect-ratio: 2/3; background: var(--p-surface);
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden; border-radius: 8px;
+        }
+        .tvs-poster img {
+            width: 100%; height: 100%; object-fit: cover; display: block;
+        }
+        .tvs-poster.empty {
+            color: #4b5563; font-size: 2.6em; font-weight: 700;
+            font-family: serif; letter-spacing: 0.05em;
+        }
+        /* Tag badge — the filename-derived tag that ties every episode
+           under this show together. Always shown so a user can spot a
+           mismatch at a glance (e.g. the poster + title say 'Star Trek'
+           but the badge says 'Firefly' → a TMDB id change made the show
+           point at the wrong record). */
+        /* Mismatch indicator — small amber dot in the top-right of the
+           poster when the folder-name (`derived_tag`) doesn't look
+           anything like the enriched title. Subtle replacement for the
+           previous full-width pill (removed 2026-05-02 because it
+           covered half the cover art). Only visible to admins
+           (krevon-master-only handles the role gating elsewhere). */
+        .tvs-card.has-tag-mismatch .tvs-poster::after {
+            content: "";
+            position: absolute;
+            top: 0.45em; right: 0.45em;
+            width: 0.6em; height: 0.6em;
+            background: var(--p-warning, #ff9357);
+            border: 1px solid rgba(11,13,18,0.65);
+            border-radius: 50%;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.5);
+        }
+        .tvs-meta { padding: 0.5em 0.15em 0; }
+        .tvs-title {
+            color: var(--p-text); font-weight: 700; font-size: 0.92em;
+            margin: 0 0 0.1em 0; transition: color 0.12s;
+            display: -webkit-box; -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical; overflow: hidden;
+        }
+        .tvs-counts { color: var(--p-text-muted); font-size: 0.8em; }
+
+        .tvs-empty {
+            padding: 3em 1em; text-align: center; color: var(--p-text-muted);
+        }
+
+        /* macOS-style toggle, copied from auto_extend.html so the
+           "missing slot duration only" filter matches the rest of
+           the admin UI affordances. Single source-of-truth lives in
+           the broader app stylesheet eventually; for now we mirror
+           the auto_extend declaration block byte-for-byte. */
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 42px;
+            height: 22px;
+            flex-shrink: 0;
+        }
+        .toggle-switch input { display: none; }
+        .toggle-slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: var(--p-border);
+            transition: .2s;
+            border-radius: 22px;
+        }
+        .toggle-slider:before {
+            position: absolute;
+            content: "";
+            height: 16px;
+            width: 16px;
+            left: 3px;
+            bottom: 3px;
+            background: var(--p-text);
+            transition: .2s;
+            border-radius: 50%;
+        }
+        .toggle-switch input:checked + .toggle-slider {
+            background: var(--p-accent);
+        }
+        .toggle-switch input:checked + .toggle-slider:before {
+            transform: translateX(20px);
+            background: #ffffff;
+        }
+        /* Audit card — straggler rows whose tmdb_show_id disagrees
+           with the dominant identity of their derived_tag. See
+           backlog/library_card_collision.md. */
+        .tvs-audit-card {
+            margin: 0 0 1.4em 0;
+            padding: 1em 1.2em;
+            background: rgba(255, 147, 87, 0.06);
+            border: 1px solid rgba(255, 147, 87, 0.30);
+            border-radius: 6px;
+            color: var(--p-text);
+        }
+        .tvs-audit-card .audit-header {
+            display: flex; gap: 0.8em; align-items: flex-start;
+        }
+        .tvs-audit-card .audit-badge {
+            font-size: 1.4em;
+            color: #ff9357;
+            line-height: 1;
+        }
+        .tvs-audit-card .audit-help {
+            font-size: 0.88em;
+            color: var(--p-text-muted);
+            margin-top: 0.3em;
+            line-height: 1.4;
+        }
+        .tvs-audit-card .audit-body {
+            margin-top: 1em;
+            display: flex; flex-direction: column; gap: 0.6em;
+        }
+        .tvs-audit-card .audit-tag {
+            padding: 0.6em 0.8em;
+            background: rgba(0,0,0,0.18);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+        }
+        .tvs-audit-card .audit-tag-head {
+            display: flex; align-items: center; gap: 0.6em;
+            margin-bottom: 0.4em;
+        }
+        .tvs-audit-card .audit-tag-head a {
+            color: var(--p-text);
+            font-weight: 600;
+            text-decoration: none;
+        }
+        .tvs-audit-card .audit-tag-head a:hover { text-decoration: underline; }
+        .tvs-audit-card .audit-tag-meta {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+        }
+        .tvs-audit-card .audit-review-link {
+            color: var(--p-accent, #4a90e2);
+            font-size: 0.88em;
+            text-decoration: none;
+        }
+        .tvs-audit-card .audit-review-link:hover { text-decoration: underline; }
+        .tvs-audit-card .audit-bucket {
+            font-size: 0.92em;
+            padding: 0.2em 0 0.2em 1.6em;
+            color: var(--p-text);
+        }
+        .tvs-audit-card .audit-count {
+            display: inline-block;
+            min-width: 1.6em;
+            text-align: right;
+            font-weight: 700;
+            color: #ff9357;
+            font-variant-numeric: tabular-nums;
+            margin-right: 0.3em;
+        }
+        .tvs-audit-card .audit-sample {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+            font-family: ui-monospace, monospace;
+            margin-left: 0.4em;
+        }
+        .tvs-audit-card .spacer { flex: 1; }
+
+
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script>
+        let pageOffset = 0;
+        const PAGE_SIZE = 25;
+        let currentSearch = '';
+        let currentSort = 'alpha';
+        let totalShows = 0;
+        // Phase 8 — set of tags that have a normal_duration_minutes
+        // configured. Loaded once on init; the "missing duration"
+        // filter checkbox flips the page into a fat-fetch + client-
+        // side filter mode (no pagination), since operators want to
+        // see the complete to-do list when triaging.
+        let TAGS_WITH_DURATION = new Set();
+        // "Needs attention" filters. Any checked → fat-fetch + client
+        // filter (no pagination), shows matching ANY checked category
+        // (OR). duration is tag-derived (TAGS_WITH_DURATION, loaded at
+        // init); stills/enrich/chapters come from the server's
+        // ?health=1 per-show tallies.
+        const FILTERS = { duration: false, stills: false,
+                          enrich: false, chapters: false, subs: false,
+                          titles: false, content: false, genre: false };
+        function anyFilter() {
+            return FILTERS.duration || FILTERS.stills
+                || FILTERS.enrich || FILTERS.chapters || FILTERS.subs
+                || FILTERS.titles || FILTERS.content || FILTERS.genre;
+        }
+        // Round-trip continuity (2026-09-27): drilling into a
+        // show and coming back must land on the SAME grid — search,
+        // sort, filters, page and scroll intact. sessionStorage so a
+        // fresh visit starts clean; saved on every state change and
+        // on leaving the page (captures final scroll).
+        const STATE_KEY = 'tvs-admin-state';
+        let restoreScrollY = 0;
+        function saveState() {
+            try {
+                sessionStorage.setItem(STATE_KEY, JSON.stringify({
+                    search: currentSearch, sort: currentSort,
+                    offset: pageOffset, filters: FILTERS,
+                    scrollY: window.scrollY,
+                }));
+            } catch (e) { /* storage blocked — continuity is best-effort */ }
+        }
+        function restoreState() {
+            try {
+                const s = JSON.parse(sessionStorage.getItem(STATE_KEY) || 'null');
+                if (!s) return;
+                currentSearch = s.search || '';
+                currentSort = s.sort === 'added' ? 'added' : 'alpha';
+                pageOffset = Number.isFinite(s.offset) && s.offset > 0 ? s.offset : 0;
+                Object.keys(FILTERS).forEach(k => { FILTERS[k] = !!((s.filters || {})[k]); });
+                restoreScrollY = s.scrollY || 0;
+            } catch (e) { /* corrupt/blocked state — start clean */ }
+        }
+        function applyRestoredScroll() {
+            if (!restoreScrollY) return;
+            const y = restoreScrollY;
+            restoreScrollY = 0;
+            requestAnimationFrame(() => window.scrollTo(0, y));
+        }
+        // Acknowledged-gap semantics (2026-09-28): a category only
+        // flags when its missing count EXCEEDS what the operator
+        // acknowledged — accepted permanent gaps (specials TMDB
+        // doesn't number, provider-wrong seasons) stop crying wolf,
+        // but a GROWING gap resurfaces the show.
+        function gapOver(s, cat, count) {
+            const acked = ((s.health_acks || {})[cat] || 0);
+            return (count || 0) > acked;
+        }
+        function showNeedsAttention(s) {
+            if (FILTERS.duration && !TAGS_WITH_DURATION.has(s.derived_tag))
+                return true;
+            if (FILTERS.stills && gapOver(s, 'stills', s.eps_missing_still))
+                return true;
+            if (FILTERS.enrich && gapOver(s, 'enrichment', s.eps_missing_enrichment))
+                return true;
+            if (FILTERS.chapters && gapOver(s, 'chapters', s.eps_missing_chapters))
+                return true;
+            if (FILTERS.titles && gapOver(s, 'titles', s.eps_title_mismatch))
+                return true;
+            if (FILTERS.subs && gapOver(s, 'subs', s.eps_missing_subs))
+                return true;
+            if (FILTERS.content && gapOver(s, 'content', s.eps_content_mismatch))
+                return true;
+            if (FILTERS.genre && s.genre_attention)
+                return true;
+            return false;
+        }
+        async function ackShowGaps(tag) {
+            const s = (window.SHOWS_BY_TAG || {})[tag];
+            if (!s) return;
+            const acks = {
+                stills: s.eps_missing_still || 0,
+                enrichment: s.eps_missing_enrichment || 0,
+                chapters: s.eps_missing_chapters || 0,
+                titles: s.eps_title_mismatch || 0,
+                subs: s.eps_missing_subs || 0,
+                content: s.eps_content_mismatch || 0,
+            };
+            try {
+                const r = await window.krevonApi.post(
+                    `library/tv-shows/${encodeURIComponent(tag)}/health-ack`,
+                    { acks });
+                if (r && r.ok) loadPage();
+            } catch (e) {
+                alert(`Acknowledge failed: ${e.message || e}`);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const content = `
+                <nav class="p-subnav" aria-label="TV Shows sections">
+                    <a href="/static/tv_shows.html" class="p-subnav-link">Watch</a>
+                    <a href="/static/tv_shows_admin.html" class="p-subnav-link active krevon-master-only" data-cap="library.browse">Manage</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>TV Shows</h1>
+                        <p class="desc">Library admin — triage missing data, audit identities, click a show for per-episode tools.</p>
+                    </div>
+                </div>
+                <!-- Continue Watching rail — Phase A.3 of in-browser
+                     TV Shows on demand. Hidden until /watch-progress/
+                     continue returns at least one in-progress episode
+                     for the signed-in user. Each card links to
+                     show.html?show=…&play=… so the player auto-opens
+                     to the in-progress episode. -->
+
+                <!-- Cross-library audit card. Renders only when at
+                     least one row's tmdb_show_id disagrees with the
+                     dominant identity for its derived_tag — see
+                     backlog/library_card_collision.md. Populated by
+                     loadStragglerAudit() on page boot; stays hidden
+                     when the audit returns an empty list. -->
+                <div id="tvs-audit-card" class="tvs-audit-card" style="display:none;"></div>
+<div class="tvs-toolbar">
+                    <input type="text" id="tvs-search" placeholder="Search shows…" autocomplete="off">
+                    <label style="color:var(--p-text-muted);font-size:0.85em;">
+                        Sort
+                        <select id="tvs-sort">
+                            <option value="alpha">A–Z (title)</option>
+                            <option value="added">Newest added</option>
+                        </select>
+                    </label>
+                    <span class="tvs-needs" style="color: var(--p-text-muted); font-size:0.85em; display:inline-flex; align-items:center; gap:1.1em; flex-wrap:wrap;"
+                          title="Show only shows with missing data in any of the toggled categories.">
+                        <span style="opacity:0.8;">⚠ Needs attention:</span>
+                        <label style="display:inline-flex; align-items:center; gap:0.5em; cursor:pointer;" title="No slot duration set — the scheduler can't place the show.">
+                            <span class="toggle-switch">
+                                <input type="checkbox" class="tvs-filter" id="tvs-f-duration">
+                                <span class="toggle-slider"></span>
+                            </span>
+                            <span>duration</span>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:0.5em; cursor:pointer;" title="Episodes with no still/thumbnail image.">
+                            <span class="toggle-switch">
+                                <input type="checkbox" class="tvs-filter" id="tvs-f-stills">
+                                <span class="toggle-slider"></span>
+                            </span>
+                            <span>ep stills</span>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:0.5em; cursor:pointer;" title="Episodes with no TMDB match (no show id / no overview).">
+                            <span class="toggle-switch">
+                                <input type="checkbox" class="tvs-filter" id="tvs-f-enrich">
+                                <span class="toggle-slider"></span>
+                            </span>
+                            <span>enrichment</span>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:0.5em; cursor:pointer;" title="Episodes with no chapter points detected.">
+                            <span class="toggle-switch">
+                                <input type="checkbox" class="tvs-filter" id="tvs-f-chapters">
+                                <span class="toggle-slider"></span>
+                            </span>
+                            <span>chapters</span>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:0.5em; cursor:pointer;" title="Episodes with no subtitle sidecar.">
+                            <span class="toggle-switch">
+                                <input type="checkbox" class="tvs-filter" id="tvs-f-subs">
+                                <span class="toggle-slider"></span>
+                            </span>
+                            <span>subtitles</span>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:0.5em; cursor:pointer;" title="Episodes whose filename title disagrees with the TMDB episode title — usually a numbering mismatch (combined premieres, air-order vs production-order). Fix from the show's detail page: Match episodes by title.">
+                            <span class="toggle-switch">
+                                <input type="checkbox" class="tvs-filter" id="tvs-f-titles">
+                                <span class="toggle-slider"></span>
+                            </span>
+                            <span>ep titles</span>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:0.5em; cursor:pointer;" title="Title-less episode files whose dialogue names a DIFFERENT episode's guest characters — the file is probably labeled as the wrong episode. Found by the content verifier as transcripts land. Fix from the show's detail page: each flagged row names the episode it matched and offers to adopt it.">
+                            <span class="toggle-switch">
+                                <input type="checkbox" class="tvs-filter" id="tvs-f-content">
+                                <span class="toggle-slider"></span>
+                            </span>
+                            <span>ep content</span>
+                        </label>
+                        <label style="display:inline-flex; align-items:center; gap:0.5em; cursor:pointer;" title="Shows the automatic genre classification couldn't settle (no usable provider data) or made a narrow call on. Open the show and pick its programming genre, or confirm the suggestion with 'Looks right'.">
+                            <span class="toggle-switch">
+                                <input type="checkbox" class="tvs-filter" id="tvs-f-genre">
+                                <span class="toggle-slider"></span>
+                            </span>
+                            <span>genre</span>
+                        </label>
+                    </span>
+                    <span class="summary" id="tvs-summary">Loading…</span>
+                    <span class="spacer"></span>
+                    <button class="tvs-page-btn" id="tvs-prev" disabled>← Prev</button>
+                    <span class="tvs-page-info" id="tvs-pageinfo"></span>
+                    <button class="tvs-page-btn" id="tvs-next" disabled>Next →</button>
+                </div>
+                <div class="tvs-grid" id="tvs-grid"></div>
+                <div class="tvs-empty" id="tvs-empty" style="display:none;"></div>
+            `;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout('TV Shows · Manage', content);
+            } else {
+                document.body.innerHTML = content;
+            }
+
+            // Wire controls (DOM was just rewritten by createPageLayout)
+            restoreState();
+            const search = document.getElementById('tvs-search');
+            let searchDebounce;
+            search.addEventListener('input', () => {
+                clearTimeout(searchDebounce);
+                searchDebounce = setTimeout(() => {
+                    currentSearch = search.value.trim();
+                    pageOffset = 0;
+                    loadPage();
+                }, 200);
+            });
+            const sortSel = document.getElementById('tvs-sort');
+            if (sortSel) sortSel.addEventListener('change', () => {
+                currentSort = sortSel.value === 'added' ? 'added' : 'alpha';
+                pageOffset = 0;
+                loadPage();
+            });
+            document.getElementById('tvs-prev').addEventListener('click', () => {
+                if (pageOffset >= PAGE_SIZE) { pageOffset -= PAGE_SIZE; loadPage(); }
+            });
+            document.getElementById('tvs-next').addEventListener('click', () => {
+                if (pageOffset + PAGE_SIZE < totalShows) { pageOffset += PAGE_SIZE; loadPage(); }
+            });
+            const filterIds = {
+                'tvs-f-duration': 'duration', 'tvs-f-stills': 'stills',
+                'tvs-f-enrich': 'enrich', 'tvs-f-chapters': 'chapters',
+                'tvs-f-subs': 'subs', 'tvs-f-titles': 'titles',
+                'tvs-f-content': 'content', 'tvs-f-genre': 'genre',
+            };
+            Object.entries(filterIds).forEach(([id, key]) => {
+                document.getElementById(id).addEventListener('change', (e) => {
+                    FILTERS[key] = !!e.target.checked;
+                    pageOffset = 0;
+                    loadPage();
+                });
+            });
+
+            // Reflect restored state into the freshly-wired controls
+            // (setting .value/.checked doesn't fire the listeners, so
+            // no double loadPage).
+            search.value = currentSearch;
+            if (sortSel) sortSel.value = currentSort;
+            Object.entries(filterIds).forEach(([id, key]) => {
+                document.getElementById(id).checked = !!FILTERS[key];
+            });
+            // Final scroll position rides the same state blob.
+            window.addEventListener('pagehide', saveState);
+            // Coming back via bfcache restores the page frozen mid-
+            // state — the controls are right but the DATA may be stale
+            // (the whole point of the trip was editing the show), so
+            // refresh the duration set and the grid in place.
+            window.addEventListener('pageshow', (e) => {
+                if (!e.persisted) return;
+                loadTagDurations().then(loadPage).catch(() => {});
+                loadStragglerAudit();
+            });
+
+            // Pre-load the duration map once. Cheap (single query, one
+            // row per configured tag — typically <500 rows even on
+            // large libraries), and avoids a per-page fetch.
+            await loadTagDurations();
+            await loadPage();
+            // Audit pass — non-blocking, runs after the main grid is
+            // visible. Returns empty on a clean library.
+            loadStragglerAudit();
+        });
+
+
+        async function loadStragglerAudit() {
+            const card = document.getElementById('tvs-audit-card');
+            if (!card) return;
+            try {
+                const data = await fetch('/library/tv-shows-stragglers').then(r => r.json());
+                const rows = (data && data.stragglers) || [];
+                if (!rows.length) {
+                    card.style.display = 'none';
+                    return;
+                }
+                renderStragglerAudit(card, rows);
+            } catch (e) {
+                console.warn('audit query failed', e);
+                card.style.display = 'none';
+            }
+        }
+
+        function renderStragglerAudit(card, rows) {
+            // Group by derived_tag — one row per straggler bucket
+            // already, but multiple buckets can share a tag (rare).
+            const byTag = new Map();
+            for (const r of rows) {
+                if (!byTag.has(r.derived_tag)) byTag.set(r.derived_tag, []);
+                byTag.get(r.derived_tag).push(r);
+            }
+            const totalRows = rows.reduce((s, r) => s + (r.row_count || 0), 0);
+            const tagCount = byTag.size;
+
+            const groups = Array.from(byTag.entries()).map(([tag, buckets]) => {
+                const lines = buckets.map(b => {
+                    const sample = (b.sample_path || '').split('/').slice(-3).join('/');
+                    return `<div class="audit-bucket">
+                        <span class="audit-count">${b.row_count}</span>
+                        tagged as
+                        <strong>${escapeHtml(b.straggler_show_title || ('#' + b.straggler_tmdb_show_id))}</strong>
+                        <span class="audit-sample" title="${escapeHtml(b.sample_path || '')}">
+                            (e.g. ${escapeHtml(sample)})
+                        </span>
+                    </div>`;
+                }).join('');
+                const dominant = buckets[0].dominant_show_title
+                    || ('#' + buckets[0].dominant_tmdb_show_id);
+                return `<div class="audit-tag">
+                    <div class="audit-tag-head">
+                        <a href="/static/tv_show_detail.html?tag=${encodeURIComponent(tag)}">
+                            ${escapeHtml(dominant)}
+                        </a>
+                        <span class="audit-tag-meta">
+                            folder <code>${escapeHtml(tag)}</code>
+                        </span>
+                        <span class="spacer"></span>
+                        <a class="audit-review-link" href="/static/tv_show_detail.html?tag=${encodeURIComponent(tag)}">Review →</a>
+                    </div>
+                    ${lines}
+                </div>`;
+            }).join('');
+
+            card.innerHTML = `
+                <div class="audit-header">
+                    <span class="audit-badge">⚠</span>
+                    <div>
+                        <strong>${totalRows} file${totalRows === 1 ? '' : 's'}</strong>
+                        across <strong>${tagCount} folder${tagCount === 1 ? '' : 's'}</strong>
+                        ${tagCount === 1 ? 'is' : 'are'} tagged for a different TMDB show than the folder's dominant identity.
+                        <div class="audit-help">
+                            Common causes: stale auto-enrichment (folder-is-king fix may still need to re-enrich some rows),
+                            or intentional sequence-chain folders. Click <em>Review</em> on a row to fix or annotate from the show's detail page (use <em>Set per-subfolder override</em> for sequence-chain layouts).
+                        </div>
+                    </div>
+                </div>
+                <div class="audit-body">${groups}</div>
+            `;
+            card.style.display = '';
+        }
+
+        function escapeHtml(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        async function loadTagDurations() {
+            try {
+                const data = await fetch('/tags/metadata').then(r => r.json());
+                TAGS_WITH_DURATION = new Set((data.tags || []).map(t => t.tag));
+            } catch (_) {
+                TAGS_WITH_DURATION = new Set();
+            }
+        }
+
+        async function loadPage() {
+            saveState();
+            const grid = document.getElementById('tvs-grid');
+            const empty = document.getElementById('tvs-empty');
+            const summary = document.getElementById('tvs-summary');
+            const pageinfo = document.getElementById('tvs-pageinfo');
+            grid.innerHTML = '';
+            empty.style.display = 'none';
+            summary.textContent = 'Loading…';
+
+            const qs = new URLSearchParams();
+            // In missing-only mode pull everything, then filter client-
+            // side — pagination is suppressed in that mode anyway since
+            // operators want one screen of "what's left to do." Limit
+            // is generous; very large libraries will still get the
+            // whole list in one round-trip (faster than paginating).
+            const filtering = anyFilter();
+            if (filtering) {
+                qs.set('offset', '0');
+                qs.set('limit', '2000');
+                // Only ask for the heavier per-show health tallies
+                // when a non-duration filter needs them.
+                if (FILTERS.stills || FILTERS.enrich || FILTERS.chapters
+                    || FILTERS.subs || FILTERS.titles || FILTERS.content
+                    || FILTERS.genre)
+                    qs.set('health', '1');
+            } else {
+                qs.set('offset', String(pageOffset));
+                qs.set('limit', String(PAGE_SIZE));
+            }
+            if (currentSearch) qs.set('search', currentSearch);
+            if (currentSort === 'added') qs.set('sort', 'added');
+
+            let data;
+            try {
+                data = await window.krevonApi.get(`library/tv-shows?${qs.toString()}`);
+            } catch (e) {
+                summary.textContent = '';
+                empty.style.display = '';
+                empty.textContent = `Failed to load TV shows: ${e.message || e}`;
+                return;
+            }
+
+            totalShows = data.total || 0;
+            let shows = data.shows || [];
+            window.SHOWS_BY_TAG = {};
+            shows.forEach(s => { window.SHOWS_BY_TAG[s.derived_tag] = s; });
+
+            // A restored offset can outlive the data that produced it
+            // (library shrank, search narrowed elsewhere) — snap back
+            // to page 1 rather than rendering an empty page.
+            if (!filtering && pageOffset > 0 && pageOffset >= totalShows) {
+                pageOffset = 0;
+                return loadPage();
+            }
+
+            if (filtering) {
+                // Filter client-side (OR across checked categories).
+                // Tag/duration set was loaded at init; small staleness
+                // window if another tab edited data — refresh to re-sync.
+                const before = shows.length;
+                shows = shows.filter(showNeedsAttention);
+                const picked = Object.entries(FILTERS)
+                    .filter(([, v]) => v)
+                    .map(([k]) => ({ duration: 'slot duration',
+                        stills: 'ep stills', enrich: 'enrichment',
+                        chapters: 'chapters', subs: 'subtitles',
+                        titles: 'matching ep titles',
+                        content: 'matching ep content',
+                        genre: 'a settled genre' }[k]));
+                const label = picked.length === 1 ? picked[0]
+                    : picked.slice(0, -1).join(', ') + ' or ' + picked.slice(-1);
+                summary.innerHTML = totalShows
+                    ? `<strong>${shows.length}</strong> show${shows.length === 1 ? '' : 's'} missing ${label}<span style="color:var(--p-text-faint);"> (of ${totalShows} total${currentSearch ? ` matching "${escapeHtml(currentSearch)}"` : ''})</span>`
+                    : 'No TV shows in library yet';
+                pageinfo.textContent = '';
+                document.getElementById('tvs-prev').disabled = true;
+                document.getElementById('tvs-next').disabled = true;
+                if (!shows.length) {
+                    empty.style.display = '';
+                    empty.textContent = before
+                        ? `🎉 No shows are missing ${label}. Nothing left to triage.`
+                        : 'No TV shows in library yet.';
+                    return;
+                }
+                grid.innerHTML = shows.map(renderCard).join('');
+                grid.querySelectorAll('.tvs-card').forEach(el => {
+                    el.addEventListener('click', () => {
+                        const tag = el.getAttribute('data-tag');
+                        if (!tag) return;
+                        // In ep-titles filter mode, land the user
+                        // INSIDE the title-match preview — the card
+                        // gave a count with no way to see WHICH
+                        // titles (2026-09-28).
+                        const s = (window.SHOWS_BY_TAG || {})[tag];
+                        let open = '';
+                        if (s) {
+                            if (FILTERS.titles && gapOver(s, 'titles', s.eps_title_mismatch)) open = 'titlematch';
+                            else if (FILTERS.content && gapOver(s, 'content', s.eps_content_mismatch)) open = 'contentgaps';
+                            else if (FILTERS.genre && s.genre_attention) open = 'genre';
+                            else if (FILTERS.enrich && gapOver(s, 'enrichment', s.eps_missing_enrichment)) open = 'enrichgaps';
+                            else if (FILTERS.stills && gapOver(s, 'stills', s.eps_missing_still)) open = 'stillgaps';
+                            else if (FILTERS.chapters && gapOver(s, 'chapters', s.eps_missing_chapters)) open = 'chaptergaps';
+                            else if (FILTERS.subs && gapOver(s, 'subs', s.eps_missing_subs)) open = 'subgaps';
+                            else if (FILTERS.duration && !TAGS_WITH_DURATION.has(tag)) open = 'duration';
+                        }
+                        location.href = `/static/tv_show_detail.html?tag=${encodeURIComponent(tag)}`
+                            + (open ? `&open=${open}` : '');
+                    });
+                });
+                grid.querySelectorAll('.tvs-ack-btn').forEach(btn => {
+                    btn.addEventListener('click', (ev) => {
+                        ev.stopPropagation();
+                        ackShowGaps(btn.getAttribute('data-ack'));
+                    });
+                });
+                applyRestoredScroll();
+                return;
+            }
+            summary.innerHTML = totalShows
+                ? `<strong>${totalShows}</strong> show${totalShows === 1 ? '' : 's'} in library${currentSearch ? ` matching "${escapeHtml(currentSearch)}"` : ''}`
+                : (currentSearch ? `No shows match "${escapeHtml(currentSearch)}"` : 'No TV shows in library yet');
+
+            const start = totalShows ? pageOffset + 1 : 0;
+            const end = Math.min(pageOffset + PAGE_SIZE, totalShows);
+            pageinfo.textContent = totalShows ? `${start}–${end} of ${totalShows}` : '';
+            document.getElementById('tvs-prev').disabled = pageOffset === 0;
+            document.getElementById('tvs-next').disabled = pageOffset + PAGE_SIZE >= totalShows;
+
+            if (!shows.length) {
+                empty.style.display = '';
+                empty.textContent = currentSearch
+                    ? `No shows match "${currentSearch}". Try a different query.`
+                    : 'No TV shows scanned in yet. Drop files in your TV Shows library_root and run a rescan.';
+                return;
+            }
+
+            grid.innerHTML = shows.map(renderCard).join('');
+            grid.querySelectorAll('.tvs-card').forEach(el => {
+                el.addEventListener('click', () => {
+                    const tag = el.getAttribute('data-tag');
+                    if (tag) location.href = `/static/tv_show_detail.html?tag=${encodeURIComponent(tag)}`;
+                });
+            });
+            applyRestoredScroll();
+        }
+
+        function renderCard(s) {
+            const title = s.show_title || s.derived_tag;
+            const tag = s.derived_tag || '';
+            const initial = (title || '?').trim().charAt(0).toUpperCase();
+            const poster = s.poster_url
+                ? `<img src="${escapeHtml(s.poster_url)}" alt="${escapeHtml(title)} poster" loading="lazy" onerror="this.parentElement.classList.add('empty'); this.remove();">`
+                : '';
+            const counts = `${s.episode_count} ep${s.episode_count === 1 ? '' : 's'}`
+                + (s.season_count ? ` · ${s.season_count} season${s.season_count === 1 ? '' : 's'}` : '');
+            // In needs-attention filter mode, say HOW MANY episodes
+            // trip each toggled category — "Friends: missing
+            // enrichment" turned out to mean 2 of 234 (a split
+            // two-parter TMDB doesn't number), and without the count
+            // the flag reads as a false positive on a healthy show
+            // (2026-09-28).
+            const gaps = [];
+            let ackedCovered = 0;
+            const durMissing = FILTERS.duration
+                && !TAGS_WITH_DURATION.has(s.derived_tag);
+            const pairs = [
+                ['enrich', 'enrichment', s.eps_missing_enrichment],
+                ['stills', 'stills', s.eps_missing_still],
+                ['chapters', 'chapters', s.eps_missing_chapters],
+                ['titles', 'titles', s.eps_title_mismatch],
+                ['subs', 'subs', s.eps_missing_subs],
+                ['content', 'content', s.eps_content_mismatch],
+            ];
+            for (const [fkey, cat, count] of pairs) {
+                if (!FILTERS[fkey] || !(count > 0)) continue;
+                if (gapOver(s, cat, count)) gaps.push(`${count} ${cat}`);
+                else ackedCovered += 1;
+            }
+            if (durMissing) gaps.push('no slot duration');
+            let genreLine = '';
+            if (FILTERS.genre && s.genre_attention) {
+                const ga = s.genre_attention;
+                const why = (ga.reasons || []).slice(-1)[0] || '';
+                genreLine = `<div class="tvs-counts" style="color:var(--p-warning,#ff9357);" title="${escapeHtml((ga.reasons || []).join(' · '))}">`
+                    + (ga.confidence === 'judgment' ? '▲ genre: needs your call' : '△ genre: review suggested')
+                    + `<span style="color:var(--p-text-faint);"> — ${escapeHtml(why)}</span></div>`;
+            }
+            let gapsLine = '';
+            if (gaps.length) {
+                gapsLine = `<div class="tvs-counts" style="color:var(--p-warning,#ff9357);">▲ ${escapeHtml(gaps.join(' · '))}`
+                    + ` <button class="tvs-ack-btn krevon-master-only" data-ack="${escapeHtml(tag)}"`
+                    + ` title="Accept these gaps as known (specials TMDB can't match, provider-wrong data). The show leaves the needs-attention list and only returns if a gap GROWS."`
+                    + ` style="margin-left:6px; font-size:0.85em; padding:0 6px; cursor:pointer;">✓ accept</button></div>`;
+            } else if (ackedCovered) {
+                gapsLine = `<div class="tvs-counts" style="color:var(--p-text-faint);">✓ gaps acknowledged</div>`;
+            }
+            // Mismatch indicator (folder-name doesn't look anything like
+            // the enriched title — usually a wrong TMDB id) used to render
+            // as a full pill across the poster. Removed 2026-05-02:
+            // covered too much of the cover art and the show name is
+            // already shown underneath. We still flag the card with a
+            // CSS class so the master-only Edit overlay can highlight
+            // mismatches subtly (left border / corner dot) — much less
+            // obtrusive than the pill.
+            const mismatch = _tagLooksDifferent(tag, title);
+            const cardCls = `tvs-card${mismatch ? ' has-tag-mismatch' : ''}`;
+            return `
+                <div class="${cardCls}" data-tag="${escapeHtml(tag)}" title="${escapeHtml(title)}">
+                    <div class="tvs-poster${s.poster_url ? '' : ' empty'}">${poster || escapeHtml(initial)}</div>
+                    <div class="tvs-meta">
+                        <div class="tvs-title">${escapeHtml(title)}</div>
+                        <div class="tvs-counts">${counts}</div>
+                        ${gapsLine}${genreLine}
+                    </div>
+                </div>
+            `;
+        }
+
+        function _tagLooksDifferent(tag, title) {
+            if (!tag || !title) return false;
+            // Strip punctuation BEFORE collapsing separators — without
+            // this, "Eerie, Indiana" (title) vs "Eerie_Indiana" (folder)
+            // false-positives because the comma survives. The dot is
+            // meant to flag genuine mismatches (e.g. tmdb_show_id
+            // points at the wrong show), not punctuation differences.
+            const norm = (s) => s
+                .toLowerCase()
+                .replace(/[,.:;!?'"`()\[\]{}]/g, '')
+                .replace(/[_\s\-]+/g, ' ')
+                .trim();
+            const t = norm(tag);
+            const T = norm(title);
+            return !(t.includes(T) || T.includes(t));
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Readme</title>
+<style>
+:root { color-scheme: light dark; }
+body {
+    font-family: -apple-system, system-ui, sans-serif;
+    padding: 1em 1.4em;
+    color: CanvasText;
+    background: Canvas;
+    line-height: 1.5;
+    font-size: 0.95em;
+}
+h1 { font-size: 1.2em; }
+h2 { font-size: 1em; margin-top: 1.4em; }
+code {
+    font-family: ui-monospace, monospace;
+    background: color-mix(in srgb, CanvasText 12%, transparent);
+    padding: 1px 4px;
+    border-radius: 3px;
+}
+ul { padding-left: 1.4em; }
+.muted { opacity: 0.65; }
+</style></head>
+<body>
+<h1>About this install</h1>
+
+<h2>Where things land</h2>
+<ul>
+  <li><code>/Applications/KrevonPlayer.app</code> — the player itself</li>
+  <li><code>~/Library/Application Support/KrevonPlayer/</code> — settings and runtime state, written when the wizard saves</li>
+</ul>
+
+<h2>If you change your mind</h2>
+<p>To uninstall: quit Krevon Player, drag <code>KrevonPlayer.app</code> to the Trash, and remove its restart helper <code>~/Library/LaunchAgents/org.krevon.player.watchdog.plist</code> (once it is removed, it no longer starts at log-in; until then it does nothing without the app). Optionally remove <code>~/Library/Application Support/KrevonPlayer/</code>.</p>
+
+<h2>Need help?</h2>
+<p class="muted">Open Krevon Player and visit Settings &rarr; About for support links.</p>
+</body>
+</html>

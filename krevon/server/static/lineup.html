@@ -1,0 +1,1641 @@
+<!DOCTYPE html>
+<!--
+  Lineup — programming RULES for a station (Phase 1, 2026-09-24).
+  The declarative layer above the grid: "Cheers · weeknights · 8:00 PM ·
+  in order". Rules compile into slot overrides + auto-managed sequences
+  (krevon/programming_rules.py); this page is intent-in, sentences-out.
+  The existing Grid / Overrides pages are untouched — this is a separate
+  tab that may eventually absorb them (2026-09-24).
+
+  Endpoints: GET/POST /programming/rules, PATCH/DELETE
+  /programming/rules/{uuid}, POST /programming/rules/preview,
+  POST /programming/rules/{uuid}/restart,
+  POST /programming/rules/rebuild?station= (+ regen-status polling).
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lineup - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .lu-toolbar{display:flex;align-items:center;gap:12px;margin-bottom:1em;flex-wrap:wrap}
+        .lu-toolbar .spacer{flex:1}
+        .lu-banner{display:none;align-items:center;gap:14px;background:color-mix(in srgb,#e8824a 12%,var(--p-surface));border:1px solid color-mix(in srgb,#e8824a 45%,var(--p-border));border-radius:10px;padding:10px 14px;margin-bottom:1em;font-size:.95em}
+        .lu-banner.on{display:flex}
+        .lu-banner b{color:#c0602a}
+        .lu-banner .rebuild{margin-left:auto;white-space:nowrap}
+        .lu-prog{display:none;margin-left:auto;align-items:center;gap:10px;font-size:.88em;color:var(--p-text-muted)}
+        .lu-prog.on{display:flex}
+        .lu-rule{display:flex;align-items:center;gap:14px;border:1px solid var(--p-border);border-left:5px solid var(--p-accent,#46b6e8);border-radius:10px;padding:12px 14px;margin-bottom:10px;background:var(--p-surface);cursor:pointer}
+        .lu-rule:hover,.lu-rule.hl{outline:2px solid var(--p-accent,#46b6e8);outline-offset:-2px}
+        .lu-rule.paused{opacity:.5}
+        .lu-rule .sent{font-size:1.02em;line-height:1.45}
+        .lu-rule .cursor{color:var(--p-text-muted);font-size:.85em;margin-top:2px}
+        .lu-rule .cursor em{color:#3fae82;font-style:normal}
+        .lu-rule .acts{margin-left:auto;display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+        .lu-empty{color:var(--p-text-muted);padding:10px 2px}
+        /* wizard modal */
+        .lu-ov{position:fixed;inset:0;background:rgba(5,8,14,.6);display:none;align-items:flex-start;justify-content:center;z-index:120;padding:4vh 16px;overflow:auto}
+        .lu-ov.on{display:flex}
+        .lu-wiz{width:100%;max-width:1000px;background:var(--p-surface);border:1px solid var(--p-border);border-radius:14px;padding:24px 28px;box-shadow:0 24px 70px rgba(0,0,0,.45)}
+        .lu-row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+        .lu-field{display:flex;flex-direction:column;gap:7px}
+        .lu-field .lu-lab{margin-bottom:0}
+        .lu-inline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+        .lu-dt{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:10px}
+        .lu-dt .dtlab{color:var(--p-text-muted);font-size:.85em;margin-right:4px}
+        .lu-dt label{display:flex;align-items:center;gap:6px;color:var(--p-text-muted);font-size:.9em}
+        .lu-step{margin-bottom:16px}
+        .lu-lab{font-size:.72em;letter-spacing:.12em;color:var(--p-text-muted);text-transform:uppercase;margin-bottom:7px}
+        .lu-chips{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+        .lu-chip{border:1px solid var(--p-border);background:var(--p-bg);color:var(--p-text);border-radius:8px;padding:6px 12px;font-size:.92em;cursor:pointer;user-select:none}
+        .lu-chip:hover{border-color:var(--p-text-muted)}
+        .lu-chip.on{background:var(--p-accent,#46b6e8);border-color:var(--p-accent,#46b6e8);color:#06222f;font-weight:600}
+        .lu-chip.preset{border-style:dashed;color:var(--p-text-muted)}
+        .lu-searchrow{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+        .lu-searchrow input{flex:1}
+        .lu-showcap{font-size:.72em;color:var(--p-text-muted);letter-spacing:.08em;white-space:nowrap}
+        .lu-shows{display:flex;gap:10px;flex-wrap:wrap;min-height:120px}
+        .lu-showcard{width:86px;cursor:pointer;text-align:center}
+        .lu-showcard .pos{position:relative;height:115px;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;padding:6px;font-size:.78em;font-weight:600;line-height:1.2;color:rgba(255,255,255,.94);border:2px solid transparent}
+        .lu-showcard .pos img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+        .lu-showcard.on .pos{border-color:var(--p-accent,#46b6e8);box-shadow:0 0 0 3px color-mix(in srgb,var(--p-accent,#46b6e8) 35%,transparent)}
+        .lu-showcard .nm{font-size:.72em;color:var(--p-text-muted);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .lu-more{align-self:center;color:var(--p-text-muted);font-size:.82em;padding:0 4px}
+        .lu-sentence{background:var(--p-bg);border:1px solid var(--p-border);border-radius:10px;padding:12px 14px;font-size:1em;line-height:1.5;min-height:22px}
+        .lu-sentence .ph{color:var(--p-text-muted)}
+        .lu-warn{display:none;background:color-mix(in srgb,#e8824a 12%,var(--p-surface));border:1px solid color-mix(in srgb,#e8824a 45%,var(--p-border));border-radius:9px;padding:10px 13px;font-size:.9em;line-height:1.5;margin-top:12px}
+        .lu-warn.on{display:block}
+        .lu-warn b{color:#c0602a}
+        .lu-wizbtns{display:flex;gap:10px;justify-content:flex-end;margin-top:16px}
+        .lu-ton{display:flex;flex-direction:column;gap:6px;max-width:720px}
+        .lu-tonrow{display:flex;align-items:center;gap:16px;padding:8px 12px;border-radius:8px;background:rgba(255,255,255,.03);border:1px solid transparent}
+        .lu-tonrow.now{border-color:rgba(70,182,232,.5)}
+        .lu-tonrow .tt{flex:0 0 84px;color:var(--p-text-muted);font-family:ui-monospace,Menlo,monospace;font-size:.9em}
+        .lu-tonrow .tn{font-weight:600}
+        .lu-tonrow .ts{color:var(--p-text-muted);font-size:.85em}
+        .lu-tonchip{margin-left:auto;font-size:.72em;font-weight:700;letter-spacing:.1em;color:#46b6e8;background:rgba(70,182,232,.14);padding:3px 8px;border-radius:5px}
+        .btn-take-slot{background:#e8824a !important;border-color:#e8824a !important;color:#221a05 !important}
+        /* mini grid */
+        .lu-gridwrap{overflow-x:auto}
+        table.lu-wk{border-collapse:collapse;width:100%;font-size:.78em}
+        table.lu-wk th{color:var(--p-text-muted);font-weight:500;padding:5px 4px;border-bottom:1px solid var(--p-border)}
+        table.lu-wk td.tm{color:var(--p-text-muted);white-space:nowrap;padding:0 10px 0 2px;font-size:.92em;text-align:right}
+        table.lu-wk td.cell{border:1px solid var(--p-border);height:26px;min-width:78px;position:relative;background:repeating-linear-gradient(45deg,color-mix(in srgb,var(--p-text) 4%,var(--p-bg)),color-mix(in srgb,var(--p-text) 4%,var(--p-bg)) 6px,var(--p-bg) 6px,var(--p-bg) 12px)}
+        table.lu-wk td.cell .fill{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:.9em;font-weight:600;color:#06121c;border-radius:2px;opacity:.92;overflow:hidden;white-space:nowrap}
+        table.lu-wk td.cell .fill.dim{opacity:.3}
+        .lu-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:12px}
+        .lu-tile{position:relative;overflow:hidden;border-radius:var(--p-radius-lg);background-color:#0d1119;background-size:cover;background-position:center top;min-height:245px;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+        .lu-tile .shade{position:absolute;inset:0;background:linear-gradient(8deg,rgba(7,10,17,.99) 30%,rgba(7,10,17,.62) 58%,rgba(7,10,17,.1))}
+        .lu-tile .tbody{position:relative;padding:10px 12px 4px}
+        .lu-tile .kick{font-family:var(--p-font-mono);font-size:.66em;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--p-accent-hover);text-shadow:0 1px 6px rgba(0,0,0,.9)}
+        .lu-tile .ttl{font-weight:800;color:#fff;font-size:1em;line-height:1.15;margin-top:2px;text-shadow:0 1px 8px rgba(0,0,0,.6);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+        .lu-tile .sub{font-size:.72em;color:#d3dae6;margin-top:3px;line-height:1.35;min-height:2.7em;text-shadow:0 1px 5px rgba(0,0,0,.85)}
+        .lu-tile .tacts{position:relative;display:flex;gap:4px;padding:5px 8px 10px;flex-wrap:nowrap}
+        .lu-tile .tacts .pure-button{font-size:.63em;padding:.34em .48em;background:rgba(20,26,38,.9);white-space:nowrap}
+        .lu-tile .cbar{position:absolute;left:0;right:0;bottom:0;height:3px}
+        .lu-tile.paused{filter:grayscale(.85) brightness(.78)}
+        .lu-tile .pausedchip{position:absolute;top:8px;right:8px;z-index:1;font-size:.6em;font-weight:800;letter-spacing:.1em;background:#7a3b3b;color:#fff;padding:3px 7px;border-radius:5px}
+        .lu-tile.hl{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 6px color-mix(in srgb, var(--p-accent) 55%, transparent),0 8px 28px rgba(0,0,0,.5);transform:translateY(-2px)}
+        .lu-tiles.has-sel .lu-tile:not(.hl){opacity:.38}
+        .lu-wk .fill[data-u]{cursor:pointer}
+        .lu-legend{display:flex;gap:16px;margin-top:10px;font-size:.82em;color:var(--p-text-muted);flex-wrap:wrap}
+        .lu-legend .sw{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:6px;border:1px solid var(--p-border)}
+        /* program cards + airings panel */
+        .lu-tile .xnchip{position:absolute;top:8px;left:8px;z-index:1;font-size:.62em;font-weight:800;letter-spacing:.06em;background:rgba(10,16,26,.85);border:1px solid var(--p-accent);color:var(--p-accent);padding:3px 7px;border-radius:5px}
+        .lu-airpanel{margin-top:14px;border:1px solid var(--p-border);border-radius:var(--p-radius-lg);background:color-mix(in srgb,var(--p-text) 3%,var(--p-bg));padding:12px 14px}
+        .lu-airhead{font-size:.85em;color:var(--p-text-muted);margin-bottom:10px}
+        .lu-airing{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent}
+        .lu-airing:hover{background:color-mix(in srgb,var(--p-text) 6%,var(--p-bg))}
+        .lu-airing.hl{border-color:var(--p-accent);background:color-mix(in srgb,var(--p-accent) 10%,var(--p-bg))}
+        .lu-airing.off .atxt{opacity:.55}
+        .lu-airing .adot{flex:0 0 10px;width:10px;height:10px;border-radius:3px;margin-top:5px}
+        .lu-airing .atxt{flex:1;font-size:.9em;line-height:1.45}
+        .lu-airing .atxt .aind{color:var(--p-text-muted);margin-right:4px}
+        .lu-airing .asub{font-size:.85em;margin-top:2px}
+        .lu-airing .aacts{display:flex;gap:4px;flex-wrap:nowrap}
+        .lu-airing .aacts .pure-button{font-size:.63em;padding:.34em .5em;white-space:nowrap}
+        .lu-airadd{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+        .lu-airadd .pure-button{font-size:.72em}
+        table.lu-wk td.cell.addable{cursor:pointer}
+        table.lu-wk td.cell.addable .addhint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--p-text-muted);opacity:0;font-weight:700}
+        table.lu-wk td.cell.addable:hover .addhint{opacity:.8}
+        table.lu-wk td.cell.addable:hover{outline:1px dashed var(--p-accent);outline-offset:-1px}
+        /* replace-just-this-slot corner button on rule-owned cells */
+        table.lu-wk td.cell .rep{position:absolute;top:1px;right:1px;width:17px;height:17px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#06121c;background:rgba(255,255,255,.72);border-radius:3px;opacity:0;cursor:pointer;z-index:2}
+        table.lu-wk td.cell:hover .rep{opacity:.9}
+        table.lu-wk td.cell .rep:hover{background:#fff}
+        /* house toggle switch (same pattern as Features / Adult pages) */
+        .lu-toggle{flex:0 0 auto;position:relative;display:inline-block;width:48px;height:26px}
+        .lu-toggle input{display:none}
+        .lu-toggle .slider{position:absolute;cursor:pointer;inset:0;background:var(--p-border);border-radius:26px;transition:background .15s}
+        .lu-toggle .slider::before{content:"";position:absolute;height:20px;width:20px;left:3px;bottom:3px;background:#fff;border-radius:50%;transition:transform .15s}
+        .lu-toggle input:checked + .slider{background:var(--p-accent,#4a90e2)}
+        .lu-toggle input:checked + .slider::before{transform:translateX(22px)}
+        .lu-allprog { font-size: 0.9em; opacity: 0.8; white-space: nowrap; }
+</style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script>
+    // The server answers at most 200 shows a request: page through.
+    async function fetchAllShows() {
+        const PAGE = 200;
+        let all = [];
+        for (let offset = 0, i = 0; i < 500; i++, offset += PAGE) {
+            const r = await fetch(`/library/tv-shows?offset=${offset}&limit=${PAGE}`);
+            if (!r.ok) { if (i === 0) throw new Error(`HTTP ${r.status}`); break; }
+            const page = ((await r.json()).shows) || [];
+            all = all.concat(page);
+            if (page.length < PAGE) break;
+        }
+        return all;
+    }
+    let STATIONS = [], ALLSHOWS = [], ALLTAGS = [], RULES = [], PRE = [];
+    const fmtMin12 = m => { const h = Math.floor(m / 60), mm = m % 60; const h12 = h % 12 || 12, ap = h < 12 ? 'AM' : 'PM'; return mm ? `${h12}:${String(mm).padStart(2, '0')} ${ap}` : `${h12} ${ap}`; };
+    const edgeScope = e => {
+        const d = (e.days || []).map(x => x.charAt(0).toUpperCase() + x.slice(1, 3)).join(' ');
+        const t = (e.start_minute != null && e.end_minute != null)
+            ? `${fmtMin12(e.start_minute)}–${fmtMin12(e.end_minute)}` : '';
+        return [d, t].filter(Boolean).join(' · ');
+    };
+    const preNameOf = u => {
+        const x = RULES.find(q => q.uuid === u);
+        return x ? (x.label || x.show_title || x.source_ref) : '?';
+    };
+    let CONF = {conf_rows: [], manual_overrides: [], increment_minutes: 30};
+    let selStation = '', selRule = '', dirty = false, pollTimer = null;
+    const DOW = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+    const DOWL = {monday:'Mon',tuesday:'Tue',wednesday:'Wed',thursday:'Thu',friday:'Fri',saturday:'Sat',sunday:'Sun'};
+    const PAL = ['#46b6e8','#e06c6c','#5dcaa5','#b18cf0','#f0997b','#7fcdec','#c9d86b','#e88bb5'];
+    const esc = window.escapeHtml || (s => String(s ?? '').replace(/[&<>"']/g,
+        c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])));
+    const TILE = ['#23415f','#5a3550','#3a5a3f','#6b5a2e','#2e4a6b','#4a2e6b','#5a3a2e','#2e5a55'];
+    const tileCol = t => { let n=0; for (const ch of String(t||'')) n += ch.charCodeAt(0); return TILE[n % TILE.length]; };
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        const content = `
+            <nav class="p-subnav" aria-label="Schedule sections">
+                <a href="/static/lineup.html" class="p-subnav-link active">Lineup</a>
+                <a href="/static/schedule.html" class="p-subnav-link">Grid (legacy)</a>
+                <a href="/static/programming.html" class="p-subnav-link">Overrides</a>
+                <a href="/static/sequences.html" class="p-subnav-link">Sequences</a>
+                <a href="/static/auto_extend.html" class="p-subnav-link">Auto-Extend</a>
+                <a href="/static/scheduling_audit.html" class="p-subnav-link">Audit</a>
+            </nav>
+            <div class="p-page-title"><div>
+                <h1>Lineup</h1>
+                <p class="desc">Recurring programming as plain rules — “this show, these days, this
+                time, in order.” Rules claim their slots at rebuild. Hours no rule covers play the
+                fallback content, or the off-air screen when there is none. One-off tweaks still live
+                on the Grid / Overrides pages.</p>
+            </div></div>
+            <div class="p-card">
+                <div class="lu-toolbar">
+                    <label style="margin:0">Station</label>
+                    <select id="luStation" class="p-select medium"></select>
+                    <span class="spacer"></span>
+                    <button class="pure-button" id="luPreview">Preview next 7 days</button>
+                    <button class="pure-button" id="luRebuildTop" title="Rebuild this station's schedule">Rebuild schedule</button>
+                    <button class="pure-button" id="luRebuildAll" title="Rebuild every station's schedule, one after another (same as Rebuild all on the TV's Studio channel)">Rebuild all stations</button>
+                    <span class="lu-allprog" id="luAllProg"></span>
+                    <button class="pure-button pure-button-primary" id="luAdd">＋ Program a show</button>
+                </div>
+                <div class="lu-banner" id="luBanner">
+                    <span>⚠️ <b>Schedule is behind your rules.</b> Changes only air after a rebuild.</span>
+                    <button class="pure-button rebuild" id="luRebuild">Rebuild schedule</button>
+                    <span class="lu-prog" id="luProg"><span>rebuilding…</span></span>
+                </div>
+                <div class="lu-banner" id="luDark"></div>
+                <div id="luRules"></div>
+                <p class="desc" style="margin:10px 0 0">Pause keeps a rule (and its episode position)
+                without airing it. Editing days or time never resets where a show is up to — only
+                “Start over” does. Delete removes the rule <i>and</i> its position.</p>
+            </div>
+            <div class="p-card">
+                <details id="luTonWrap">
+                    <summary style="cursor:pointer;list-style:none;display:flex;align-items:center;gap:12px">
+                        <h2 class="p-card-title" style="margin:0">Tonight</h2>
+                        <span class="lu-showcap">THE SCHEDULE AS IT WILL AIR — CLICK TO EXPAND</span>
+                    </summary>
+                    <div id="luTonight" style="margin-top:12px"></div>
+                </details>
+            </div>
+            <div class="p-card">
+                <div class="p-card-header" style="display:flex;align-items:center;gap:12px">
+                    <h2 class="p-card-title" style="margin:0">Station hours</h2>
+                    <span class="lu-showcap">SIGN-OFF &amp; OFF-AIR</span>
+                </div>
+                <p class="desc">When the station goes dark. Sign-off plays the station's sign-off
+                video first, then off-air. “Back on air” leaves the range unprogrammed — filler airs
+                there until a rule claims it. Like rules, hours changes only air after a rebuild.</p>
+                <div id="luHours"></div>
+                <div class="lu-chips" id="luHrsDays" style="margin-top:12px"></div>
+                <div class="lu-chips" style="align-items:center;margin-top:8px">
+                    <select id="luHrsStart" class="p-select"></select>
+                    <span class="lu-showcap">→</span>
+                    <select id="luHrsEnd" class="p-select"></select>
+                    <span style="display:flex;align-items:center;gap:6px">
+                        <label class="toggle-switch" style="display:inline-block;min-width:0;margin:0;"><input type="checkbox" id="luHrsSig" checked><span class="toggle-slider"></span></label>
+                        <span class="lu-showcap">PLAY SIGN-OFF VIDEO FIRST</span></span>
+                    <button class="pure-button" id="luHrsAdd">Add off-air range</button>
+                </div>
+            </div>
+            <div class="p-card" id="luPvCard" style="display:none">
+                <div class="p-card-header" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                    <h2 class="p-card-title" style="margin:0">Dry-run: the next 7 days if ALL rules were live</h2>
+                    <span class="lu-showcap" id="luPvNote"></span>
+                </div>
+                <p class="desc">A real generation pass against a throwaway snapshot — paused and
+                converted rules included, nothing on air touched. Colored blocks come from rules;
+                grey is the station's conf programming; red is off-air.</p>
+                <div class="lu-gridwrap"><div id="luPvDays" style="display:flex;gap:10px"></div></div>
+            </div>
+            <div class="p-card">
+                <div class="p-card-header" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                    <h2 class="p-card-title" style="margin:0">Where the rules land</h2>
+                    <div class="lu-chips" style="margin-left:auto">
+                        <span class="lu-chip" id="luWinEve">Evening</span>
+                        <span class="lu-chip" id="luWinDay">6 AM – midnight</span>
+                        <span class="lu-chip" id="luWinFull">Full 24h</span>
+                    </div>
+                </div>
+                <p class="desc">Click a rule tile to highlight its cells — or click a colored cell to jump to its rule. Grey cells are the station's
+                existing conf programming (read-only context); rules paint over them because rules win
+                those cells at rebuild. Hatched cells have nothing authored at all.</p>
+                <div class="lu-gridwrap"><table class="lu-wk" id="luWk"></table></div>
+            </div>
+        `;
+        document.body.innerHTML = await window.krevonCommon.createPageLayout('Lineup', content);
+        document.body.insertAdjacentHTML('beforeend', wizardHtml());
+        wireStatic();
+        await Promise.all([loadStations(), loadShows()]);
+        await loadRules();
+    });
+
+    // ---------------- data ----------------
+    async function loadStations() {
+        try {
+            const res = await fetch('/stations');
+            const body = await res.json();
+            const raw = Array.isArray(body) ? body : (body.stations || []);
+            // /stations returns raw station files — no computed
+            // _has_schedule flag — so the exclusion list must mirror
+            // StationIO.NO_SCHEDULE (station_io.py): every type the
+            // engine refuses to build a fluid schedule for. Playlist
+            // stations do get schedules, but they play their list —
+            // programming rules don't apply, so they're out too.
+            HOUSE_FALLBACK = '';
+            try {
+                const sc = await (await fetch('/system/scheduling')).json();
+                HOUSE_FALLBACK = (sc && ((sc.scheduling && sc.scheduling.fallback_tag_id) || sc.fallback_tag_id)) || '';
+            } catch (e) { HOUSE_FALLBACK = ''; }
+            STATIONS = raw.map(s => s.station_conf || s).filter(s =>
+                s._has_schedule !== false
+                && !['guide','streaming','web','music','emulator',
+                     'loop','playlist'].includes(
+                        (s.network_type || '').toLowerCase()));
+            STATIONS.sort((a,b) => (a.channel_number ?? 999) - (b.channel_number ?? 999));
+        } catch (e) { STATIONS = []; }
+        const sel = document.getElementById('luStation');
+        sel.innerHTML = STATIONS.map(s =>
+            `<option value="${esc(s.network_name)}">${esc(s.network_name)}${s.channel_number != null ? ' — ch ' + s.channel_number : ''}</option>`).join('');
+        selStation = sel.value = (localStorage.getItem('lu-station') && STATIONS.some(s => s.network_name === localStorage.getItem('lu-station')))
+            ? localStorage.getItem('lu-station') : (STATIONS[0]?.network_name || '');
+        sel.onchange = () => { selStation = sel.value; try{localStorage.setItem('lu-station', selStation);}catch(e){} selRule=''; loadRules(); };
+    }
+    let TAGMETA = {};
+    async function loadShows() {
+        try {
+            // Per-tag normal_duration_minutes — the "is this a 30- or
+            // 60-minute show" parameter (2026-09-25: the tile
+            // should say the SHOW's runtime, not the fill cadence).
+            const res = await fetch('/tags/metadata');
+            const body = await res.json();
+            TAGMETA = {};
+            (body.tags || []).forEach(t => { if (t.tag) TAGMETA[t.tag] = t.normal_duration_minutes; });
+        } catch (e) { TAGMETA = {}; }
+        try {
+            ALLSHOWS = await fetchAllShows();
+        } catch (e) { ALLSHOWS = []; }
+        try {
+            // Same content-tag list the grid editor's override form uses.
+            const res = await fetch('/tags?is_genre=false&is_system=false');
+            const body = await res.json();
+            ALLTAGS = (Array.isArray(body) ? body : (body.tags || body.items || []))
+                .map(t => ({id: t.id || t.uuid || t.name, name: t.name}));
+        } catch (e) { ALLTAGS = []; }
+    }
+    async function loadRules() {
+        try {
+            const res = await fetch('/programming/rules?station=' + encodeURIComponent(selStation));
+            const body = await res.json();
+            RULES = body.rules || [];
+            PRE = body.preemptions || [];
+        } catch (e) { RULES = []; PRE = []; }
+        try {
+            const res = await fetch('/programming/rules/station-programming?station=' + encodeURIComponent(selStation));
+            CONF = await res.json();
+        } catch (e) { CONF = {conf_rows: [], manual_overrides: [], increment_minutes: 30}; }
+        renderRules(); renderHours(); renderGrid();
+        // Tonight stays collapsed on every page view / station switch —
+        // and only queries the schedule when opened.
+        const tw = document.getElementById('luTonWrap');
+        if (tw) {
+            tw.open = false;
+            document.getElementById('luTonight').innerHTML = '';
+            if (!tw._wired) {
+                tw._wired = true;
+                tw.addEventListener('toggle', () => { if (tw.open) loadTonight(); });
+            }
+        }
+    }
+    async function loadTonight() {
+        const el = document.getElementById('luTonight');
+        if (!el) return;
+        el.innerHTML = '<div class="lu-empty">Loading…</div>';
+        try {
+            const res = await fetch('/programming/rules/tonight?station='
+                + encodeURIComponent(selStation) + '&hours=14');
+            const blocks = ((await res.json()).blocks) || [];
+            const now = Date.now();
+            const fmtC = iso => { const d = new Date(iso); const h = d.getHours(), m = d.getMinutes(); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`; };
+            el.innerHTML = blocks.length ? '<div class="lu-ton">' + blocks.map(b => {
+                const cur = new Date(b.start) <= now && now < new Date(b.end);
+                const epi = (b.show && b.title && b.title !== b.show) ? b.title : '';
+                const sub = [b.sxe, epi].filter(Boolean).join(' · ');
+                return `<div class="lu-tonrow${cur ? ' now' : ''}">
+                    <span class="tt">${fmtC(b.start)}</span>
+                    <span><div class="tn">${esc(b.show || b.title)}</div>${sub ? `<div class="ts">${esc(sub)}</div>` : ''}</span>
+                    ${cur ? '<span class="lu-tonchip">ON NOW</span>' : ''}</div>`;
+            }).join('') + '</div>'
+                : '<div class="lu-empty">Nothing scheduled in the next 14 hours.</div>';
+        } catch (e) {
+            el.innerHTML = '<div class="lu-empty">Couldn\'t load the schedule.</div>';
+        }
+    }
+
+    // ---------------- station hours ----------------
+    let HRSDAYS = [];
+    let HOUSE_FALLBACK = '';
+    // Hours nothing claims show the off-air screen unless there is
+    // fallback content (the station's own or the house-wide one). One
+    // 8 PM show used to leave a new channel dark the other 23 hours with
+    // no word about it (first-time setup review, 2026-12-05).
+    function renderDarkWarning(darkSlots, inc) {
+        const el = document.getElementById('luDark');
+        const st = STATIONS.find(x => x.network_name === selStation) || {};
+        // As the scheduler decides: the station's fallback_tag_id, else the
+        // house one (an old station's fallback_tag is not used, review 2026-12-05).
+        const hasFallback = !!(st.fallback_tag_id || HOUSE_FALLBACK);
+        const hours = Math.round(darkSlots * inc / 60);
+        if (!RULES.length || hasFallback || hours < 1) { el.classList.remove('on'); el.innerHTML = ''; return; }
+        el.innerHTML = `<span>⚠️ <b>Off the air ${hours} hours a week.</b> Nothing is programmed then, so the TV shows the off-air screen (the hours are listed under Station hours below). To fill them: add a <b>Day-part fill</b> rule for those hours, or pick fallback content under <a href="/static/features.html">Server → Features → Scheduling</a>.</span>`;
+        el.classList.add('on');
+    }
+    function renderHours() {
+        const el = document.getElementById('luHours');
+        const evs = (CONF.conf_rows || []).filter(r => r.event);
+        // Implicit dark: empty time IS dark time (2026-09-26) — cells
+        // with no conf content, no sign-off, and no enabled rule.
+        // Display-only; scheduling into them never asks anything.
+        const inc = 30, nslots = 1440 / inc;
+        const covered = {};
+        DOW.forEach(d => covered[d] = new Array(nslots).fill(false));
+        (CONF.conf_rows || []).forEach(r => {
+            const em = r.end_time ? (slotIdx(r.end_time) || nslots) : nslots;
+            (r.days || []).forEach(d => {
+                for (let i = slotIdx(r.start_time); i < em; i++) covered[d][i] = true;
+            });
+        });
+        RULES.filter(r => r.enabled).forEach(r => {
+            (r.days || []).forEach(d => {
+                const st = slotIdx((r.day_times || {})[d] || r.start_time);
+                const en = (r.kind === 'fill' && r.end_time)
+                    ? (slotIdx(r.end_time) || nslots)
+                    : st + Math.ceil(r.duration_minutes / 30);
+                for (let i = st; i < Math.min(en, nslots); i++) covered[d][i] = true;
+            });
+        });
+        const darkMap = {};
+        DOW.forEach(d => {
+            let i = 0;
+            while (i < nslots) {
+                if (covered[d][i]) { i++; continue; }
+                let j = i;
+                while (j < nslots && !covered[d][j]) j++;
+                const key = i + '-' + j;
+                (darkMap[key] = darkMap[key] || {s: i, e: j, days: []}).days.push(d);
+                i = j;
+            }
+        });
+        let darkSlots = 0;
+        DOW.forEach(d => covered[d].forEach(c => { if (!c) darkSlots++; }));
+        renderDarkWarning(darkSlots, inc);
+        const hh = i => i >= nslots ? '24:00' : `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`;
+        const darkHtml = Object.values(darkMap).sort((a, b) => a.s - b.s).map(g =>
+            `<div class="lu-rule" style="border-left-color:#3a4150;cursor:default;opacity:.55">
+                <div class="sent"><b>Off air</b> · ${dayLabel(g.days)} · ${fmtTime(hh(g.s))} – ${fmtTime(hh(g.e))} — nothing scheduled yet</div></div>`).join('');
+        el.innerHTML = (evs.length ? evs.map((r, i) => `<div class="lu-rule" style="border-left-color:#7a3b3b;cursor:default;opacity:.85">
+            <div class="sent"><b>${r.event === 'signoff' ? 'Sign-off' : 'Off-air'}</b> · ${dayLabel(r.days)} · ${fmtTime(r.start_time)} – ${fmtTime(r.end_time)}</div>
+            <div class="acts"><button class="pure-button" data-hrsdel="${i}">Back on air</button></div></div>`).join('')
+            : '<div class="lu-empty">No sign-off hours set.</div>') + darkHtml;
+        el.querySelectorAll('button[data-hrsdel]').forEach(b =>
+            b.addEventListener('click', () => clearHours(evs[+b.dataset.hrsdel])));
+        const dc = document.getElementById('luHrsDays');
+        dc.innerHTML = DOW.map(d => `<span class="lu-chip${HRSDAYS.includes(d) ? ' on' : ''}" data-d="${d}">${DOWL[d]}</span>`).join('')
+            + `<span class="lu-chip preset" data-p="all">${HRSDAYS.length === 7 ? 'None' : 'Daily'}</span>`;
+        dc.querySelectorAll('.lu-chip').forEach(c => c.addEventListener('click', () => {
+            if (c.dataset.p === 'all') HRSDAYS = HRSDAYS.length === 7 ? [] : DOW.slice();
+            else { const i = HRSDAYS.indexOf(c.dataset.d); i < 0 ? HRSDAYS.push(c.dataset.d) : HRSDAYS.splice(i, 1); }
+            renderHours();
+        }));
+    }
+    async function hoursCall(body) {
+        try {
+            const res = await fetch('/programming/station-hours', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(Object.assign({station: selStation}, body))});
+            if (!res.ok) {
+                alert('Hours change failed: ' + ((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`));
+                return false;
+            }
+            return true;
+        } catch (e) { alert('Hours change failed: ' + e); return false; }
+    }
+    async function addHours() {
+        if (!HRSDAYS.length) { alert('Pick at least one day first.'); return; }
+        const s = document.getElementById('luHrsStart').value,
+              e = document.getElementById('luHrsEnd').value;
+        if (await hoursCall({action: 'set', days: HRSDAYS.slice(), start_time: s, end_time: e,
+                             signoff: document.getElementById('luHrsSig').checked})) {
+            HRSDAYS = []; markDirty(); await loadRules();
+        }
+    }
+    async function clearHours(r) {
+        if (!confirm(
+            `Put ${dayLabel(r.days)} ${fmtTime(r.start_time)} – ${fmtTime(r.end_time)} back ON AIR?\n\n` +
+            `The range becomes unprogrammed — filler airs there until a rule claims it. ` +
+            `Airs after the next rebuild.`)) return;
+        if (await hoursCall({action: 'clear', days: r.days, start_time: r.start_time,
+                             end_time: r.end_time})) { markDirty(); await loadRules(); }
+    }
+
+    // ---------------- lineup ----------------
+    const fmtTime = t => { if (t === '24:00') return 'midnight'; const [h,m] = t.split(':').map(Number); if (h === 0 && m === 0) return 'midnight'; const ap = h >= 12 ? 'PM' : 'AM'; return `${h%12||12}:${String(m).padStart(2,'0')} ${ap}`; };
+    function dayLabel(days) {
+        const wk = DOW.slice(0,5), we = DOW.slice(5);
+        if (days.length === 7) return 'Daily';
+        if (days.length === 5 && wk.every(d => days.includes(d))) return 'Weeknights';
+        if (days.length === 2 && we.every(d => days.includes(d))) return 'Weekends';
+        return days.map(d => DOWL[d]).join(' · ');
+    }
+    const sxe = n => (n && n.season_number != null && n.episode_number != null)
+        ? `S${String(n.season_number).padStart(2,'0')}E${String(n.episode_number).padStart(2,'0')}` : null;
+    function ruleColor(u) { const i = RULES.findIndex(r => r.uuid === u); return PAL[(i < 0 ? 0 : i) % PAL.length]; }
+
+    let selProg = '';   // opened program card (group key)
+    function progGroups() {
+        // Shows/tags are the top level; their rules ("airings") live
+        // inside (2026-09-26). Presentation only — the rules
+        // table is untouched. Reruns sort under the run they follow.
+        const map = new Map();
+        RULES.forEach(r => {
+            const k = (r.source_type === 'tag_pool' ? 'tag:' : 'show:') + r.source_ref;
+            let g = map.get(k);
+            if (!g) map.set(k, g = {key: k, isTag: r.source_type === 'tag_pool',
+                                    ref: r.source_ref, rules: []});
+            g.rules.push(r);
+        });
+        map.forEach(g => {
+            const out = [];
+            g.rules.filter(r => !r.rerun_of).forEach(p => {
+                out.push(p);
+                g.rules.filter(x => x.rerun_of === p.uuid).forEach(x => out.push(x));
+            });
+            g.rules.forEach(x => { if (!out.includes(x)) out.push(x); });
+            g.rules = out;
+            const r0 = g.rules[0];
+            const lbl0 = r0.label || r0.show_title || g.ref;
+            g.show = ALLSHOWS.find(x => x.derived_tag === g.ref)
+                || ALLSHOWS.find(x => x.derived_tag === lbl0 || x.show_title === lbl0)
+                || null;
+            g.title = g.isTag
+                ? (r0.label || (g.show && g.show.show_title) || r0.show_title || g.ref)
+                : ((g.show && g.show.show_title) || r0.show_title || g.ref);
+            g.paused = g.rules.every(r => !r.enabled);
+            const seq = g.rules.find(r => r.enabled && !r.rerun_of
+                    && r.order_mode === 'sequential' && r.next_up)
+                || g.rules.find(r => !r.rerun_of && r.order_mode === 'sequential' && r.next_up);
+            g.nu = seq ? (sxe(seq.next_up)
+                || ('#' + (seq.next_up.index + 1) + ' of ' + seq.next_up.episode_count)) : null;
+            g.nuEp = (seq && seq.next_up && seq.next_up.episode_title) || null;
+        });
+        const list = [...map.values()];
+        // Metadata collisions (Sailor Moon / S / Sailor Stars all
+        // titled "Sailor Moon"): colliding cards fall back to their ref.
+        const cnt = {};
+        list.forEach(g => { cnt[g.title] = (cnt[g.title] || 0) + 1; });
+        list.forEach(g => { if (cnt[g.title] > 1) g.title = String(g.ref).replace(/_/g, ' '); });
+        return list;
+    }
+    function airingRowHtml(r) {
+        const isTag = r.source_type === 'tag_pool';
+        const isFill = r.kind === 'fill';
+        const ord = r.rerun_of
+            ? `rerun${(r.rerun_count || 1) > 1 ? ' ×' + r.rerun_count : ''} · follows ${preNameOf(r.rerun_of)}`
+            : isTag ? 'pool shuffle'
+            : (r.order_mode === 'sequential' ? 'in order' : 'shuffle');
+        const nu = sxe(r.next_up)
+            || (r.next_up ? ('#' + (r.next_up.index + 1) + ' of ' + r.next_up.episode_count) : null);
+        const nuLine = (!isTag && r.order_mode === 'sequential' && nu && !r.rerun_of)
+            ? ` · next: ${nu}${r.next_up && r.next_up.episode_title ? ' — ' + esc(r.next_up.episode_title) : ''}` : '';
+        const when = isFill
+            ? `${fmtTime(r.start_time)}–${fmtTime(r.end_time || r.start_time)}`
+            : (r.day_times
+                ? DOW.filter(d => (r.days || []).includes(d)).map(d => `${DOWL[d]} ${fmtTime(r.day_times[d] || r.start_time)}`).join(' · ')
+                : fmtTime(r.start_time));
+        const whenDays = r.one_shot_date ? ('on ' + r.one_shot_date)
+            : (r.day_times ? '' : dayLabel(r.days) + ' · ');
+        const winTxt = (!r.one_shot_date && (r.active_from || r.active_to))
+            ? ` · ${r.annual ? 'every year ' : ''}${r.active_from || '…'} → ${r.active_to || '…'}` : '';
+        const nick = r.label ? `<b>“${esc(r.label)}”</b> · ` : '';
+        const badges = PRE.filter(e => e.loser_uuid === r.uuid)
+            .map(e => `<span style="color:var(--p-warning)">▾ yields to ${esc(preNameOf(e.winner_uuid))} · ${esc(edgeScope(e))}</span>`)
+            .concat(PRE.filter(e => e.winner_uuid === r.uuid)
+                .map(e => `<span style="color:#79b8ff">▴ over ${esc(preNameOf(e.loser_uuid))} · ${esc(edgeScope(e))}</span>`));
+        return `<div class="lu-airing${r.uuid === selRule ? ' hl' : ''}${r.enabled ? '' : ' off'}" data-u="${r.uuid}">
+            <span class="adot" style="background:${ruleColor(r.uuid)}"></span>
+            <div class="atxt">${r.rerun_of ? '<span class="aind">↳</span>' : ''}${nick}${esc(whenDays)}${esc(when)} · ${esc(ord)}${r.airs_when_offair ? ' · <span style="color:#9fb2e8">\u263e airs through sign-off</span>' : ''}${esc(winTxt)}${nuLine}${r.enabled ? '' : ' · <span style="color:#e8b04b">PAUSED</span>'}
+                ${badges.length ? '<div class="asub">' + badges.join(' &nbsp; ') + '</div>' : ''}</div>
+            <div class="aacts">
+                <button class="pure-button" data-act="pause" data-u="${r.uuid}">${r.enabled ? 'Pause' : 'Resume'}</button>
+                ${(!isTag && r.order_mode === 'sequential' && !r.rerun_of) ? `<button class="pure-button" data-act="restart" data-u="${r.uuid}" title="Start over from episode 1">Restart</button>` : ''}
+                <button class="pure-button" data-act="edit" data-u="${r.uuid}">Edit</button>
+                <button class="pure-button" data-act="del" data-u="${r.uuid}" title="Delete rule">✕</button>
+            </div></div>`;
+    }
+    function renderRules() {
+        const el = document.getElementById('luRules');
+        if (!RULES.length) {
+            el.innerHTML = '<div class="lu-empty">No rules for this station yet: it plays its fallback content, or shows the off-air screen if it has none. “＋ Program a show” makes the first one.</div>';
+            return;
+        }
+        const groups = progGroups();
+        if (selRule) {
+            const g = groups.find(x => x.rules.some(r => r.uuid === selRule));
+            if (g) selProg = g.key;
+        }
+        if (selProg && !groups.some(g => g.key === selProg)) selProg = '';
+        const open = groups.find(g => g.key === selProg);
+        el.innerHTML = '<div class="lu-tiles' + (selRule ? ' has-sel' : '') + '">' + groups.map(g => {
+            const img = g.show ? posterUrl(g.show) : '';
+            const bg = img
+                ? `background-image:url('${img.replace(/'/g, '%27')}')`
+                : `background:linear-gradient(155deg,${ruleColor(g.rules[0].uuid)}66,#0d1119 72%)`;
+            const nuLine = g.nu
+                ? `next: ${esc(g.nu)}${g.nuEp ? ' · ' + esc(g.nuEp) : ''}`
+                : (g.isTag ? 'tag pool' : '');
+            return `<div class="lu-tile prog${g.paused ? ' paused' : ''}${g.key === selProg ? ' hl' : ''}" data-g="${esc(g.key)}" style="${bg}">
+                <div class="shade"></div>
+                ${g.paused ? '<span class="pausedchip">PAUSED</span>' : ''}
+                ${g.rules.length > 1 ? `<span class="xnchip">×${g.rules.length}</span>` : ''}
+                <div class="tbody">
+                    <div class="ttl">${esc(g.title)}</div>
+                    <div class="sub">${nuLine}</div>
+                </div>
+                <div class="cbar" style="background:${ruleColor(g.rules[0].uuid)}"></div>
+            </div>`;
+        }).join('') + '</div>'
+        + (open ? `<div class="lu-airpanel" id="luAirPanel">
+                <div class="lu-airhead"><b>${esc(open.title)}</b> · ${open.rules.length} airing${open.rules.length === 1 ? '' : 's'} — click one to light it up on the grid</div>
+                ${open.rules.map(airingRowHtml).join('')}
+                <div class="lu-airadd" id="luAirAdd"><button class="pure-button" id="luAddAir">＋ Add another airing…</button><span id="luAirRoutes"></span></div>
+            </div>` : '');
+        el.querySelectorAll('.lu-tile[data-g]').forEach(c => c.addEventListener('click', () => {
+            selProg = (selProg === c.dataset.g) ? '' : c.dataset.g;
+            selRule = '';
+            renderRules(); renderGrid();
+        }));
+        el.querySelectorAll('.lu-airing').forEach(row => row.addEventListener('click', e => {
+            if (e.target.tagName === 'BUTTON') return;
+            selRule = (selRule === row.dataset.u) ? '' : row.dataset.u;
+            renderRules(); renderGrid();
+        }));
+        el.querySelectorAll('button[data-act]').forEach(b => b.addEventListener('click', () => ruleAction(b.dataset.act, b.dataset.u)));
+        if (open) bindAirAdd(open);
+    }
+    function bindAirAdd(g) {
+        const prims = g.rules.filter(r => !r.rerun_of && r.source_type !== 'tag_pool'
+            && r.order_mode === 'sequential' && !r.one_shot_date);
+        const openForGroup = () => openWiz(null, null, {show: g.isTag
+            ? (ALLTAGS.find(t => t.id === g.ref) || {id: g.ref, name: g.ref})
+            : (ALLSHOWS.find(s => s.derived_tag === g.ref) || {derived_tag: g.ref, show_title: g.title})});
+        document.getElementById('luAddAir').onclick = () => {
+            if (!prims.length) { openForGroup(); return; }
+            const R = document.getElementById('luAirRoutes');
+            R.innerHTML = prims.map((p, i) => {
+                const nm = esc(p.label || p.show_title || p.source_ref);
+                return `<button class="pure-button" data-rt="e${i}" title="Same episodes, one cursor — opens the edit form">More days for “${nm}”</button>
+                        <button class="pure-button" data-rt="r${i}">A rerun of “${nm}”</button>`;
+            }).join('') + '<button class="pure-button" data-rt="new" title="Its own place in the episodes">A separate run</button>';
+            R.querySelectorAll('button').forEach(b => b.onclick = () => {
+                const rt = b.dataset.rt;
+                if (rt === 'new') { openForGroup(); return; }
+                const p = prims[+rt.slice(1)];
+                if (rt[0] === 'e') openWiz(p); else openWiz(null, p);
+            });
+        };
+    }
+
+    async function ruleAction(act, uuid) {
+        const r = RULES.find(x => x.uuid === uuid);
+        if (!r) return;
+        if (act === 'edit') { openWiz(r); return; }
+        if (act === 'pause') {
+            // Resuming can walk back into contested cells claimed
+            // while this rule slept — same who-wins flow as a save.
+            await saveRuleWithContests('/programming/rules/' + uuid,
+                'PATCH', {enabled: !r.enabled});
+            markDirty();
+        } else if (act === 'restart') {
+            if (!confirm(`Start ${r.show_title || r.source_ref} over from the first episode? (Position ${sxe(r.next_up) || ''} is lost.)`)) return;
+            await fetch(`/programming/rules/${uuid}/restart`, {method: 'POST'});
+            markDirty();
+        } else if (act === 'del') {
+            if (!confirm(`Delete this rule? Its episode position is removed too (Pause keeps it).`)) return;
+            await fetch('/programming/rules/' + uuid, {method: 'DELETE'});
+            selRule = ''; markDirty();
+        }
+        await loadRules();
+    }
+
+    function markDirty() {
+        dirty = true;
+        document.getElementById('luBanner').classList.add('on');
+        document.getElementById('luRebuild').style.display = '';
+        document.getElementById('luProg').classList.remove('on');
+    }
+
+    // ---------------- rebuild ----------------
+    async function rebuild() {
+        const btns = [document.getElementById('luRebuild'), document.getElementById('luRebuildTop')];
+        btns.forEach(b => b.disabled = true);
+        document.getElementById('luBanner').classList.add('on');
+        document.getElementById('luRebuild').style.display = 'none';
+        document.getElementById('luProg').classList.add('on');
+        try {
+            const res = await fetch('/programming/rules/rebuild?station=' + encodeURIComponent(selStation), {method: 'POST'});
+            const body = await res.json();
+            if (!body.task_id) { finishRebuild(btns, body.note || 'Nothing to rebuild.'); return; }
+            clearInterval(pollTimer);
+            pollTimer = setInterval(async () => {
+                try {
+                    const s = await (await fetch('/programming/overrides/regen-status?task_id=' + encodeURIComponent(body.task_id))).json();
+                    const state = s.state || (s.run && s.run.state);
+                    if (state && state !== 'running') { clearInterval(pollTimer); finishRebuild(btns); }
+                } catch (e) { /* keep polling */ }
+            }, 2000);
+        } catch (e) { finishRebuild(btns, 'Rebuild failed to start — see server logs.'); }
+    }
+    // Rebuild all stations — the TV Studio's Rebuild all, from the portal
+    // (2026-11-14). One shared run: a press here while the TV's is
+    // going just follows it.
+    let allTimer = null;
+    async function rebuildAll() {
+        const btn = document.getElementById('luRebuildAll');
+        const prog = document.getElementById('luAllProg');
+        if (btn.disabled) return;
+        if (!confirm('Rebuild every station\'s schedule now? They rebuild one after another; it can take a while.')) return;
+        btn.disabled = true;
+        prog.textContent = 'Starting…';
+        let body;
+        try {
+            const res = await fetch('/programming/rules/rebuild-all', {method: 'POST'});
+            body = await res.json();
+            if (!res.ok || !body.task_id) throw new Error(body.detail || res.status);
+        } catch (e) {
+            btn.disabled = false; prog.textContent = '';
+            alert('Rebuild all failed to start — ' + (e && e.message ? e.message : e));
+            return;
+        }
+        clearInterval(allTimer);
+        const tick = async () => {
+            let j;
+            try {
+                j = await (await fetch('/programming/rules/rebuild-all/status?task_id=' + encodeURIComponent(body.task_id))).json();
+            } catch (e) { return; }   // keep polling
+            if (j.state === 'running') {
+                prog.textContent = `Rebuilding ${Math.min(j.done + 1, j.total)} of ${j.total}` + (j.current ? ` — ${j.current}` : '') + '…';
+                return;
+            }
+            clearInterval(allTimer);
+            btn.disabled = false;
+            const bad = (j.stations || []).filter(x => !x.ok);
+            prog.textContent = j.state === 'done'
+                ? `All ${j.total} rebuilt` + (bad.length ? ` — ${bad.length} failed` : '') + '.'
+                : 'Rebuild all stopped — see server logs.';
+            if (bad.length) alert('These stations did not rebuild:\n' + bad.map(x => `${x.station}: ${x.error || 'error'}`).join('\n'));
+            loadRules();
+        };
+        allTimer = setInterval(tick, 2000);
+        tick();
+    }
+    function finishRebuild(btns, note) {
+        btns.forEach(b => b.disabled = false);
+        dirty = false;
+        document.getElementById('luProg').classList.remove('on');
+        document.getElementById('luBanner').classList.remove('on');
+        if (note) alert(note);
+        loadRules();
+    }
+
+    // ---------------- mini grid ----------------
+    function slotIdx(t) { const [h,m] = t.split(':').map(Number); return h * 2 + (m >= 30 ? 1 : 0); }
+    // Grid window: evening (rules always expand it), waking day, or full 24h.
+    let gridWin = localStorage.getItem('lu-gridwin') || 'eve';
+    function setGridWin(w) {
+        gridWin = w;
+        try { localStorage.setItem('lu-gridwin', w); } catch (e) {}
+        ['Eve','Day','Full'].forEach(k =>
+            document.getElementById('luWin'+k).classList.toggle('on', w === k.toLowerCase()));
+        renderGrid();
+    }
+    function renderGrid() {
+        const tbl = document.getElementById('luWk');
+        const active = RULES.filter(r => r.enabled);
+        let lo, hi;
+        if (gridWin === 'full')      { lo = 0;  hi = 48; }
+        else if (gridWin === 'day')  { lo = 12; hi = 48; }   // 06:00–24:00
+        else {
+            lo = 36; hi = 46;   // 18:00–23:00, stretched to fit any rule
+            active.forEach(r => {
+                const s = slotIdx(r.start_time);
+                const e = (r.kind === 'fill' && r.end_time)
+                    ? slotIdx(r.end_time)
+                    : s + Math.ceil(r.duration_minutes / 30);
+                lo = Math.min(lo, Math.max(0, s - 2)); hi = Math.max(hi, Math.min(48, e + 2));
+            });
+        }
+        const spanOf = (r, d) => {
+            // per-day times: the cell picture must show each day's
+            // own clock, not the default on all seven.
+            const st = (d && (r.day_times || {})[d]) || r.start_time;
+            const s = slotIdx(st);
+            return r.kind === 'fill' && r.end_time
+                ? [s, slotIdx(r.end_time)]
+                : [s, s + Math.ceil(r.duration_minutes / 30)];
+        };
+        let html = '<tr><th></th>' + DOW.map(d => `<th>${DOWL[d]}</th>`).join('') + '</tr>';
+        for (let i = lo; i < hi; i++) {
+            const t = `${String(Math.floor(i/2)).padStart(2,'0')}:${i%2 ? '30' : '00'}`;
+            html += `<tr><td class="tm">${fmtTime(t)}</td>`;
+            DOW.forEach(d => {
+                // Off-air outranks every rule at generation (the _dark
+                // gate) — paint it on top so the picture matches what
+                // actually airs; a click there offers add-with-carve.
+                const ev = (CONF.conf_rows || []).find(r => r.event
+                    && r.days.includes(d)
+                    && i >= slotIdx(r.start_time)
+                    && i < (slotIdx(r.end_time) || 48));
+                if (ev) {
+                    const lbl = ev.event === 'signoff' ? 'sign-off' : 'off-air';
+                    html += `<td class="cell addable" data-d="${d}" data-t="${t}" data-carve="1" title="Off the air — click to schedule a show here (puts it back on the air)"><span class="fill" style="background:#2a2030;color:#aab4c8;opacity:.5">${esc(lbl)}</span></td>`;
+                    return;
+                }
+                let owner = null, ownerFill = false;
+                // Resolve the cell the way the generator does (and
+                // studio_tv's cellOwner): explicit preemption losers
+                // drop first, slots outrank fills, then the NARROWEST
+                // fill wins its overlap (the specificity rung).
+                const cellMin = i * 30;
+                let pool = active.filter(r => {
+                    if (!r.days.includes(d)) return false;
+                    const [s, e] = spanOf(r, d);
+                    return i >= s && i < e;
+                });
+                if (pool.length > 1) {
+                    const present = new Set(pool.map(r => r.uuid));
+                    const beat = {};
+                    (PRE || []).forEach(ed => {
+                        if (!present.has(ed.winner_uuid) || !present.has(ed.loser_uuid)) return;
+                        if (ed.days && !ed.days.includes(d)) return;
+                        if (ed.start_minute != null && ed.end_minute != null
+                            && !(ed.start_minute <= cellMin && cellMin < ed.end_minute)) return;
+                        beat[[ed.winner_uuid, ed.loser_uuid].sort().join()] = ed.loser_uuid;
+                    });
+                    const losers = new Set(Object.values(beat));
+                    const alive = pool.filter(r => !losers.has(r.uuid));
+                    if (alive.length) pool = alive;
+                }
+                const cellSlots = pool.filter(r => r.kind !== 'fill');
+                if (cellSlots.length) {
+                    owner = cellSlots[cellSlots.length - 1]; ownerFill = false;
+                } else if (pool.length) {
+                    const fspan = r => (r.end_time ? slotIdx(r.end_time) : 48)
+                        - slotIdx(((r.day_times || {})[d]) || r.start_time);
+                    const sorted = pool.slice().sort((a, b) => fspan(b) - fspan(a));
+                    owner = sorted[sorted.length - 1]; ownerFill = true;
+                }
+                if (owner) {
+                    const dim = (selRule && owner.uuid !== selRule) ? ' dim' : '';
+                    const op = ownerFill ? ';opacity:.45' : '';
+                    html += `<td class="cell"><span class="fill${dim}" data-u="${owner.uuid}" title="Jump to this rule" style="background:${ruleColor(owner.uuid)}${op}">${esc(owner.label || owner.show_title || owner.source_ref)}</span><span class="rep" data-u="${owner.uuid}" data-d="${d}" data-t="${t}" title="Replace just this slot — the rest of the block stays">⇄</span></td>`;
+                    return;
+                }
+                // Bottom layer: existing conf programming, muted grey —
+                // read-only context so the picture is the WHOLE station.
+                const cr = (CONF.conf_rows || []).find(r =>
+                    r.days.includes(d)
+                    && i >= slotIdx(r.start_time)
+                    && i < (slotIdx(r.end_time) || 48));
+                if (cr) {
+                    const lbl = cr.sequence || (cr.tags && cr.tags[0]) || 'conf';
+                    html += `<td class="cell"><span class="fill" style="background:#3a4358;color:#aab4c8;opacity:.5">${esc(lbl)}</span></td>`;
+                } else html += `<td class="cell addable" data-d="${d}" data-t="${t}" title="Off the air — nothing scheduled; click to schedule a show here"><span class="fill" style="background:#12151d;color:#454e60;opacity:.55">off air</span><span class="addhint">＋</span></td>`;
+            });
+            html += '</tr>';
+        }
+        tbl.innerHTML = html;
+        // Two-way selection (2026-09-25): clicking a rule-owned
+        // cell jumps up to that rule's tile and highlights it, the
+        // mirror of clicking a tile to light up its cells.
+        tbl.querySelectorAll('.fill[data-u]').forEach(sp =>
+            sp.addEventListener('click', () => {
+                selRule = sp.dataset.u;
+                renderRules(); renderGrid();
+                const row = document.querySelector(`.lu-airing[data-u="${selRule}"]`)
+                    || document.querySelector('.lu-tile.hl');
+                if (row) row.scrollIntoView({behavior: 'smooth', block: 'center'});
+            }));
+        // Replace-just-this-slot corner button (2026-09-26
+        // evening): carve one authored chunk out of a bigger block
+        // and put a different show there — the rest of the block
+        // stays on the books.
+        tbl.querySelectorAll('.rep').forEach(sp =>
+            sp.addEventListener('click', e => {
+                e.stopPropagation();
+                startReplaceAt(sp.dataset.u, sp.dataset.d, sp.dataset.t);
+            }));
+        // Empty (or off-air) cells open the wizard prefilled with that
+        // day + time (2026-09-26: clicking a cell with no rules, or
+        // one currently off-air, adds a rule to it).
+        tbl.querySelectorAll('td.addable').forEach(td =>
+            td.addEventListener('click', () => {
+                const d = td.dataset.d, t = td.dataset.t;
+                const carve = td.dataset.carve === '1';
+                if (carve && !confirm(
+                    `${DOWL[d]} ${fmtTime(t)} is off the air.\n\nSchedule a show here anyway? Saving it puts those hours back on the air.`))
+                    return;
+                openWiz(null, null, {pre: {day: d, time: t, carve}});
+            }));
+    }
+
+    // ---------------- wizard ----------------
+    let W = null;   // {show, days:[], time, dur, order, editing}
+    function wizardHtml() {
+        const times = [];
+        for (let i = 0; i < 48; i++) {
+            const t = `${String(Math.floor(i/2)).padStart(2,'0')}:${i%2 ? '30' : '00'}`;
+            times.push(`<option value="${t}">${fmtTime(t)}</option>`);
+        }
+        // A fill runs UNTIL its end: 12:30 AM … midnight (24:00), like
+        // the hours editor — ending at 11:30 PM read as "last start".
+        const ends = times.slice(1).concat('<option value="24:00">midnight</option>');
+        return `<div class="lu-ov" id="luOv"><div class="lu-wiz">
+            <h2 style="margin:0 0 2px" id="luWizTitle">Program a show</h2>
+            <div class="lu-showcap" id="luWizSub" style="display:none;margin:0 0 6px"></div>
+
+            <div class="lu-step" id="luStepKind">
+                <div class="lu-row">
+                    <div class="lu-field"><div class="lu-lab">Rule type</div>
+                        <div class="lu-chips">
+                            <span class="lu-chip" id="luKindSlot">Appointment slot</span>
+                            <span class="lu-chip" id="luKindFill">Day-part fill</span>
+                        </div>
+                    </div>
+                    <div class="lu-field" style="flex:1"><div class="lu-lab">&nbsp;</div>
+                        <span class="lu-showcap" id="luKindHint" style="padding-top:6px"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="lu-step" id="luStepSrc"><div class="lu-lab">What airs</div>
+                <div class="lu-inline" style="margin-bottom:10px">
+                    <span class="lu-chip" id="luSrcShow">TV show</span>
+                    <span class="lu-chip" id="luSrcTag">Tag pool</span>
+                    <input id="luQ" type="text" class="p-input" placeholder="Search your library…"
+                           autocomplete="off" style="flex:1;min-width:260px;margin-left:12px">
+                    <span class="lu-showcap" id="luCap">RECENTLY ADDED</span>
+                </div>
+                <div class="lu-shows" id="luShows"></div>
+                <div id="luRouteHint" style="display:none;margin-top:10px" class="lu-inline">
+                    <span class="lu-showcap" id="luRouteTxt"></span>
+                    <button class="pure-button" id="luRouteEdit" type="button">Edit that run</button>
+                    <button class="pure-button" id="luRouteRerun" type="button">Add a rerun of it</button>
+                    <span class="lu-showcap">— or keep going for a separate run</span>
+                </div>
+            </div>
+
+            <div class="lu-step"><div class="lu-lab">When</div>
+                <div class="lu-chips" id="luDays"></div>
+                <div id="luDT"></div>
+                <div id="luOneShotWrap" style="margin-top:10px;display:none" class="lu-inline">
+                    <input type="date" id="luDate" class="p-input" style="max-width:200px">
+                    <span class="lu-showcap">SINGLE AIR DATE — weekly days ignored</span>
+                </div>
+                <div class="lu-row" style="margin-top:14px">
+                    <div class="lu-field"><div class="lu-lab" id="luTimeLab">Time</div>
+                        <div class="lu-inline">
+                            <select id="luTime" class="p-select medium">${times.join('')}</select>
+                            <span id="luToWrap" style="display:none;color:var(--p-text-muted)"> to
+                                <select id="luEnd" class="p-select medium">${ends.join('')}</select>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="lu-field" id="luFieldDur"><div class="lu-lab">Slot length</div>
+                        <select id="luDur" class="p-select medium">
+                            <option value="30">30 min</option><option value="60">60 min</option>
+                            <option value="90">90 min</option><option value="120">2 hours</option>
+                            <option value="180">3 hours</option><option value="240">4 hours</option>
+                        </select>
+                    </div>
+                    <div class="lu-field" id="luFieldRC" style="display:none"><div class="lu-lab">Episodes</div>
+                        <select id="luRerunCount" class="p-select medium">
+                            <option value="1">just the latest</option>
+                            <option value="2">last 2, back-to-back</option>
+                            <option value="3">last 3, back-to-back</option>
+                            <option value="4">last 4, back-to-back</option>
+                        </select>
+                    </div>
+                    <div class="lu-field" id="luFieldOrder"><div class="lu-lab">Order</div>
+                        <div class="lu-chips">
+                            <span class="lu-chip" id="luOrdSeq">In order</span>
+                            <span class="lu-chip" id="luOrdShuf">Shuffle</span>
+                            <span class="lu-chip" id="luAnchor">Continue where it left off</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="lu-step" id="luStepOpts"><div class="lu-lab">Options</div>
+                <div class="lu-row">
+                    <div class="lu-field" id="luFieldNext" style="display:none"><div class="lu-lab">Next episode</div>
+                        <select id="luNext" class="p-select medium" style="max-width:280px"></select>
+                    </div>
+                    <div class="lu-field"><div class="lu-lab">Nickname</div>
+                        <input type="text" id="luLabel" class="p-input"
+                               placeholder="optional — e.g. Classic Run" style="width:240px" maxlength="60">
+                    </div>
+                    <div class="lu-field"><div class="lu-lab">Off-air hours</div>
+                        <div class="lu-inline" style="gap:10px;padding-top:5px">
+                            <label class="lu-toggle" title="Wherever this rule lands on signed-off hours, the station wakes just for it">
+                                <input type="checkbox" id="luAWO">
+                                <span class="slider"></span>
+                            </label>
+                            <span class="lu-showcap">AIRS EVEN WHEN SIGNED OFF</span>
+                        </div>
+                    </div>
+                    <div class="lu-field"><div class="lu-lab">Repeat spacing</div>
+                        <select id="luSpacing" class="p-select medium">
+                            <option value="">default (7d)</option>
+                            <option value="0">off</option>
+                            <option value="3">3 days</option>
+                            <option value="7">7 days</option>
+                            <option value="14">14 days</option>
+                            <option value="30">30 days</option>
+                        </select>
+                    </div>
+                    <div class="lu-field"><div class="lu-lab">Active window</div>
+                        <div class="lu-inline">
+                            <input type="date" id="luAf" class="p-input" style="max-width:165px">
+                            <span class="lu-showcap">→</span>
+                            <input type="date" id="luAt" class="p-input" style="max-width:165px">
+                            <span class="lu-chip" id="luAnnual">Every year</span>
+                        </div>
+                    </div>
+                </div>
+                <details style="margin-top:12px;display:none"><summary class="lu-showcap" style="cursor:pointer">ADVANCED — BANNER / INTRO CLIP</summary>
+                    <div style="margin-top:8px;display:flex;gap:10px;flex-wrap:wrap">
+                        <input type="text" id="luBanner" class="p-input" placeholder="banner_image_path (as in Overrides)" style="flex:1;min-width:240px">
+                        <input type="text" id="luIntro" class="p-input" placeholder="intro_clip_path" style="flex:1;min-width:240px">
+                    </div>
+                </details>
+            </div>
+
+            <div class="lu-step"><div class="lu-lab">This rule</div>
+                <div class="lu-sentence" id="luSent"><span class="ph">Pick a show and days…</span></div>
+            </div>
+            <div class="lu-warn" id="luWarn"></div>
+            <div class="lu-wizbtns">
+                <button class="pure-button" id="luRerunBtn" style="margin-right:auto;display:none">＋ Add a rerun of this rule…</button>
+                <button class="pure-button" id="luCancel">Cancel</button>
+                <button class="pure-button pure-button-primary" id="luSave" disabled>Add to lineup</button>
+            </div>
+        </div></div>`;
+    }
+    let pvTimer = null;
+    async function runPreview() {
+        const btn = document.getElementById('luPreview');
+        btn.disabled = true; btn.textContent = 'Generating preview…';
+        try {
+            const res = await fetch('/programming/rules/preview-schedule?station='
+                + encodeURIComponent(selStation) + '&days=7', {method: 'POST'});
+            const body = await res.json();
+            if (!res.ok) throw new Error(body.detail || res.status);
+            clearInterval(pvTimer);
+            pvTimer = setInterval(async () => {
+                try {
+                    const s = await (await fetch('/programming/rules/preview-schedule/status?task_id='
+                        + encodeURIComponent(body.task_id))).json();
+                    if (s.state === 'running') return;
+                    clearInterval(pvTimer);
+                    btn.disabled = false; btn.textContent = 'Preview next 7 days';
+                    if (s.state === 'done') renderPreview(s.result);
+                    else alert('Preview failed: ' + (s.error || 'unknown'));
+                } catch (e) { /* keep polling */ }
+            }, 2500);
+        } catch (e) {
+            btn.disabled = false; btn.textContent = 'Preview next 7 days';
+            alert('Preview failed to start: ' + e);
+        }
+    }
+    function renderPreview(r) {
+        document.getElementById('luPvCard').style.display = '';
+        document.getElementById('luPvNote').textContent =
+            `${r.rules} RULE(S) · ${r.compiled_overrides} COMPILED SLOTS · ${(r.blocks || []).length} BLOCKS`;
+        const byDay = {};
+        (r.blocks || []).forEach(b => {
+            const day = b.start.slice(0, 10);
+            (byDay[day] = byDay[day] || []).push(b);
+        });
+        const days = Object.keys(byDay).sort();
+        document.getElementById('luPvDays').innerHTML = days.map(day => {
+            const d = new Date(day + 'T12:00:00');
+            const head = d.toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
+            const rowsH = byDay[day].map(b => {
+                const t = fmtTime(b.start.slice(11, 16));
+                const col = b.rule_uuid ? ruleColor(b.rule_uuid) : (b.offair ? '#c0392b' : '#5a677f');
+                const bold = b.rule_uuid ? 'font-weight:600' : '';
+                return `<div style="border-left:4px solid ${col};padding:3px 8px;margin-bottom:3px;background:var(--p-bg);border-radius:4px;font-size:.82em;${bold}">
+                    <span style="color:var(--p-text-muted)">${t}</span> ${esc(b.title || (b.offair ? 'Off-air' : ''))}</div>`;
+            }).join('');
+            return `<div style="min-width:190px;flex:1"><div class="lu-showcap" style="margin-bottom:6px">${esc(head)}</div>
+                <div style="max-height:420px;overflow-y:auto">${rowsH}</div></div>`;
+        }).join('');
+        document.getElementById('luPvCard').scrollIntoView({behavior: 'smooth', block: 'start'});
+    }
+
+    function wireStatic() {
+        document.getElementById('luPreview').onclick = runPreview;
+        document.getElementById('luAdd').onclick = () => openWiz(null);
+        document.getElementById('luRebuild').onclick = rebuild;
+        document.getElementById('luRebuildTop').onclick = rebuild;
+        document.getElementById('luRebuildAll').onclick = rebuildAll;
+        document.getElementById('luHrsAdd').onclick = addHours;
+        const opts = [];
+        for (let i = 0; i < 48; i++) {
+            const t = `${String(Math.floor(i/2)).padStart(2,'0')}:${i%2 ? '30' : '00'}`;
+            opts.push(`<option value="${t}">${fmtTime(t)}</option>`);
+        }
+        document.getElementById('luHrsStart').innerHTML = opts.join('');
+        document.getElementById('luHrsEnd').innerHTML =
+            opts.slice(1).join('') + '<option value="24:00">midnight</option>';
+        document.getElementById('luHrsStart').value = '00:00';
+        document.getElementById('luHrsEnd').value = '06:00';
+        document.getElementById('luWinEve').onclick = () => setGridWin('eve');
+        document.getElementById('luWinDay').onclick = () => setGridWin('day');
+        document.getElementById('luWinFull').onclick = () => setGridWin('full');
+        setGridWin(gridWin);
+    }
+    // "Replace just this slot": a fill owner needs no contest at all
+    // (slot rules structurally outrank fill chunks — the fill resumes
+    // right after); a slot owner gets a pre-answered preemption edge,
+    // because clicking Replace IS the who-wins answer.
+    function startReplaceAt(uuid, d, t) {
+        const r = RULES.find(x => x.uuid === uuid);
+        if (!r) return;
+        const mm = x => { const [h, m] = x.split(':').map(Number); return h * 60 + m; };
+        const hh = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+        const st = mm(((r.day_times || {})[d]) || r.start_time);
+        let dur = Math.max(30, +r.duration_minutes || 30);
+        // Snap to the block's own authored unit: replacing "one cell"
+        // of a 60-min chunk means the whole hour, never half an
+        // episode. Slot owners swap the whole appointment. The last
+        // chunk of a fill may be truncated — clamp to the fill's end
+        // (never claim past the block) and settle on a standard
+        // length so the duration select stays honest.
+        let a = st;
+        if (r.kind === 'fill' && r.end_time) {
+            a = st + Math.floor((mm(t) - st) / dur) * dur;
+            const rem = mm(r.end_time) - a;
+            if (rem < 30) {
+                // A sub-30-minute tail (API-authored odd fills) has no
+                // standard slot that fits — never claim past the block.
+                alert('This tail of the block is shorter than 30 minutes — '
+                    + 'nothing standard fits. Edit the block\'s hours instead.');
+                return;
+            }
+            dur = Math.min(dur, rem);
+        }
+        dur = [240, 180, 120, 90, 60, 30].find(v => v <= dur) || 30;
+        openWiz(null, null, {pre: {day: d, time: hh(a)},
+            replace: {uuid: r.uuid, dur,
+                      name: r.label || r.show_title || r.source_ref}});
+    }
+    function openWiz(rule, rerunPrimary, opts) {
+        W = rule
+            ? {src: rule.source_type || 'show', kind: rule.kind || 'slot',
+               end: rule.end_time || '23:00',
+               show: rule.source_type === 'tag_pool'
+                   ? (ALLTAGS.find(t => t.id === rule.source_ref) || {id: rule.source_ref, name: rule.show_title})
+                   : (ALLSHOWS.find(s => s.derived_tag === rule.source_ref) || {derived_tag: rule.source_ref, show_title: rule.show_title}),
+               days: rule.days.slice(), time: rule.start_time,
+               dur: String(rule.duration_minutes), order: rule.order_mode, editing: rule.uuid,
+               oneShot: rule.one_shot_date || null, af: rule.active_from || '', at: rule.active_to || '',
+               annual: !!rule.annual, awo: !!rule.airs_when_offair, spacing: (rule.min_days_between_repeats == null ? '' : String(rule.min_days_between_repeats)),
+               banner: rule.banner_image_path || '', intro: rule.intro_clip_path || '',
+               perDay: !!rule.day_times, dayTimes: rule.day_times ? Object.assign({}, rule.day_times) : {},
+               wlabel: rule.label || ''}
+            : {src: 'show', kind: 'slot', end: '23:00', show: null, days: [], time: '20:00', dur: '30', order: 'sequential', editing: null,
+               oneShot: null, af: '', at: '', annual: false, awo: false, spacing: '', banner: '', intro: '',
+               perDay: false, dayTimes: {}, wlabel: ''};
+        if (!rule && opts) {
+            // Program-card / grid entry points: source and/or day+time
+            // arrive pre-chosen (carve = the grid cell was off-air and
+            // the user agreed to put those hours back on the air).
+            if (opts.show) { W.src = opts.show.derived_tag ? 'show' : 'tag_pool'; W.show = opts.show; }
+            if (opts.pre) {
+                W.days = [opts.pre.day];
+                W.time = opts.pre.time;
+                W._carve = opts.pre.carve ? opts.pre : null;
+            }
+            if (opts.replace) {
+                // Length defaults to the chunk being carved out — the
+                // duration select still lets the user take more.
+                W._replace = opts.replace;
+                W.dur = String(opts.replace.dur);
+                W.durTouched = true;
+            }
+        }
+        if (rerunPrimary) {
+            W.primary = rerunPrimary;
+            W.show = ALLSHOWS.find(x => x.derived_tag === rerunPrimary.source_ref)
+                || {derived_tag: rerunPrimary.source_ref,
+                    show_title: rerunPrimary.label || rerunPrimary.show_title || rerunPrimary.source_ref};
+            W.time = rerunPrimary.start_time;
+            W.dur = String(rerunPrimary.duration_minutes);
+        }
+        const rerun = !!W.primary;
+        for (const [id, hide] of [['luStepKind', rerun], ['luStepSrc', rerun],
+                ['luFieldOrder', rerun], ['luFieldDur', rerun], ['luStepOpts', rerun]])
+            document.getElementById(id).style.display = hide ? 'none' : '';
+        document.getElementById('luFieldRC').style.display = rerun ? '' : 'none';
+        document.getElementById('luRerunCount').value = '1';
+        // rerun launcher lives INSIDE the edit popup: shown
+        // when editing an in-order show run
+        const rb = document.getElementById('luRerunBtn');
+        rb.style.display = (rule && !rule.rerun_of && rule.source_type !== 'tag_pool'
+            && rule.order_mode === 'sequential') ? '' : 'none';
+        rb.onclick = () => openWiz(null, rule);
+        document.getElementById('luWizTitle').textContent = rerun
+            ? `Add a rerun — ${W.primary.label || W.show.show_title || W.show.derived_tag}`
+            : (rule ? 'Edit rule'
+                : (W._replace ? `Replace ${W._replace.name} — just this slot`
+                    : 'Program a show'));
+        const wizSub = document.getElementById('luWizSub');
+        if (!rule && !rerun && W._replace) {
+            wizSub.textContent = `Only ${DOWL[W.days[0]]} ${fmtTime(W.time)} changes hands — `
+                + `${W._replace.name} keeps the rest of its block.`;
+            wizSub.style.display = '';
+        } else wizSub.style.display = 'none';
+        // Next-episode aiming: editing an in-order show rule offers
+        // the cursor as a dropdown (S01E05 · title), saved via
+        // /rules/{uuid}/set-cursor when changed.
+        const nextWrap = document.getElementById('luFieldNext');
+        const nextSel = document.getElementById('luNext');
+        W.curIdx = null;
+        nextWrap.style.display = 'none'; nextSel.innerHTML = '';
+        if (rule && !rule.rerun_of && rule.source_type !== 'tag_pool'
+                && rule.order_mode === 'sequential') {
+            fetch('/programming/rules/' + rule.uuid + '/episodes')
+                .then(r => r.ok ? r.json() : null).then(b => {
+                    if (!b || !b.episodes || W.editing !== rule.uuid) return;
+                    const sx = e => (e.season_number != null
+                        ? `S${String(e.season_number).padStart(2, '0')}E${String(e.episode_number).padStart(2, '0')}`
+                        : '#' + (e.index + 1));
+                    nextSel.innerHTML = b.episodes.map(e =>
+                        `<option value="${e.index}"${e.index === b.current_index ? ' selected' : ''}>${sx(e)}${e.episode_title ? ' · ' + esc(e.episode_title) : ''}</option>`).join('');
+                    W.curIdx = b.current_index;
+                    nextWrap.style.display = '';
+                }).catch(() => {});
+        }
+        const ov = document.getElementById('luOv');
+        document.getElementById('luQ').value = '';
+        document.getElementById('luTime').value = W.time;
+        document.getElementById('luDur').value = W.dur;
+        document.getElementById('luQ').oninput = renderShowPicker;
+        document.getElementById('luTime').onchange = e => { W.time = e.target.value; syncWiz(); };
+        document.getElementById('luDur').onchange = e => { W.dur = e.target.value; W.durTouched = true; syncWiz(); };
+        document.getElementById('luRerunCount').onchange = () => syncWiz();
+        document.getElementById('luOrdSeq').onclick = () => { W.order = 'sequential'; syncWiz(); };
+        document.getElementById('luOrdShuf').onclick = () => { W.order = 'shuffle'; syncWiz(); };
+        document.getElementById('luSrcShow').onclick = () => setSrc('show');
+        document.getElementById('luSrcTag').onclick = () => setSrc('tag_pool');
+        document.getElementById('luKindSlot').onclick = () => { W.kind = 'slot'; renderDayChips(); syncWiz(); };
+        document.getElementById('luKindFill').onclick = () => { W.kind = 'fill'; renderDayChips(); syncWiz(); };
+        document.getElementById('luEnd').value = W.end;
+        document.getElementById('luEnd').onchange = e => { W.end = e.target.value; syncWiz(); };
+        const _set = (id, key, ev) => { const el = document.getElementById(id);
+            el.value = W[key] || ''; el[ev || 'onchange'] = e => { W[key] = e.target.value; syncWiz(); }; };
+        _set('luDate', 'oneShot'); _set('luAf', 'af'); _set('luAt', 'at');
+        _set('luSpacing', 'spacing'); _set('luBanner', 'banner', 'oninput'); _set('luIntro', 'intro', 'oninput');
+        _set('luLabel', 'wlabel', 'oninput');
+        document.getElementById('luAnnual').onclick = () => { W.annual = !W.annual; syncWiz(); };
+        const awoEl = document.getElementById('luAWO');
+        awoEl.checked = !!W.awo;
+        awoEl.onchange = () => { W.awo = awoEl.checked; };
+        document.getElementById('luCancel').onclick = () => ov.classList.remove('on');
+        document.getElementById('luSave').onclick = saveWiz;
+        autoDur(); renderShowPicker(); renderDayChips(); syncWiz();
+        ov.classList.add('on');
+        document.getElementById('luQ').focus();
+    }
+    function posterUrl(s) {
+        const p = s.poster_url || s.show_poster_url || s.season1_poster_url || '';
+        if (!p) return '';
+        if (p.startsWith('http://') || p.startsWith('https://')) return p;
+        if (p.startsWith('/library/')) return p;
+        return 'https://image.tmdb.org/t/p/w185' + p;
+    }
+    function autoDur() {
+        // Slot length follows the picked show's class (per-tag
+        // normal_duration_minutes: 30- vs 60-min show) on a NEW rule,
+        // unless the user already chose a length this open.
+        if (W.editing || W.primary || W.durTouched || !W.show) return;
+        const norm = TAGMETA[W.show.derived_tag || W.show.id];
+        if (!norm) return;
+        W.dur = String([30, 60, 90, 120, 180, 240].find(v => v >= norm) || 240);
+        document.getElementById('luDur').value = W.dur;
+    }
+    function setSrc(src) {
+        if (W.src === src) return;
+        W.src = src; W.show = null;
+        document.getElementById('luQ').value = '';
+        document.getElementById('luQ').placeholder =
+            src === 'tag_pool' ? 'Search your tags…' : 'Search your library…';
+        renderShowPicker(); syncWiz();
+    }
+    function renderShowPicker() {
+        document.getElementById('luSrcShow').classList.toggle('on', W.src !== 'tag_pool');
+        document.getElementById('luSrcTag').classList.toggle('on', W.src === 'tag_pool');
+        const q = (document.getElementById('luQ').value || '').trim().toLowerCase();
+        const el = document.getElementById('luShows');
+        if (W.src === 'tag_pool') {
+            let list = q
+                ? ALLTAGS.filter(t => (t.name || '').toLowerCase().includes(q))
+                : ALLTAGS.slice();
+            list.sort((a,b) => (a.name||'').localeCompare(b.name||''));
+            if (W.show && !list.some(t => t.id === W.show.id)) list = [W.show, ...list];
+            const extra = Math.max(0, list.length - 12);
+            document.getElementById('luCap').textContent =
+                q ? `${list.length} MATCH${list.length === 1 ? '' : 'ES'}` : 'CONTENT TAGS';
+            el.innerHTML = list.slice(0,12).map(t =>
+                `<div class="lu-showcard${W.show && W.show.id === t.id ? ' on' : ''}" data-t="${esc(t.id)}">
+                    <div class="pos" style="background:${tileCol(t.name)};height:56px">${esc(t.name)}</div></div>`
+            ).join('') + (extra ? `<div class="lu-more">+${extra} more — keep typing</div>` : '')
+              + (!list.length ? `<div class="lu-more">No tags${q ? ` match “${esc(q)}”` : ' defined yet (Overrides page → Tags)'}</div>` : '');
+            el.querySelectorAll('.lu-showcard').forEach(c =>
+                c.addEventListener('click', () => { W.show = ALLTAGS.find(t => t.id === c.dataset.t) || W.show; autoDur(); renderShowPicker(); syncWiz(); }));
+            return;
+        }
+        let list, cap;
+        if (q) {
+            list = ALLSHOWS.filter(s => (s.show_title || s.derived_tag || '').toLowerCase().includes(q))
+                           .sort((a,b) => (a.show_title||'').localeCompare(b.show_title||''));
+            cap = `${list.length} MATCH${list.length === 1 ? '' : 'ES'}`;
+        } else {
+            list = ALLSHOWS.slice().sort((a,b) => String(b.last_added||'').localeCompare(String(a.last_added||''))).slice(0,5);
+            cap = 'RECENTLY ADDED';
+        }
+        if (W.show && !list.some(s => s.derived_tag === W.show.derived_tag)) list = [W.show, ...list];
+        const extra = Math.max(0, list.length - 10);
+        document.getElementById('luCap').textContent = cap;
+        el.innerHTML = list.slice(0,10).map(s => {
+            const title = s.show_title || s.derived_tag || '';
+            const img = posterUrl(s);
+            return `<div class="lu-showcard${W.show && W.show.derived_tag === s.derived_tag ? ' on' : ''}" data-t="${esc(s.derived_tag)}">
+                <div class="pos" style="background:${tileCol(title)}">${esc(title)}${img ? `<img src="${esc(img)}" loading="lazy" onerror="this.remove()">` : ''}</div>
+                <div class="nm">${s.episode_count || '?'} eps</div></div>`;
+        }).join('') + (extra ? `<div class="lu-more">+${extra} more — keep typing</div>` : '')
+          + (q && !list.length ? `<div class="lu-more">No shows match “${esc(q)}”</div>` : '');
+        el.querySelectorAll('.lu-showcard').forEach(c =>
+            c.addEventListener('click', () => { W.show = ALLSHOWS.find(s => s.derived_tag === c.dataset.t) || W.show; autoDur(); renderShowPicker(); syncWiz(); }));
+    }
+    function renderDayChips() {
+        const el = document.getElementById('luDays');
+        el.innerHTML = DOW.map(d => `<span class="lu-chip${W.days.includes(d) ? ' on' : ''}" data-d="${d}">${DOWL[d]}</span>`).join('')
+            + '<span class="lu-chip preset" data-p="wk">Weeknights</span>'
+            + '<span class="lu-chip preset" data-p="we">Weekend</span>'
+            + '<span class="lu-chip preset" data-p="all">Daily</span>'
+            + '<span class="lu-chip' + (W.oneShot != null ? ' on' : '') + '" data-p="once" style="margin-left:12px">One day only</span>';
+        el.querySelectorAll('.lu-chip').forEach(c => c.addEventListener('click', () => {
+            if (c.dataset.p === 'once') { W.oneShot = (W.oneShot != null) ? null : (document.getElementById('luDate').value || ''); }
+            else if (c.dataset.p === 'wk') { W.days = DOW.slice(0,5); W.oneShot = null; }
+            else if (c.dataset.p === 'we') { W.days = DOW.slice(5); W.oneShot = null; }
+            else if (c.dataset.p === 'all') { W.days = DOW.slice(); W.oneShot = null; }
+            else { const d = c.dataset.d, i = W.days.indexOf(d); i < 0 ? W.days.push(d) : W.days.splice(i,1); W.oneShot = null; }
+            renderDayChips(); syncWiz();
+        }));
+        // Per-day start times (slot rules, 2+ days): one rule, one
+        // cursor, a different clock per day. Lives in its own row
+        // below the day chips — never inside them.
+        const dt = document.getElementById('luDT');
+        if (dt) {
+            if (W.kind === 'slot' && W.oneShot == null && W.days.length > 1) {
+                const on = !!W.perDay;
+                dt.innerHTML = `<div class="lu-dt">
+                    <span class="lu-chip${on ? ' on' : ''}" id="luDTtog">Per-day times</span>
+                    ${on ? DOW.filter(d => W.days.includes(d)).map(d =>
+                        `<label>${DOWL[d]}<input type="time" class="p-input ludt" data-d="${d}" value="${(W.dayTimes || {})[d] || W.time}" style="width:118px"></label>`).join('')
+                        : '<span class="dtlab">same time every day — toggle for a different clock per day</span>'}
+                </div>`;
+                document.getElementById('luDTtog').addEventListener('click', () => {
+                    W.perDay = !W.perDay;
+                    if (W.perDay && !W.dayTimes) W.dayTimes = {};
+                    renderDayChips(); syncWiz();
+                });
+                dt.querySelectorAll('.ludt').forEach(inp => inp.addEventListener('change', e => {
+                    (W.dayTimes = W.dayTimes || {})[e.target.dataset.d] = e.target.value;
+                    syncWiz();
+                }));
+            } else {
+                dt.innerHTML = '';
+            }
+        }
+    }
+    let previewSeq = 0;
+    function wizName() {
+        return W.src === 'tag_pool'
+            ? (W.show.name || W.show.id)
+            : (W.show.show_title || W.show.derived_tag);
+    }
+    function syncWiz() {
+        if (W.primary) {
+            document.getElementById('luRouteHint').style.display = 'none';
+            const sent = document.getElementById('luSent');
+            const save = document.getElementById('luSave');
+            const nm = W.show.show_title || W.show.derived_tag;
+            if (W.days.length) {
+                const tt = (W.perDay && W.days.length > 1)
+                    ? DOW.filter(d => W.days.includes(d)).map(d => `${DOWL[d]} ${fmtTime((W.dayTimes || {})[d] || W.time)}`).join(' · ')
+                    : fmtTime(W.time);
+                const rc = +(document.getElementById('luRerunCount').value || 1);
+                sent.innerHTML = `<b>Rerun of ${esc(W.primary.label || nm)}</b> · ${dayLabel(W.days)} · ${tt} — ${rc > 1 ? `the last ${rc} episodes back-to-back` : "always the main run's latest episode"}, never advances it`;
+                save.disabled = false;
+            } else {
+                sent.innerHTML = '<span class="ph">Pick the rerun days…</span>';
+                save.disabled = true;
+            }
+            save.textContent = 'Add the rerun';
+            document.getElementById('luWarn').classList.remove('on');
+            return;
+        }
+        const isTag = W.src === 'tag_pool';
+        const isFill = W.kind === 'fill';
+        document.getElementById('luKindSlot').classList.toggle('on', !isFill);
+        document.getElementById('luKindFill').classList.toggle('on', isFill);
+        document.getElementById('luKindHint').textContent = isFill
+            ? 'authors a whole day-part; appointments and manual overrides win their cells'
+            : 'claims one time slot on the chosen days';
+        document.getElementById('luToWrap').style.display = isFill ? '' : 'none';
+        document.getElementById('luTimeLab').innerHTML = isFill ? 'Range &amp; pick size' : 'Time &amp; slot';
+        document.getElementById('luOrdSeq').parentElement.parentElement.style.display = isTag ? 'none' : '';
+        document.getElementById('luOrdSeq').classList.toggle('on', W.order === 'sequential');
+        document.getElementById('luOrdShuf').classList.toggle('on', W.order === 'shuffle');
+        document.getElementById('luAnchor').style.display = (!isTag && W.order === 'sequential' && !W.editing) ? '' : 'none';
+        // Repeat spacing only steers RANDOM picks (shuffle shows, tag
+        // pools) — an in-order run plays by its episode cursor and the
+        // generator never consults spacing there.
+        const sp = document.getElementById('luSpacing');
+        sp.disabled = !isTag && W.order === 'sequential';
+        sp.parentElement.style.opacity = sp.disabled ? '.4' : '';
+        sp.title = sp.disabled
+            ? 'In-order runs play episodes by cursor — spacing only applies to shuffle picks'
+            : '';
+        // Picking an already-scheduled show offers the same-run /
+        // rerun fork instead of silently minting a twin run.
+        const hint = document.getElementById('luRouteHint');
+        const rprim = (!W.editing && !W.primary && W.show && !isTag)
+            ? RULES.find(r => r.source_ref === W.show.derived_tag && !r.rerun_of
+                && r.source_type !== 'tag_pool'
+                && r.order_mode === 'sequential' && !r.one_shot_date)
+            : null;
+        hint.style.display = rprim ? '' : 'none';
+        if (rprim) {
+            document.getElementById('luRouteTxt').textContent =
+                `“${rprim.label || rprim.show_title || rprim.source_ref}” is already on the books.`;
+            document.getElementById('luRouteEdit').onclick = () => openWiz(rprim);
+            document.getElementById('luRouteRerun').onclick = () => openWiz(null, rprim);
+        }
+        document.getElementById('luOneShotWrap').style.display = (W.oneShot != null) ? '' : 'none';
+        document.getElementById('luAnnual').classList.toggle('on', !!W.annual);
+        const sent = document.getElementById('luSent'), save = document.getElementById('luSave'), warn = document.getElementById('luWarn');
+        const rangeOk = !isFill || (W.end > W.time);
+        const daysOk = (W.oneShot != null) ? !!W.oneShot : W.days.length > 0;
+        const annualOk = !W.annual || (W.af && W.at);
+        if (W.show && daysOk && rangeOk && annualOk) {
+            const ord = isTag ? 'pool shuffle'
+                : (W.order === 'sequential' ? 'in order' : 'shuffle');
+            const whenDays = (W.oneShot != null) ? W.oneShot : dayLabel(W.days);
+            let winTxt = '';
+            if (W.oneShot == null && (W.af || W.at)) {
+                winTxt = ` · ${W.annual ? 'every year ' : ''}${W.af || '…'} → ${W.at || '…'}`;
+            }
+            sent.innerHTML = (isFill
+                ? `<b>Fill: ${isTag ? 'Tag: ' : ''}${esc(wizName())}</b> · ${whenDays} · ${fmtTime(W.time)} – ${fmtTime(W.end)} · ${W.dur}-min picks · ${ord}`
+                : `<b>${isTag ? 'Tag: ' : ''}${esc(wizName())}</b> · ${whenDays} · ${(W.perDay && W.oneShot == null && W.days.length > 1)
+                    ? DOW.filter(d => W.days.includes(d)).map(d => `${DOWL[d]} ${fmtTime((W.dayTimes || {})[d] || W.time)}`).join(' · ')
+                    : fmtTime(W.time)} · ${W.dur} min · ${ord}`) + esc(winTxt);
+            save.disabled = false;
+            const mySeq = ++previewSeq;
+            fetch('/programming/rules/preview', {
+                method: 'POST', headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({...wizPayload(), ignore_uuid: W.editing || undefined})
+            }).then(r => r.json()).then(b => {
+                if (mySeq !== previewSeq) return;   // stale response
+                const ws = (b && b.warnings) || [];
+                if (ws.length) {
+                    warn.classList.add('on');
+                    warn.innerHTML = ws.map(w => `⚠️ <b>Heads up:</b> ${esc(w.message)}`).join('<br>');
+                    save.classList.add('btn-take-slot');
+                    // Neutral label — the heads-up above says exactly
+                    // what overlaps; saving an EDIT never takes cells
+                    // from anyone unless a who-wins question asks.
+                    save.textContent = W.editing ? 'Save anyway' : 'Add anyway';
+                } else {
+                    warn.classList.remove('on'); save.classList.remove('btn-take-slot');
+                    save.textContent = W.editing ? 'Save rule' : 'Add to lineup';
+                }
+            }).catch(() => {});
+        } else {
+            let hint = 'Pick a show and days…';
+            if (W.show && !rangeOk) hint = 'End time must be after start time (an overnight day-part is two fills)…';
+            else if (W.show && W.oneShot != null && !W.oneShot) hint = 'Pick the air date…';
+            else if (W.show && !annualOk) hint = '“Every year” needs both Active dates (the yearly window)…';
+            sent.innerHTML = '<span class="ph">' + hint + '</span>';
+            save.disabled = true; warn.classList.remove('on');
+            save.classList.remove('btn-take-slot');
+            save.textContent = W.editing ? 'Save rule' : 'Add to lineup';
+        }
+    }
+    function wizPayload() {
+        if (W.primary) {
+            const p = {
+                station_name: selStation,
+                source_type: 'show',
+                source_ref: W.primary.source_ref,
+                days: W.days,
+                start_time: W.time,
+                day_times: (W.perDay && W.days.length > 1)
+                    ? DOW.filter(d => W.days.includes(d)).reduce((m, d) => (m[d] = (W.dayTimes || {})[d] || W.time, m), {})
+                    : null,
+                duration_minutes: parseInt(W.dur, 10),
+                order_mode: 'shuffle',
+                kind: 'slot',
+                anchor: 'continue',
+                rerun_of: W.primary.uuid,
+                rerun_count: +(document.getElementById('luRerunCount').value || 1),
+            };
+            return p;
+        }
+        const isTag = W.src === 'tag_pool';
+        const p = {
+            station_name: selStation,
+            source_type: isTag ? 'tag_pool' : 'show',
+            source_ref: isTag ? W.show.id : W.show.derived_tag,
+            days: W.days,
+            start_time: W.time,
+            label: (W.wlabel || '').trim() || null,
+            day_times: (W.perDay && W.kind === 'slot' && W.oneShot == null && W.days.length > 1)
+                ? DOW.filter(d => W.days.includes(d)).reduce((m, d) => (m[d] = (W.dayTimes || {})[d] || W.time, m), {})
+                : null,
+            duration_minutes: parseInt(W.dur, 10),
+            order_mode: isTag ? 'shuffle' : W.order,
+            anchor: 'continue',
+            kind: W.kind,
+            one_shot_date: (W.oneShot != null && W.oneShot) ? W.oneShot : null,
+            active_from: (W.oneShot == null && W.af) ? W.af : null,
+            active_to: (W.oneShot == null && W.at) ? W.at : null,
+            annual: W.oneShot == null ? !!W.annual : false,
+            airs_when_offair: !!W.awo,
+            min_days_between_repeats: W.spacing === '' ? null : parseInt(W.spacing, 10),
+            banner_image_path: W.banner || null,
+            intro_clip_path: W.intro || null,
+        };
+        if (p.one_shot_date) p.days = [];
+        if (W.kind === 'fill') p.end_time = W.end;
+        return p;
+    }
+    // Claim-stack save: a 409 'contested' answer means cells this rule
+    // wants are held by another rule — the user decides who wins, per
+    // contest, and the answers ride the resubmit as `preemptions`.
+    async function saveRuleWithContests(url, method, payload) {
+        const post = p => fetch(url, {method,
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(p)});
+        let p = Object.assign({}, payload);
+        let res = await post(p);
+        // Contested cells first, then the off-air question — the
+        // server gates in that order, so up to two 409 round-trips.
+        // Returns {res, det, aborted}: the loop consumes 409 bodies,
+        // so the parsed detail rides along for the caller instead of
+        // a doomed second res.json() (review 2026-09-27).
+        let lastDet = null;
+        for (let round = 0; round < 2 && res.status === 409; round++) {
+            const det = (await res.json().catch(() => ({}))).detail;
+            lastDet = det;
+            if (det && det.contested) {
+                const answers = [];
+                for (const c of det.contested) {
+                    const take = confirm(
+                        `${c.other_name} holds ${c.windows_txt || (c.days.join(', ') + ' ' + c.start_hhmm + '–' + c.end_hhmm)}.\n\n` +
+                        `OK = take those cells for THIS rule\n` +
+                        `Cancel = ${c.other_name} keeps them`);
+                    answers.push({other_uuid: c.other_uuid, take});
+                }
+                // Concat, never clobber — a replace-slot save arrives
+                // with its owner contest already answered.
+                p = Object.assign({}, p,
+                    {preemptions: (p.preemptions || []).concat(answers)});
+                res = await post(p); lastDet = null;
+            } else if (det && det.offair) {
+                const wake = confirm(
+                    `The station is OFF THE AIR ${det.offair.windows_txt || 'then'}.\n\n` +
+                    `OK = wake the station JUST for this rule (the sign-off stays for everything else)\n` +
+                    `Cancel = more options`);
+                if (wake) {
+                    p = Object.assign({}, p, {offair_answer: 'pierce'});
+                } else if (confirm(
+                    'Put those hours permanently back ON the air instead?\n\n' +
+                    'OK = clear that off-air range for good\nCancel = abort the save')) {
+                    p = Object.assign({}, p, {offair_answer: 'carve'});
+                } else {
+                    return {res, det, aborted: true};   // user aborted
+                }
+                res = await post(p); lastDet = null;
+            } else break;
+        }
+        return {res, det: lastDet, aborted: false};
+    }
+    async function saveWiz() {
+        const save = document.getElementById('luSave');
+        save.disabled = true;
+        try {
+            const payload = wizPayload();
+            // The grid cell was off-air and the user already OK'd
+            // putting it back on the air — ride the save with the
+            // carve answer pre-given. The SERVER carves the exact
+            // authored cells AFTER the rule lands (atomic; review
+            // 2026-09-27: pre-clearing hours here left a permanent
+            // conf edit behind when the save then failed).
+            if (!W.editing && W._carve) payload.offair_answer = 'carve';
+            // Replace-just-this-slot: the click already answered
+            // who wins vs the block being carved, so the contest for
+            // THAT rule rides the first save pre-answered (fill
+            // owners never contest — slots outrank fill chunks).
+            if (!W.editing && W._replace)
+                payload.preemptions = [{other_uuid: W._replace.uuid, take: true}];
+            const {res, det, aborted} = W.editing
+                ? await saveRuleWithContests('/programming/rules/' + W.editing, 'PATCH', payload)
+                : await saveRuleWithContests('/programming/rules', 'POST', payload);
+            if (aborted) { save.disabled = false; return; }   // their call — no alert
+            if (!res.ok) {
+                let detail = det
+                    || (res.bodyUsed ? null
+                        : (await res.json().catch(() => ({}))).detail)
+                    || `HTTP ${res.status}`;
+                if (typeof detail !== 'string') detail = JSON.stringify(detail);
+                alert('Could not save rule: ' + detail);
+                save.disabled = false; return;
+            }
+            if (W.editing && W.curIdx !== null) {
+                const sel = document.getElementById('luNext');
+                if (sel && sel.value !== '' && +sel.value !== W.curIdx) {
+                    await fetch(`/programming/rules/${W.editing}/set-cursor`, {
+                        method: 'POST', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({index: +sel.value})});
+                }
+            }
+            document.getElementById('luOv').classList.remove('on');
+            selRule = ''; markDirty();
+            await loadRules();
+        } catch (e) { alert('Could not save rule: ' + e); save.disabled = false; }
+    }
+    </script>
+</body>
+</html>

@@ -1,0 +1,89 @@
+# Exact versions of every Python package in the server's image — the
+# lock for install/requirements-headless.txt (Dockerfile installs
+# `-r requirements-headless.txt -c constraints-headless.txt`).
+#
+# Why: requirements-headless.txt says what we need with loose floors
+# (pgsrip>=0.1.10); without a lock every rebuild took the newest of
+# everything, and pgsrip 0.3.0 broke subtitle OCR on 2026-10-04.
+#
+# Updating a package is a decision, not a side effect of a rebuild:
+# change its line here (and any requirement floor), rebuild, run the
+# suite in the container, then commit. To re-snapshot after an
+# intentional upgrade:  docker exec krevon-master pip freeze --all
+# (drop pip / setuptools / wheel — the base image owns those).
+#
+# Snapshot of the running master: 2026-10-04, image python:3.12-slim
+# (Python 3.12.13).
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.15.1
+appdirs==1.4.4
+astral==3.2
+attrs==26.1.0
+av==18.1.0
+babelfish==0.6.1
+brotli==1.2.0
+certifi==2026.7.22
+cffi==2.1.1
+chardet==7.6.0
+charset-normalizer==3.5.2
+cleanit==0.5.1
+click==8.5.0
+cssselect2==0.10.1
+ctranslate2==4.8.2
+fastapi==0.142.2
+faster-whisper==1.2.1
+filelock==4.0.10
+flatbuffers==25.12.19
+fonttools==4.66.1
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.6.0
+httpcore==1.0.9
+httpx==0.28.1
+huggingface_hub==1.33.0
+idna==3.20
+ifaddr==0.2.0
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+mutagen==1.48.1
+numpy==2.5.3
+nvidia-cublas-cu12==12.9.2.10
+nvidia-cuda-nvrtc-cu12==12.9.86
+nvidia-cudnn-cu12==9.27.0.42
+onnxruntime==1.30.0
+opencv-python==5.0.0.93
+opentelemetry-api==1.45.0
+packaging==26.3
+pgsrip==0.2.1
+pillow==11.3.0
+protobuf==7.36.2
+pycparser==3.0
+pydantic==2.13.5
+pydantic_core==2.46.5
+pydyf==0.12.1
+pypdf==6.19.0
+pyphen==0.18.1
+pysrt==1.1.2
+pytesseract==0.3.13
+python-multipart==0.0.32
+PyYAML==6.0.3
+rebulk==6.0.1
+referencing==0.37.0
+requests==2.34.2
+rpds-py==2026.9.1
+starlette==1.7.0
+tinycss2==1.5.1
+tinyhtml5==2.1.0
+tokenizers==0.23.2
+tqdm==4.70.1
+trakit==0.4.0
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+urllib3==2.8.0
+uvicorn==0.54.0
+weasyprint==70.0
+webencodings==0.6.1
+yt-dlp==2026.8.19
+zeroconf==0.151.5
+zopfli==0.4.3

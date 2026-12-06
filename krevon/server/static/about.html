@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>About - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        /* Component-license table — unique to this page (used in the
+           Open Source Components section). Borrows the visual rhythm
+           of the .p-table family but with NO row hover, since the
+           data is static. */
+        .about-components {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.92em;
+            margin-top: 0.4em;
+        }
+        .about-components th {
+            text-align: left;
+            font-weight: 600;
+            color: var(--p-text-muted);
+            padding: 0.5em 0.8em 0.5em 0;
+            border-bottom: 1px solid var(--p-border);
+            font-size: 0.75em;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+        .about-components td {
+            padding: 0.6em 0.8em 0.6em 0;
+            border-bottom: 1px solid var(--p-border);
+            vertical-align: top;
+        }
+        .about-components td.name { font-weight: 600; white-space: nowrap; }
+        .about-components td.license {
+            color: var(--p-text-muted); white-space: nowrap;
+        }
+        .about-components td.url {
+            font-family: var(--p-font-mono); font-size: 0.85em;
+        }
+        .about-components a {
+            color: var(--p-accent); text-decoration: none;
+        }
+        .about-components a:hover { text-decoration: underline; }
+        /* Lightweight separator between sections so Build Info /
+           Open Source / Disclaimers all read as their own beats. */
+        .about-section { margin-top: 2em; }
+        .about-section:first-child { margin-top: 0; }
+        /* TMDB's terms ask for their logo beside the notice, less
+           prominent than Krevon's own mark (42px high in the sidebar):
+           text height here. Their artwork, unmodified; the one
+           third-party logo in Krevon. */
+        .about-tmdb { display: flex; align-items: center; gap: 0.8em; flex-wrap: wrap; }
+        .about-tmdb img { height: 13px; width: auto; display: block; }
+        .about-footer {
+            color: var(--p-text-faint);
+            font-size: 0.85em;
+            margin-top: 2.5em;
+            padding-top: 1em;
+            border-top: 1px solid var(--p-border);
+        }
+    </style>
+    <script>
+        document.addEventListener('DOMContentLoaded', async function () {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <div class="p-page-title">
+                    <div>
+                        <h1>About</h1>
+                        <p class="desc">
+                            Krevon is a retro-television simulator —
+                            your TV, your channels, your schedule.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="p-card about-section">
+                    <div class="p-card-header">
+                        <h2 class="p-card-title">Build Information</h2>
+                    </div>
+                    <table class="p-table">
+                        <tbody>
+                            <tr><td><strong>Version</strong></td><td>This server reports its version and build at <a href="/version" target="_blank" rel="noopener">/version</a></td></tr>
+                            <tr><td><strong>License</strong></td><td>Mozilla Public License 2.0</td></tr>
+                            <tr><td><strong>Project</strong></td><td><a href="https://krevon.tv" target="_blank" rel="noopener">krevon.tv</a></td></tr>
+                            <tr><td><strong>Author</strong></td><td>Robert Geistlinger</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="p-card about-section">
+                    <div class="p-card-header">
+                        <h2 class="p-card-title">What Krevon Does</h2>
+                    </div>
+                    <ul>
+                        <li>Multi-channel station management — mix standard, loop, playlist, music, web, and streaming station types into a single coherent channel grid.</li>
+                        <li>Universal media library — TV shows, movies, music, games, commercials, bumps. Auto-enriched via TMDB / IGDB / MusicBrainz.</li>
+                        <li>Schedule planning — slot-grid editor, sequence-aware episode advancement, time-window override system, automatic schedule extension.</li>
+                        <li>Cable-TV-style commercial breaks placed at chapter boundaries (intrinsic where present, auto-detected via signal analysis where not).</li>
+                        <li>Real-time monitoring of player state, schedule integrity, and library scan progress.</li>
+                    </ul>
+                </div>
+
+                <div class="p-card about-section">
+                    <div class="p-card-header">
+                        <h2 class="p-card-title">Open Source Components</h2>
+                    </div>
+                    <p class="p-help">
+                        Krevon builds on a lot of other people's work. The major components are
+                        listed below in three groups. The complete list, with every Python package,
+                        is in the THIRD_PARTY_NOTICES.md file in the repository.
+                    </p>
+
+                    <p class="p-help"><strong>Shipped with Krevon</strong> &mdash; files that are part of the Krevon code itself.</p>
+                    <table class="about-components">
+                        <thead>
+                            <tr>
+                                <th>Component</th>
+                                <th>License</th>
+                                <th>Source</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td class="name">Krevon</td><td class="license">MPL 2.0</td><td class="url"><a href="https://krevon.tv" target="_blank" rel="noopener">krevon.tv</a></td></tr>
+                            <tr><td class="name">hls.js</td><td class="license">Apache-2.0</td><td class="url"><a href="https://github.com/video-dev/hls.js" target="_blank" rel="noopener">github.com/video-dev/hls.js</a></td></tr>
+                            <tr><td class="name">Leaflet</td><td class="license">BSD-2-Clause</td><td class="url"><a href="https://leafletjs.com/" target="_blank" rel="noopener">leafletjs.com</a></td></tr>
+                            <tr><td class="name">Pure CSS (with normalize.css)</td><td class="license">BSD-3-Clause / MIT</td><td class="url"><a href="https://github.com/pure-css/pure" target="_blank" rel="noopener">github.com/pure-css/pure</a></td></tr>
+                            <tr><td class="name">Monaco Editor</td><td class="license">MIT</td><td class="url"><a href="https://github.com/microsoft/monaco-editor" target="_blank" rel="noopener">github.com/microsoft/monaco-editor</a></td></tr>
+                            <tr><td class="name">Codicons icon font (in Monaco Editor), by Microsoft</td><td class="license">CC BY 4.0</td><td class="url"><a href="https://github.com/microsoft/vscode-codicons" target="_blank" rel="noopener">github.com/microsoft/vscode-codicons</a></td></tr>
+                            <tr><td class="name">Tabler Icons</td><td class="license">MIT</td><td class="url"><a href="https://github.com/tabler/tabler-icons" target="_blank" rel="noopener">github.com/tabler/tabler-icons</a></td></tr>
+                            <tr><td class="name">Inter font</td><td class="license">SIL OFL 1.1</td><td class="url"><a href="https://rsms.me/inter/" target="_blank" rel="noopener">rsms.me/inter</a></td></tr>
+                            <tr><td class="name">Jost* and Josefin Sans fonts</td><td class="license">SIL OFL 1.1</td><td class="url"><a href="https://openfontlicense.org/" target="_blank" rel="noopener">openfontlicense.org</a></td></tr>
+                            <tr><td class="name">Natural Earth map data</td><td class="license">Public domain</td><td class="url"><a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">naturalearthdata.com</a></td></tr>
+                        </tbody>
+                    </table>
+
+                    <p class="p-help" style="margin-top:1.4em;"><strong>Installed alongside Krevon</strong> &mdash; not part of the Krevon code. The server's Docker image build and the player's install scripts fetch these from your Linux distribution and from the Python Package Index.</p>
+                    <table class="about-components">
+                        <thead>
+                            <tr>
+                                <th>Component</th>
+                                <th>License</th>
+                                <th>Source</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td class="name">mpv / libmpv</td><td class="license">GPL-2+ / LGPL-2.1+ (GPL-3+ as built by Debian and Ubuntu)</td><td class="url"><a href="https://github.com/mpv-player/mpv" target="_blank" rel="noopener">github.com/mpv-player/mpv</a></td></tr>
+                            <tr><td class="name">FFmpeg</td><td class="license">LGPL-2.1+ / GPL-2+ (as built by the distribution)</td><td class="url"><a href="https://ffmpeg.org/" target="_blank" rel="noopener">ffmpeg.org</a></td></tr>
+                            <tr><td class="name">MKVToolNix</td><td class="license">GPL-2+</td><td class="url"><a href="https://mkvtoolnix.download/" target="_blank" rel="noopener">mkvtoolnix.download</a></td></tr>
+                            <tr><td class="name">Tesseract OCR</td><td class="license">Apache-2.0</td><td class="url"><a href="https://github.com/tesseract-ocr/tesseract" target="_blank" rel="noopener">github.com/tesseract-ocr/tesseract</a></td></tr>
+                            <tr><td class="name">Qt 6 / PySide6 (player)</td><td class="license">LGPL-3</td><td class="url"><a href="https://www.qt.io/" target="_blank" rel="noopener">qt.io</a></td></tr>
+                            <tr><td class="name">SDL 2 (player)</td><td class="license">zlib</td><td class="url"><a href="https://libsdl.org/" target="_blank" rel="noopener">libsdl.org</a></td></tr>
+                            <tr><td class="name">DejaVu fonts</td><td class="license">Bitstream Vera + DejaVu</td><td class="url"><a href="https://dejavu-fonts.github.io/" target="_blank" rel="noopener">dejavu-fonts.github.io</a></td></tr>
+                            <tr><td class="name">FastAPI / Uvicorn / Starlette</td><td class="license">MIT / BSD-3</td><td class="url"><a href="https://fastapi.tiangolo.com/" target="_blank" rel="noopener">fastapi.tiangolo.com</a></td></tr>
+                            <tr><td class="name">mutagen (Python)</td><td class="license">GPL-2+</td><td class="url"><a href="https://github.com/quodlibet/mutagen" target="_blank" rel="noopener">github.com/quodlibet/mutagen</a></td></tr>
+                            <tr><td class="name">pysrt (Python)</td><td class="license">GPL-3</td><td class="url"><a href="https://github.com/byroot/pysrt" target="_blank" rel="noopener">github.com/byroot/pysrt</a></td></tr>
+                            <tr><td class="name">python-zeroconf</td><td class="license">LGPL-2.1</td><td class="url"><a href="https://github.com/python-zeroconf/python-zeroconf" target="_blank" rel="noopener">github.com/python-zeroconf/python-zeroconf</a></td></tr>
+                            <tr><td class="name">yt-dlp</td><td class="license">Unlicense</td><td class="url"><a href="https://github.com/yt-dlp/yt-dlp" target="_blank" rel="noopener">github.com/yt-dlp/yt-dlp</a></td></tr>
+                            <tr><td class="name">faster-whisper (optional transcripts build)</td><td class="license">MIT</td><td class="url"><a href="https://github.com/SYSTRAN/faster-whisper" target="_blank" rel="noopener">github.com/SYSTRAN/faster-whisper</a></td></tr>
+                            <tr><td class="name">WeasyPrint</td><td class="license">BSD-3</td><td class="url"><a href="https://weasyprint.org/" target="_blank" rel="noopener">weasyprint.org</a></td></tr>
+                            <tr><td class="name">Pango, GLib, HarfBuzz, FriBidi, Fontconfig, FreeType and the libraries they use (Windows server app, for the printed Guide; MSYS2's builds)</td><td class="license">LGPL-2.1+ / MIT / FTL or GPL-2+ / others, listed in THIRD_PARTY_NOTICES.md</td><td class="url"><a href="https://www.msys2.org/" target="_blank" rel="noopener">msys2.org</a></td></tr>
+                            <tr><td class="name">Tesseract, Leptonica and the libraries they use, with Tesseract's English model (Windows server app, for picture subtitles; MSYS2's builds)</td><td class="license">Apache-2.0 / BSD-2 / MIT / GPL-2 (jbigkit) / others, listed in THIRD_PARTY_NOTICES.md</td><td class="url"><a href="https://github.com/tesseract-ocr/tesseract" target="_blank" rel="noopener">github.com/tesseract-ocr/tesseract</a></td></tr>
+                            <tr><td class="name">OpenCV (opencv-python-headless) and faster-whisper with CTranslate2, ONNX Runtime and PyAV (Windows server app, for picture subtitles and transcripts)</td><td class="license">Apache-2.0 / MIT / BSD-3 / LGPL (FFmpeg inside OpenCV and PyAV), listed in THIRD_PARTY_NOTICES.md</td><td class="url"><a href="https://opencv.org/" target="_blank" rel="noopener">opencv.org</a></td></tr>
+                            <tr><td class="name">Pango, GLib, HarfBuzz, FriBidi, Fontconfig, FreeType, PCRE2 and proxy-libintl (Mac server app, for the printed Guide; built from upstream)</td><td class="license">LGPL-2.1+ / MIT / FTL or GPL-2+ / BSD-3, listed in THIRD_PARTY_NOTICES.md</td><td class="url"><a href="https://pango.gnome.org/" target="_blank" rel="noopener">pango.gnome.org</a></td></tr>
+                            <tr><td class="name">Tesseract, Leptonica and libpng, with Tesseract's English model (Mac server app, for picture subtitles; built from upstream)</td><td class="license">Apache-2.0 / BSD-2 / libpng licence, listed in THIRD_PARTY_NOTICES.md</td><td class="url"><a href="https://github.com/tesseract-ocr/tesseract" target="_blank" rel="noopener">github.com/tesseract-ocr/tesseract</a></td></tr>
+                            <tr><td class="name">OpenCV (core, imgproc, imgcodecs; built from upstream) and faster-whisper with CTranslate2, ONNX Runtime and PyAV (Mac server app, for picture subtitles and transcripts)</td><td class="license">Apache-2.0 / MIT / BSD-3 / LGPL and GPL (FFmpeg, x264, x265 inside PyAV) / Intel's OpenMP licence, listed in THIRD_PARTY_NOTICES.md</td><td class="url"><a href="https://opencv.org/" target="_blank" rel="noopener">opencv.org</a></td></tr>
+                            <tr><td class="name">qrcode + Pillow</td><td class="license">BSD / HPND</td><td class="url"><a href="https://github.com/lincolnloop/python-qrcode" target="_blank" rel="noopener">github.com/lincolnloop/python-qrcode</a></td></tr>
+                            <tr><td class="name">PyAV (optional transcripts build; includes FFmpeg, x264 and x265 libraries)</td><td class="license">BSD-3 / LGPL-3+ / GPL-2+</td><td class="url"><a href="https://github.com/PyAV-Org/PyAV" target="_blank" rel="noopener">github.com/PyAV-Org/PyAV</a></td></tr>
+                        </tbody>
+                    </table>
+
+                    <p class="p-help" style="margin-top:1.4em;"><strong>Downloaded when you ask for them</strong> &mdash; emulator cores are not shipped or installed with Krevon. A player downloads a core from the libretro project when you install it from the TV's settings menu.</p>
+                    <table class="about-components">
+                        <thead>
+                            <tr>
+                                <th>Component</th>
+                                <th>License</th>
+                                <th>Source</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td class="name">Nestopia (libretro)</td><td class="license">GPL-2</td><td class="url"><a href="https://github.com/libretro/nestopia" target="_blank" rel="noopener">github.com/libretro/nestopia</a></td></tr>
+                            <tr><td class="name">bsnes-mercury (libretro)</td><td class="license">GPL-3</td><td class="url"><a href="https://github.com/libretro/bsnes-mercury" target="_blank" rel="noopener">github.com/libretro/bsnes-mercury</a></td></tr>
+                            <tr><td class="name">Gambatte, Mupen64Plus-Next, PCSX ReARMed (libretro)</td><td class="license">GPL-2</td><td class="url"><a href="https://github.com/libretro" target="_blank" rel="noopener">github.com/libretro</a></td></tr>
+                            <tr><td class="name">mGBA (libretro)</td><td class="license">MPL 2.0</td><td class="url"><a href="https://github.com/libretro/mgba" target="_blank" rel="noopener">github.com/libretro/mgba</a></td></tr>
+                            <tr><td class="name">PicoDrive (libretro)</td><td class="license">Its own license: non-commercial use only</td><td class="url"><a href="https://github.com/libretro/picodrive" target="_blank" rel="noopener">github.com/libretro/picodrive</a></td></tr>
+                            <tr><td class="name">Other libretro cores</td><td class="license">Each has its own license</td><td class="url"><a href="https://www.libretro.com/" target="_blank" rel="noopener">libretro.com</a></td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="p-card about-section">
+                    <div class="p-card-header">
+                        <h2 class="p-card-title">Metadata &amp; Data Sources</h2>
+                    </div>
+                    <p class="p-help">
+                        Show, movie, game, and music metadata &mdash; posters, episode
+                        titles, air dates, genres, stills &mdash; and weather data come
+                        from the services below. Krevon is grateful to all of them.
+                    </p>
+                    <p class="p-help">
+                        <strong>Your key or account:</strong> TMDB, TheTVDB, IGDB, IMVDb,
+                        Discogs and OpenSubtitles are only contacted once you enter your own
+                        key or account on the API Keys page.
+                        <strong>No key:</strong> TVmaze, MusicBrainz, the Cover Art Archive,
+                        Wikidata, Open-Meteo, the US National Weather Service and RainViewer
+                        need no key, and Krevon uses them without one. The Internet Archive
+                        is contacted only when you search or import commercials there.
+                    </p>
+                    <p class="about-tmdb">
+                        <a href="https://www.themoviedb.org/" target="_blank" rel="noopener"><img
+                            src="/static/vendor/tmdb/tmdb_logo_blue_short.svg" alt="TMDB"></a>
+                        <span>This product uses TMDB and the TMDB APIs but is not
+                        endorsed, certified, or otherwise approved by TMDB.</span>
+                    </p>
+                    <p class="p-help">
+                        This application uses Discogs&rsquo; API but is not affiliated with,
+                        sponsored or endorsed by Discogs. &lsquo;Discogs&rsquo; is a trademark
+                        of Zink Media, LLC.
+                    </p>
+                    <table class="about-components">
+                        <thead>
+                            <tr>
+                                <th>Source</th>
+                                <th>Used for</th>
+                                <th>Link</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr><td class="name">TMDB</td><td class="license">TV &amp; movie metadata, posters, stills &middot; your key</td><td class="url"><a href="https://www.themoviedb.org/" target="_blank" rel="noopener">themoviedb.org</a></td></tr>
+                            <tr><td class="name">TheTVDB</td><td class="license">Episode metadata (title matching) &middot; your key</td><td class="url"><a href="https://thetvdb.com/" target="_blank" rel="noopener">thetvdb.com</a></td></tr>
+                            <tr><td class="name">TVmaze</td><td class="license">Episode data, genres (CC BY-SA 4.0) &middot; no key</td><td class="url"><a href="https://www.tvmaze.com/" target="_blank" rel="noopener">tvmaze.com</a></td></tr>
+                            <tr><td class="name">Wikidata</td><td class="license">Genre classification (CC0) &middot; no key</td><td class="url"><a href="https://www.wikidata.org/" target="_blank" rel="noopener">wikidata.org</a></td></tr>
+                            <tr><td class="name">IGDB</td><td class="license">Game metadata &amp; art &middot; your credentials</td><td class="url"><a href="https://www.igdb.com/" target="_blank" rel="noopener">igdb.com</a></td></tr>
+                            <tr><td class="name">IMVDb</td><td class="license">Music video metadata &middot; your key</td><td class="url"><a href="https://imvdb.com/" target="_blank" rel="noopener">imvdb.com</a></td></tr>
+                            <tr><td class="name">Discogs</td><td class="license">Music release metadata &middot; your token</td><td class="url"><a href="https://www.discogs.com/" target="_blank" rel="noopener">discogs.com</a></td></tr>
+                            <tr><td class="name">MusicBrainz</td><td class="license">Music metadata (CC0) &middot; no key</td><td class="url"><a href="https://musicbrainz.org/" target="_blank" rel="noopener">musicbrainz.org</a></td></tr>
+                            <tr><td class="name">Cover Art Archive</td><td class="license">Album cover art &middot; no key</td><td class="url"><a href="https://coverartarchive.org/" target="_blank" rel="noopener">coverartarchive.org</a></td></tr>
+                            <tr><td class="name">OpenSubtitles</td><td class="license">Subtitle downloads &middot; your account</td><td class="url"><a href="https://www.opensubtitles.com/" target="_blank" rel="noopener">opensubtitles.com</a></td></tr>
+                            <tr><td class="name">Internet Archive</td><td class="license">Commercial search &amp; import, on request &middot; no key</td><td class="url"><a href="https://archive.org/" target="_blank" rel="noopener">archive.org</a></td></tr>
+                            <tr><td class="name">Open-Meteo</td><td class="license">Krevon Weather (channel 2): forecast data (CC BY 4.0) &middot; no key</td><td class="url"><a href="https://open-meteo.com/" target="_blank" rel="noopener">open-meteo.com</a></td></tr>
+                            <tr><td class="name">US National Weather Service</td><td class="license">Krevon Weather: severe-weather alerts (US only) &middot; no key</td><td class="url"><a href="https://www.weather.gov/" target="_blank" rel="noopener">weather.gov</a></td></tr>
+                            <tr><td class="name">RainViewer</td><td class="license">Krevon Weather: radar images &middot; no key</td><td class="url"><a href="https://www.rainviewer.com/" target="_blank" rel="noopener">rainviewer.com</a></td></tr>
+                            <tr><td class="name">Natural Earth</td><td class="license">Krevon Weather: map outlines (public domain, shipped with Krevon)</td><td class="url"><a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">naturalearthdata.com</a></td></tr>
+                        </tbody>
+                    </table>
+                    <p class="p-help">
+                        Metadata provided by
+                        <a href="https://thetvdb.com/" target="_blank" rel="noopener">TheTVDB</a>.
+                        Please consider adding missing information or
+                        <a href="https://thetvdb.com/subscribe" target="_blank" rel="noopener">subscribing</a>.
+                    </p>
+                    <p class="p-help">
+                        Episode data and genres from
+                        <a href="https://www.tvmaze.com/" target="_blank" rel="noopener">TVmaze</a>,
+                        licensed under
+                        <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC&nbsp;BY-SA&nbsp;4.0</a>.
+                        Weather data by
+                        <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>,
+                        licensed under
+                        <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC&nbsp;BY&nbsp;4.0</a>.
+                        Weather data by
+                        <a href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>.
+                    </p>
+                    <p class="p-help">
+                        Krevon is free. TMDB and IGDB are used only with your own
+                        account and key; Open-Meteo and RainViewer need none. All
+                        four offer their free service for non-commercial or
+                        personal use. Metadata is fetched only for
+                        media already in your library. Details and artwork from TMDB
+                        are fetched again before they are six months old, while a
+                        TMDB key is set. The PRIVACY.md file in the
+                        repository lists what is sent to each service.
+                    </p>
+                </div>
+
+                <div class="p-card about-section">
+                    <div class="p-card-header">
+                        <h2 class="p-card-title">Source-Code Obligations</h2>
+                    </div>
+                    <p>
+                        Krevon does not bundle GPL software in its own code. Several components that are
+                        installed alongside it are under the GNU GPL or LGPL: mpv / libmpv, FFmpeg
+                        and MKVToolNix come from your Linux distribution's packages (in the server's
+                        Docker image: Debian's), and the Python packages mutagen (GPL-2+) and
+                        pysrt (GPL-3) come from the Python Package Index. So do packages that carry
+                        GPL or LGPL libraries inside them: PyAV and opencv-python
+                        (FFmpeg), and PySide6 (Qt). Emulator
+                        cores, most of them GPL, are downloaded from the libretro project only when you
+                        install one from the TV's settings menu. One of them, PicoDrive, may not be
+                        sold or used commercially.
+                    </p>
+                    <p>
+                        Each of these stays under its own license. Their source code is available from the
+                        links above and from your distribution's source packages, in the versions it ships.
+                        If you pass on a built Docker image or a pre-installed player to someone else, you
+                        are distributing these components and take on the duties of their licenses. The
+                        THIRD_PARTY_NOTICES.md file in the repository explains what that means.
+                    </p>
+                </div>
+
+                <div class="p-card about-section">
+                    <div class="p-card-header">
+                        <h2 class="p-card-title">What Krevon Is Not</h2>
+                    </div>
+                    <p>
+                        Krevon does <strong>not</strong> include any copyrighted game ROMs or console BIOS
+                        files. Emulator channels load files <em>you</em> provide. Same for video, music, and
+                        commercial content that fills the schedule — bring your own. Krevon is the framework;
+                        the content is yours.
+                    </p>
+                </div>
+
+                <p class="about-footer">
+                    Krevon started out as a fork of Shane Mason's open-source FieldStation42.
+                    It has since been rewritten as its own project, but it would not exist
+                    without his. Thank you, Shane.
+                </p>
+            `;
+
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('About', content);
+        });
+    </script>
+</head>
+
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+</body>
+
+</html>

@@ -1,0 +1,2314 @@
+<!DOCTYPE html>
+<!--
+  TV Show detail — landing page for a single show. Header card with
+  poster + show-level fields (title / description / poster URL) that
+  propagate to all episodes when saved. Below: episodes grouped by
+  season. Each episode links into the existing library_metadata page
+  for per-episode editing.
+
+  This page is a hub for future show-level tools (batch reschedule,
+  per-show stats, episode-still upload, season-level edits, etc).
+  Everything bolts on as new sections in the body.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TV Show Detail - Krevon</title>
+    <script>window.Krevon_NAV = 'tv-shows';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .tvsd-back {
+            display: inline-flex; align-items: center;
+            color: var(--p-accent); text-decoration: none;
+            font-size: 0.9em; margin-bottom: 0.7em;
+            padding: 0.3em 0.6em; border-radius: 4px;
+            background: var(--p-surface); border: 1px solid var(--p-border);
+        }
+        .tvsd-back:hover {
+            border-color: var(--p-accent); background: var(--p-surface-2); text-decoration: underline;
+        }
+        .tvsd-header {
+            display: flex; gap: 1.4em;
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 1em; margin-bottom: 1em;
+            /* Above the settings card so the action menus drop over it. */
+            position: relative; z-index: 20;
+        }
+        .tvsd-poster {
+            flex: 0 0 200px; aspect-ratio: 2/3; background: var(--p-bg);
+            border-radius: 4px; border: 1px solid var(--p-border); overflow: hidden;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .tvsd-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .tvsd-poster.empty {
+            color: #4b5563; font-size: 3em; font-weight: 700; font-family: serif;
+        }
+        .tvsd-info { flex: 1; min-width: 0; }
+        .tvsd-info h1 {
+            margin: 0 0 0.2em 0; font-size: 1.6em; color: var(--p-text);
+        }
+        .tvsd-counts { color: var(--p-text-muted); font-size: 0.9em; margin-bottom: 0.6em; }
+        .tvsd-counts a { color: var(--p-accent); text-decoration: none; }
+        .tvsd-counts a:hover { text-decoration: underline; }
+        .tvsd-desc { color: var(--p-text); line-height: 1.4; margin-bottom: 0.8em; }
+        .tvsd-actions { display: flex; gap: 0.5em; flex-wrap: wrap; align-items: center; }
+        /* One height, one baseline for every header action. */
+        .tvsd-actions .tvsd-btn {
+            display: inline-flex; align-items: center; gap: 0.45em;
+            height: 2.3em; padding: 0 0.95em; line-height: 1; box-sizing: border-box;
+        }
+        .tvsd-actions .tvsd-menu { display: inline-flex; }
+        .tvsd-actions .chev { width: 10px; height: 6px; opacity: 0.7; }
+        .tvsd-btn {
+            background: var(--p-surface-2); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.4em 0.85em; cursor: pointer;
+            font-family: inherit; font-size: 0.88em;
+        }
+        .tvsd-btn:hover { border-color: var(--p-accent); color: #fff; }
+        .tvsd-btn.primary {
+            background: #2563eb; color: #fff; border-color: #2563eb;
+        }
+        .tvsd-btn.primary:hover { background: #1d4ed8; }
+        /* Destructive (Remove show): red outline, set apart at the end. */
+        .tvsd-btn.danger { color: #f87171; border-color: rgba(248, 113, 113, 0.45); }
+        .tvsd-btn.danger:hover { color: #fff; border-color: #f87171; background: rgba(248, 113, 113, 0.12); }
+        .tvsd-actions .tvsd-btn.danger { margin-left: auto; }
+
+        /* Header chips: programming genres + things needing attention. */
+        .tvsd-chips { display: flex; flex-wrap: wrap; gap: 0.4em; margin-bottom: 0.7em; }
+        .tvsd-chip {
+            font-size: 0.8em; padding: 0.15em 0.7em; border-radius: 999px;
+            border: 1px solid var(--p-border); color: var(--p-text); background: var(--p-surface-2);
+        }
+        .tvsd-chip.warn {
+            color: var(--p-warning, #ff9357); border-color: rgba(255, 147, 87, 0.45);
+            background: rgba(255, 147, 87, 0.08); cursor: pointer;
+        }
+        .tvsd-chip.warn:hover { text-decoration: underline; }
+
+        /* Action menus: a button that drops a short list of actions. */
+        .tvsd-menu { position: relative; display: inline-block; }
+        .tvsd-menu-list {
+            display: none; position: absolute; left: 0; top: calc(100% + 4px); z-index: 50;
+            min-width: 240px; padding: 0.3em;
+            background: var(--p-surface-2); border: 1px solid var(--p-border);
+            border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.35);
+        }
+        .tvsd-menu.open .tvsd-menu-list { display: block; }
+        .tvsd-menu-list button {
+            display: block; width: 100%; text-align: left; background: transparent;
+            color: var(--p-text); border: 0; border-radius: 4px;
+            padding: 0.5em 0.7em; font-family: inherit; font-size: 0.88em; cursor: pointer;
+        }
+        .tvsd-menu-list button:hover { background: var(--p-surface-3); }
+        .tvsd-menu-credit { padding: 0.15em 0.9em 0.5em; font-size: 0.75em; color: var(--p-text-muted); }
+        .tvsd-menu-credit a { color: inherit; }
+
+        /* Show settings form — always open, three sections. */
+        .tvsd-edit-form .tvsd-form-grid {
+            display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.4em;
+        }
+        @media (max-width: 1000px) {
+            .tvsd-edit-form .tvsd-form-grid { grid-template-columns: 1fr; }
+        }
+        .tvsd-edit-form h3 {
+            margin: 0 0 0.6em 0; font-size: 0.8em; font-weight: 600; letter-spacing: 0.08em;
+            text-transform: uppercase; color: var(--p-text-muted);
+        }
+        .tvsd-edit-form .field { margin-bottom: 0.75em; }
+        .tvsd-edit-form label {
+            color: var(--p-text-muted); font-size: 0.82em; display: block; margin-bottom: 2px;
+        }
+        .tvsd-edit-form .hint { color: var(--p-text-faint); font-size: 0.78em; margin-top: 3px; line-height: 1.35; }
+        .tvsd-edit-form input, .tvsd-edit-form textarea, .tvsd-edit-form select {
+            width: 100%; box-sizing: border-box;
+            background: var(--p-bg); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.4em 0.6em; font-family: inherit;
+            font-size: 0.92em;
+        }
+        .tvsd-edit-form textarea { min-height: 7em; resize: vertical; }
+        .tvsd-edit-form .small-link { color: var(--p-accent); cursor: pointer; font-size: 0.85em; }
+        .tvsd-edit-form .small-link:hover { text-decoration: underline; }
+        .tvsd-edit-form .form-actions {
+            display: flex; align-items: center; gap: 0.5em; margin-top: 0.4em;
+            padding-top: 0.8em; border-top: 1px solid var(--p-border);
+        }
+        .tvsd-edit-form .dirty-note { color: var(--p-warning, #ff9357); font-size: 0.82em; }
+        /* Genres: one pill per programming genre. */
+        .tvsd-gc-pills { display: flex; flex-wrap: wrap; gap: 0.35em; }
+        .tvsd-gc-btn {
+            padding: 0.2em 0.8em; border-radius: 999px; cursor: pointer; font-family: inherit;
+            font-size: 0.85em; border: 1px solid var(--p-border);
+            background: transparent; color: var(--p-text-faint);
+        }
+        .tvsd-gc-btn.on { background: var(--p-accent, #3b82f6); border-color: var(--p-accent, #3b82f6); color: #fff; }
+        .tvsd-gc-source { font-size: 0.8em; color: var(--p-text-faint); margin-top: 0.45em; line-height: 1.4; }
+        .tvsd-gc-source .flag { color: var(--p-warning, #ff9357); }
+        .tvsd-gc-actions { margin-top: 0.45em; display: flex; gap: 0.4em; align-items: center; }
+        .tvsd-gc-actions .tvsd-btn { font-size: 0.8em; padding: 0.2em 0.7em; }
+
+        .tvsd-season {
+            margin-bottom: 1em;
+            border: 1px solid var(--p-border); border-radius: 4px; overflow: hidden;
+        }
+        .tvsd-season:last-child { margin-bottom: 0; }
+        .tvsd-season-header {
+            background: var(--p-bg); padding: 0.6em 0.8em;
+            display: flex; align-items: center; gap: 0.7em;
+            cursor: pointer; list-style: none; user-select: none;
+        }
+        .tvsd-season-header::-webkit-details-marker { display: none; }
+        .tvsd-season-header::before {
+            content: "▸"; color: var(--p-text-muted); font-size: 0.85em;
+            transition: transform 0.12s; display: inline-block;
+        }
+        .tvsd-season[open] > .tvsd-season-header::before { transform: rotate(90deg); }
+        .tvsd-season[open] > .tvsd-season-header { border-bottom: 1px solid var(--p-border); }
+        .tvsd-season-header .flags { color: var(--p-warning, #ff9357); font-size: 0.8em; }
+        .tvsd-season-header .missing-count { color: var(--p-text-muted); font-size: 0.8em; }
+        /* Episodes TMDB lists that no file covers (missing_episodes.py):
+           shown in place, unmistakably absent, not clickable. */
+        .tvsd-eptable tbody tr.ep-missing { cursor: default; }
+        .tvsd-eptable tbody tr.ep-missing:hover { background: transparent; }
+        .tvsd-eptable tr.ep-missing td { color: var(--p-text-faint, #6b7280); font-style: italic; }
+        .tvsd-eptable tr.ep-missing .missing-tag { font-style: normal; font-size: 0.75em; font-weight: 600;
+            letter-spacing: 0.04em; text-transform: uppercase; padding: 0.1em 0.5em; margin-right: 0.5em;
+            border: 1px dashed currentColor; border-radius: 4px; }
+        .tvsd-eps-head { display: flex; align-items: baseline; gap: 1em; }
+        .tvsd-eps-head .small-link { color: var(--p-accent); cursor: pointer; font-size: 0.85em; }
+        .tvsd-eps-head .small-link:hover { text-decoration: underline; }
+        .tvsd-season-header h3 {
+            margin: 0; font-size: 0.95em; color: var(--p-text);
+        }
+        .tvsd-season-header .season-poster {
+            width: 32px; height: 48px; object-fit: cover;
+            border-radius: 2px; background: var(--p-surface);
+        }
+        .tvsd-season-header .meta {
+            color: var(--p-text-muted); font-size: 0.82em; margin-left: auto;
+        }
+        .tvsd-eptable { width: 100%; border-collapse: collapse; font-size: 0.9em; }
+        .tvsd-eptable th, .tvsd-eptable td {
+            text-align: left; padding: 0.45em 0.7em;
+            border-bottom: 1px solid var(--p-border);
+        }
+        .tvsd-eptable thead th { color: var(--p-text-muted); font-weight: 600; font-size: 0.82em; }
+        .tvsd-eptable tbody tr:hover { background: var(--p-surface-2); cursor: pointer; }
+        .tvsd-eptable .ep-num {
+            color: var(--p-text-muted); width: 4em; font-variant-numeric: tabular-nums;
+        }
+        .tvsd-eptable .ep-still {
+            width: 64px;
+        }
+        .tvsd-eptable .ep-still img {
+            width: 60px; height: 34px; object-fit: cover;
+            border-radius: 2px; background: var(--p-bg);
+        }
+        .tvsd-eptable .ep-title {
+            color: var(--p-text); font-weight: 500;
+        }
+        .tvsd-eptable .ep-air {
+            color: var(--p-text-muted); font-size: 0.82em; width: 6em;
+        }
+        /* Mismatched-show indicators (see backlog/library_card_collision.md).
+           A row whose tmdb_show_id disagrees with the folder's dominant
+           identity. Background tint + warning chip in the title cell. */
+        .tvsd-eptable tr.row-mismatched {
+            background: rgba(255, 147, 87, 0.06);
+        }
+        .tvsd-eptable .ep-mismatch-badge {
+            display: inline-block;
+            margin-left: 0.6em;
+            padding: 0.15em 0.55em;
+            font-size: 0.74em;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: #ff9357;
+            background: rgba(255, 147, 87, 0.12);
+            border: 1px solid rgba(255, 147, 87, 0.35);
+            border-radius: 4px;
+            vertical-align: middle;
+            white-space: nowrap;
+        }
+        .tvsd-straggler-banner {
+            margin: 0 0 1em 0;
+            padding: 0.7em 1em;
+            background: rgba(255, 147, 87, 0.08);
+            border: 1px solid rgba(255, 147, 87, 0.30);
+            border-radius: 6px;
+            color: #ff9357;
+            font-size: 0.92em;
+            line-height: 1.45;
+        }
+        .tvsd-straggler-banner .muted {
+            color: var(--p-text-muted);
+            display: block;
+            margin-top: 0.25em;
+            font-size: 0.88em;
+        }
+        /* Per-subfolder TMDB override modal — opens from the
+           straggler banner. Same look as other admin-page modals
+           (PPV view, episode view): centered card, dimmed backdrop,
+           click-outside dismisses. */
+        .tvsd-override-modal {
+            display: flex; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.7); z-index: 9999;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto;
+        }
+        .tvsd-override-card {
+            background: var(--p-popover);
+            border: 1px solid var(--p-border-strong);
+            border-radius: 8px;
+            padding: 1.4em 1.6em;
+            margin-top: 5vh;
+            max-width: 560px;
+            width: 90%;
+            box-shadow: 0 12px 36px rgba(0,0,0,0.5);
+        }
+        .tvsd-override-card h3 {
+            margin: 0 0 0.4em 0;
+            color: var(--p-text);
+        }
+        .tvsd-override-card ul {
+            list-style: disc;
+            max-height: 180px;
+            overflow-y: auto;
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 0.5em 0.8em 0.5em 2em;
+            background: var(--p-bg);
+        }
+        .tvsd-override-actions {
+            display: flex;
+            gap: 0.6em;
+            justify-content: flex-end;
+            margin-top: 1.2em;
+        }
+        .tvsd-override-actions .tvsd-btn {
+            min-width: 5em;
+        }
+        .tvsd-override-actions .tvsd-btn.primary {
+            background: var(--p-accent, #4a90e2);
+            color: #fff;
+            border-color: var(--p-accent, #4a90e2);
+        }
+
+        /* Client-only read-only episode info popup. Mirrors the PPV
+           view modal's aesthetic — still image on the left (16:9),
+           show + episode title / meta / overview on the right. */
+        #ep-view-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.7); z-index: 9998;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto; padding: 3em 1em;
+        }
+        #ep-view-modal.visible { display: flex; }
+        #ep-view-modal .modal-card {
+            background: var(--p-popover); color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            border-radius: var(--p-radius-lg);
+            width: 100%; max-width: 720px;
+            padding: 1.2em 1.4em 1.4em;
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+        }
+        #ep-view-modal .view-row {
+            display: grid;
+            grid-template-columns: 280px 1fr;
+            gap: 1.2em;
+        }
+        #ep-view-modal .view-still {
+            aspect-ratio: 16 / 9;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: var(--p-radius);
+            background-size: cover; background-position: center;
+            display: flex; align-items: center; justify-content: center;
+            color: var(--p-text-faint); font-size: 0.85em;
+        }
+        #ep-view-modal .view-show {
+            color: var(--p-text-muted); font-size: 0.85em;
+            text-transform: uppercase; letter-spacing: 0.06em;
+            margin-bottom: 0.2em;
+        }
+        #ep-view-modal h3 {
+            margin: 0 0 0.3em 0; font-size: 1.2em; font-weight: 600;
+            color: var(--p-text); line-height: 1.3;
+        }
+        #ep-view-modal .view-meta {
+            color: var(--p-text-muted); font-size: 0.88em;
+            margin-bottom: 0.75em; font-family: var(--p-font-mono);
+        }
+        #ep-view-modal .view-desc {
+            color: var(--p-text); line-height: 1.55; font-size: 0.95em;
+            max-height: 16em; overflow-y: auto;
+        }
+        #ep-view-modal .view-desc.empty {
+            color: var(--p-text-faint); font-style: italic;
+        }
+        #ep-view-modal .view-actions {
+            display: flex; justify-content: flex-end;
+            margin-top: 1em; padding-top: 0.9em;
+            border-top: 1px solid var(--p-border);
+        }
+        #ep-view-modal .view-close-btn {
+            background: transparent; color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            padding: 0.5em 1em; border-radius: var(--p-radius);
+            font-family: inherit; font-size: 0.9em; cursor: pointer;
+        }
+        #ep-view-modal .view-close-btn:hover { background: var(--p-surface-2); }
+        @media (max-width: 620px) {
+            #ep-view-modal .view-row { grid-template-columns: 1fr; }
+        }
+
+        /* ---------- Convert panel (deliberate selection mode) ---------- */
+        #tvsd-tx-panel {
+            display: none;
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 8px;
+            padding: 1.1em 1.3em;
+            margin-bottom: 1.2em;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+        }
+        #tvsd-tx-panel.open { display: block; }
+        #tvsd-tx-panel h2 { margin: 0 0 0.4em 0; }
+        #tvsd-tx-panel .tx-desc { color: var(--p-text-muted); font-size: 0.9em; margin: 0 0 1em 0; }
+        #tvsd-tx-panel .tx-options-row {
+            display: flex; gap: 1.2em; align-items: end; flex-wrap: wrap;
+            margin-bottom: 1em;
+        }
+        #tvsd-tx-panel .tx-options-row .field { display: flex; flex-direction: column; }
+        #tvsd-tx-panel .tx-options-row label { font-size: 0.82em; color: var(--p-text-muted); margin-bottom: 0.3em; }
+        #tvsd-tx-panel .tx-options-row select,
+        #tvsd-tx-panel .tx-options-row input { font-size: 0.95em; padding: 0.4em 0.5em; }
+        #tvsd-tx-panel .tx-eps-head {
+            display: flex; align-items: center; gap: 0.8em;
+            margin-bottom: 0.5em; flex-wrap: wrap;
+        }
+        #tvsd-tx-panel .tx-eps-head .count-chip {
+            /* AZURE de-pill: plain count */
+            font-size: 0.85em;
+            font-variant-numeric: tabular-nums;
+        }
+        #tvsd-tx-panel .tx-eps-head .small-link {
+            color: #79b8ff; cursor: pointer; font-size: 0.85em; user-select: none;
+        }
+        #tvsd-tx-panel .tx-eps-head .small-link:hover { text-decoration: underline; }
+        #tvsd-tx-panel .tx-eps-list {
+            max-height: 320px; overflow-y: auto;
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.3em 0.4em;
+            margin-bottom: 1em;
+            background: var(--p-bg-elev, var(--p-bg));
+        }
+        #tvsd-tx-panel .tx-ep-row {
+            display: flex; align-items: center; gap: 0.7em;
+            padding: 0.35em 0.55em;
+            border-bottom: 1px solid var(--p-border);
+            font-size: 0.9em;
+        }
+        #tvsd-tx-panel .tx-ep-row:last-child { border-bottom: none; }
+        #tvsd-tx-panel .tx-ep-row .tx-ep-label {
+            flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        #tvsd-tx-panel .tx-ep-row .tx-ep-num {
+            min-width: 38px; color: var(--p-text-muted);
+            font-variant-numeric: tabular-nums; font-size: 0.85em;
+        }
+        #tvsd-tx-panel .tx-ep-row.season-divider {
+            background: var(--p-surface-2, var(--p-bg-tint));
+            font-weight: 600; padding-top: 0.4em; padding-bottom: 0.4em;
+            cursor: default;
+        }
+        #tvsd-tx-panel .tx-actions {
+            display: flex; gap: 0.6em; align-items: center; flex-wrap: wrap;
+        }
+        /* ---------- macOS-style blue toggle switch (matches features.html) ---------- */
+        .krevon-toggle {
+            position: relative; display: inline-block;
+            width: 42px; height: 24px; flex: 0 0 auto;
+        }
+        .krevon-toggle input { display: none; }
+        .krevon-toggle .slider {
+            position: absolute; cursor: pointer; inset: 0;
+            background: #3a4254;
+            border-radius: 24px;
+            transition: background 0.15s;
+        }
+        .krevon-toggle .slider::before {
+            content: ""; position: absolute;
+            height: 18px; width: 18px; left: 3px; top: 3px;
+            background: #fff; border-radius: 50%;
+            transition: transform 0.15s;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.4);
+        }
+        .krevon-toggle input:checked + .slider { background: #2563eb; }
+        .krevon-toggle input:checked + .slider::before { transform: translateX(18px); }
+        .krevon-toggle.lg { width: 48px; height: 28px; }
+        .krevon-toggle.lg .slider::before { height: 22px; width: 22px; left: 3px; top: 3px; }
+        .krevon-toggle.lg input:checked + .slider::before { transform: translateX(20px); }
+        .krevon-toggle-label {
+            display: inline-flex; align-items: center; gap: 0.5em;
+            cursor: pointer; user-select: none;
+        }
+        /* ---------- Pretty checkbox (per-episode pick) ---------- */
+        .krevon-check {
+            position: relative; display: inline-flex; align-items: center;
+            flex: 0 0 auto;
+        }
+        .krevon-check input { display: none; }
+        .krevon-check .box {
+            width: 18px; height: 18px;
+            border: 1.5px solid #6b7280; border-radius: 4px;
+            background: var(--p-bg);
+            display: inline-flex; align-items: center; justify-content: center;
+            transition: background 0.1s, border-color 0.1s;
+        }
+        .krevon-check input:checked + .box {
+            background: #2563eb; border-color: #2563eb;
+        }
+        .krevon-check input:checked + .box::after {
+            content: ""; width: 5px; height: 9px;
+            border: solid white; border-width: 0 2px 2px 0;
+            transform: rotate(45deg) translate(-1px, -1px);
+        }
+        .krevon-check:hover .box { border-color: #79b8ff; }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/library_edit_modal.js"></script>
+    <script>
+        let currentTag = null;
+        let currentDetail = null;
+        // Tag metadata (Phase 8) — per-tag normal_duration_minutes.
+        // Loaded in parallel with the show detail; used by the V2
+        // scheduler (Phase 10) so the operator's expectation of "how
+        // long this show normally is" feeds bleed/cancel decisions.
+        // Null means "no row" (operator hasn't set it yet).
+        let currentTagMeta = null;
+        // Programming genres (GET .../genre-class): what the show is
+        // filed under, automatic or set by the operator, and why.
+        let currentGenre = null;
+        let TAG_META_TIERS = [30, 60, 120, 180, 240];  // §17: 15-min removed; populated from API
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const params = new URLSearchParams(location.search);
+            currentTag = params.get('tag');
+
+            const content = `
+                <div id="banner" style="display:none;"></div>
+                <div id="tvsd-body">Loading…</div>
+
+                <!-- Read-only episode view modal — shown on players
+                     when they click an episode row. Master clicks go
+                     through the shared library_edit_modal instead. -->
+                <div id="ep-view-modal" role="dialog" aria-modal="true">
+                    <div class="modal-card">
+                        <div class="view-row">
+                            <div id="ep-view-still" class="view-still">No still</div>
+                            <div>
+                                <div class="view-show" id="ep-view-show"></div>
+                                <h3 id="ep-view-title">Episode</h3>
+                                <div class="view-meta" id="ep-view-meta"></div>
+                                <div id="ep-view-desc" class="view-desc empty">No description available.</div>
+                            </div>
+                        </div>
+                        <div class="view-actions">
+                            <button type="button" class="view-close-btn" onclick="closeEpisodeViewModal()">Close</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout('TV Show', content);
+            } else {
+                document.body.innerHTML = content;
+            }
+
+            if (!currentTag) {
+                document.getElementById('tvsd-body').innerHTML =
+                    '<div class="tvsd-section">No show specified. <a href="/static/tv_shows_admin.html" style="color:var(--p-accent);">Back to TV Shows</a>.</div>';
+                return;
+            }
+
+            // Install the shared edit modal. After save/clear we just
+            // re-fetch the show detail so any field changes show up
+            // (poster, episode title, season poster, etc).
+            window.libmd.installModal({
+                onSaved:   () => loadDetail(),
+                onCleared: () => loadDetail(),
+                getBanner: () => document.getElementById('banner'),
+            });
+
+            // Episode view modal — backdrop click + Escape close.
+            const epModal = document.getElementById('ep-view-modal');
+            if (epModal) {
+                epModal.addEventListener('click', (e) => {
+                    if (e.target === epModal) closeEpisodeViewModal();
+                });
+            }
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && epModal && epModal.classList.contains('visible')) {
+                    closeEpisodeViewModal();
+                }
+            });
+
+            await loadDetail();
+        });
+
+        // "Back to TV Shows" — if the previous page was tv_shows.html
+        // (the typical flow), use history.back() so the bfcache restores
+        // the user's filter state, page offset, search term, and scroll
+        // position. Falls back to the bare URL when this page was opened
+        // from a deep link, a fresh tab, or anywhere else — that path
+        // loads tv_shows.html in its default state, which is correct.
+        function backToShows() {
+            // Return to the page the operator actually came from —
+            // history.back() rides the bfcache when it can, and the
+            // Manage grid restores its own search/sort/filters/scroll
+            // from sessionStorage when it can't. Direct entries
+            // (bookmark, audit deep-link) land on the Manage tab:
+            // this page is its editor, not the Watch hub's.
+            const ref = document.referrer || '';
+            if (ref.includes('/static/tv_shows_admin.html')
+                || ref.includes('/static/tv_shows.html')) {
+                history.back();
+                return;
+            }
+            location.href = '/static/tv_shows_admin.html';
+        }
+
+        async function loadDetail() {
+            const body = document.getElementById('tvsd-body');
+            try {
+                // Parallel fetch — show detail and tag metadata are
+                // independent (different tables, different routers);
+                // no reason to serialize. Metadata 404 is normal
+                // ("not set yet") and isn't an error to surface.
+                const [detailRes, metaRes, genreRes] = await Promise.allSettled([
+                    window.krevonApi.get(`library/tv-shows/${encodeURIComponent(currentTag)}`),
+                    fetch(`/tags/metadata/${encodeURIComponent(currentTag)}`).then(r =>
+                        r.ok ? r.json() : (r.status === 404 ? null : Promise.reject(r))
+                    ),
+                    window.krevonApi.get(`library/tv-shows/${encodeURIComponent(currentTag)}/genre-class`),
+                ]);
+                if (detailRes.status !== 'fulfilled') throw detailRes.reason;
+                currentDetail = detailRes.value;
+                currentTagMeta = metaRes.status === 'fulfilled' ? metaRes.value : null;
+                currentGenre = genreRes.status === 'fulfilled' ? genreRes.value : null;
+            } catch (e) {
+                body.innerHTML = `<div class="tvsd-section">Failed to load: ${escapeHtml(e.message || String(e))}</div>`;
+                return;
+            }
+            renderDetail();
+        }
+
+        function renderDetail() {
+            const d = currentDetail;
+            const title = d.show_title || d.derived_tag;
+            const initial = (title || '?').trim().charAt(0).toUpperCase();
+            const posterImg = d.show_poster_url
+                ? `<img src="${escapeHtml(d.show_poster_url)}" alt="${escapeHtml(title)} poster" onerror="this.parentElement.classList.add('empty'); this.remove();">`
+                : escapeHtml(initial);
+            const tmdbLink = d.tmdb_show_id
+                ? ` · <a href="https://www.themoviedb.org/tv/${d.tmdb_show_id}" target="_blank" rel="noopener">TMDB ${d.tmdb_show_id} ↗</a>`
+                : '';
+            // Phase 8: surface normal_duration in the counts row so the
+            // operator immediately sees whether this show is configured
+            // for V2 scheduling. "Not set" is intentionally loud — V2
+            // (Phase 10) will refuse to schedule tags missing this.
+            const durMin = currentTagMeta && currentTagMeta.normal_duration_minutes;
+            const durChip = durMin
+                ? ` · <span style="color:var(--p-text-muted);">slot <strong style="color:var(--p-text);">${durMin}m</strong></span>`
+                : ` · <span style="color:var(--p-warning, #ff9357);" title="Slot duration not set — the scheduler can't place this show until it is.">⚠ duration not set</span>`;
+
+            const seasonsHtml = withMissingSeasons(d).map(renderSeason).join('');
+
+            // Straggler banner — files inside this folder whose
+            // enrichment landed on a DIFFERENT TMDB show than the
+            // dominant identity. Surfaced so the operator can review
+            // and optionally declare a per-subfolder override (see
+            // backlog/library_card_collision.md). The "Set per-
+            // subfolder override" CTA opens a modal where the
+            // operator pins those rows to their correct TMDB show
+            // permanently — solves the sequence-chain folder pattern
+            // (Crusade files physically inside Babylon_5/S06).
+            const stragglerCount = d.straggler_count || 0;
+            const stragglerBanner = stragglerCount > 0
+                ? `<div class="tvsd-straggler-banner" role="status">
+                       <div>⚠ ${stragglerCount} file${stragglerCount === 1 ? '' : 's'} in this folder ${stragglerCount === 1 ? 'is' : 'are'} tagged for a different TMDB show.</div>
+                       <span class="muted">Marked with a badge in the episode list below. If this is intentional (e.g. a follow-up show shares this folder), set a per-subfolder override so future scans tag those files correctly.</span>
+                       <div style="margin-top:0.6em;"><button class="tvsd-btn krevon-master-only" id="tvsd-override-btn">Set per-subfolder override…</button></div>
+                   </div>`
+                : '';
+
+            // Attention chips: each names one thing on this page that
+            // wants a look and jumps to it.
+            const allEps = (d.seasons || []).flatMap(s => s.episodes || []);
+            const nContent = allEps.filter(e => e.content_mismatch).length;
+            const g = currentGenre;
+            const genreFlag = g && g.source !== 'override'
+                && (g.confidence === 'judgment' || g.confidence === 'review') ? g.confidence : '';
+            const attn = [];
+            if (!durMin) attn.push(['duration', 'Slot duration not set — the scheduler can\'t place this show until it is.', '⚠ slot duration not set']);
+            if (genreFlag === 'judgment') attn.push(['genre', 'The automatic genre call is a coin flip — pick one.', '▲ genre needs your call']);
+            else if (genreFlag === 'review') attn.push(['genre', 'The automatic genre call is probably right but worth a look.', '△ genre: review suggested']);
+            if (nContent) attn.push(['contentgaps', 'Episodes whose dialogue matches a different episode than their label.', `▲ ${nContent} episode${nContent === 1 ? '' : 's'} with content mismatch`]);
+            if (stragglerCount) attn.push(['stragglers', 'Files in this folder tagged for a different TMDB show.', `⚠ ${stragglerCount} file${stragglerCount === 1 ? '' : 's'} tagged for another show`]);
+            const labelOf = k => ((g && g.choices || []).find(c => c.key === k) || {}).label || k;
+            const genreChips = (g && g.buckets || []).map(k =>
+                `<span class="tvsd-chip">${escapeHtml(labelOf(k))}</span>`).join('');
+            const attnChips = attn.map(([k, t, label]) =>
+                `<span class="tvsd-chip warn krevon-master-only" data-jump="${k}" title="${escapeHtml(t)}">${escapeHtml(label)}</span>`).join('');
+
+            document.getElementById('tvsd-body').innerHTML = `
+                <a class="tvsd-back" href="/static/tv_shows_admin.html" onclick="event.preventDefault(); backToShows();">← Back to TV Shows</a>
+                <div class="tvsd-header">
+                    <div class="tvsd-poster${d.show_poster_url ? '' : ' empty'}">${posterImg}</div>
+                    <div class="tvsd-info">
+                        <h1>${escapeHtml(title)}</h1>
+                        <div class="tvsd-counts">
+                            ${d.season_count} season${d.season_count === 1 ? '' : 's'}
+                            · ${d.episode_count} episode${d.episode_count === 1 ? '' : 's'}
+                            · tag <code>${escapeHtml(d.derived_tag)}</code>${tmdbLink}${durChip}
+                        </div>
+                        ${genreChips || attnChips ? `<div class="tvsd-chips">${genreChips}${attnChips}</div>` : ''}
+                        <div class="tvsd-desc">${d.description ? escapeHtml(d.description) : '<em style="color:#6b7280;">No description set.</em>'}</div>
+                        <div class="tvsd-actions krevon-master-only">
+                            <button class="tvsd-btn" id="tvsd-refetch" title="Clear show/episode metadata and re-fetch it using the current TMDB Show ID. TMDB is the primary source; for title-matched shows the episode-title pass also consults TVmaze and TheTVDB where TMDB can't place a filename title.">Refresh metadata</button>
+                            <div class="tvsd-menu">
+                                <button class="tvsd-btn" data-menu type="button">Metadata <svg class="chev" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                                <div class="tvsd-menu-list">
+                                    <button id="tvsd-titlematch" type="button" title="For shows whose files are numbered differently than TMDB (combined premieres, air-order vs production-order): match each file's embedded episode TITLE against TMDB's episode list and preview the corrections before anything is written. File numbering never changes — only titles, overviews, air dates and stills.">Match episodes by title…</button>
+                                    <button id="tvsd-rename" type="button" title="For files named only by number (Show S01E03.mkv): append the episode title to the filename once the content verifier has DEFINITELY identified the file from its dialogue. The episode number never changes; subtitles and other sidecars are renamed with it, and transcripts, chapters, breaks and history follow the file. You review the full list before anything moves.">Write titles to filenames…</button>
+                                </div>
+                            </div>
+                            <div class="tvsd-menu">
+                                <button class="tvsd-btn" data-menu type="button">Media tools <svg class="chev" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                                <div class="tvsd-menu-list">
+                                    <button id="tvsd-tvmaze-stills" type="button" title="Fill episode stills from TVmaze for episodes that don't have one (free, no key — good for classic shows TMDB lacks stills for). Never overwrites an existing or uploaded still.">Fill stills from TVmaze</button>
+                                    <button id="tvsd-gen-stills" type="button" title="Generate a still from the video file for every episode that still has none (ffmpeg frame grab). Never overwrites an existing/uploaded/provider still.">Generate stills from video</button>
+                                    <button id="tvsd-fetch-subs" type="button" title="Fetch subtitles from OpenSubtitles for every episode that has none (sidecar or embedded). Matched by file hash + show id; saved as a sidecar named to match the video. Needs OpenSubtitles set up and enabled on the API Keys page.">Fetch missing subtitles</button>
+                                    <div class="tvsd-menu-credit">Subtitles provided by <a href="https://opensubtitles.com" target="_blank" rel="noopener">OpenSubtitles.com</a></div>
+                                    <button id="tvsd-tx-open" type="button">Convert episodes…</button>
+                                </div>
+                            </div>
+                            <button class="tvsd-btn danger" id="tvsd-remove" type="button" title="Move every episode of this show to .Trash: out of the library, its sequences and schedules. Each file can be restored from Library Admin until .Trash is emptied.">Remove show…</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tvsd-section tvsd-edit-form krevon-master-only" id="tvsd-edit-form">
+                    <div class="tvsd-form-grid">
+                        <div>
+                            <h3>Details</h3>
+                            <div class="field">
+                                <label for="tvsd-show-title">Show title</label>
+                                <input type="text" id="tvsd-show-title" value="${escapeHtml(d.show_title || '')}" placeholder="Show title">
+                            </div>
+                            <div class="field">
+                                <label for="tvsd-show-tmdb">TMDB show ID</label>
+                                <input type="text" id="tvsd-show-tmdb" value="${escapeHtml(d.tmdb_show_id || '')}" placeholder="e.g. 1437">
+                                <div class="hint">Changing it re-fetches every episode from the new TMDB record on save.</div>
+                            </div>
+                            <div class="field">
+                                <label for="tvsd-show-desc">Description</label>
+                                <textarea id="tvsd-show-desc" placeholder="Show overview / description">${escapeHtml(d.description || '')}</textarea>
+                            </div>
+                            <div class="field">
+                                <label>Poster
+                                    <span class="small-link" id="tvsd-poster-change" style="margin-left:0.4em;">${d.show_poster_url ? 'Change…' : 'Set…'}</span></label>
+                                <input type="text" id="tvsd-show-poster" value="${escapeHtml(d.show_poster_url || '')}" placeholder="https://image.tmdb.org/..." style="display:none;">
+                                <div class="hint" id="tvsd-poster-now">${d.show_poster_url ? 'Shown at the top of the page.' : 'No poster — Refresh metadata usually finds one.'}</div>
+                            </div>
+                        </div>
+                        <div>
+                            <h3>Scheduling</h3>
+                            <div class="field">
+                                <label for="tvsd-show-duration">Normal slot duration</label>
+                                <select id="tvsd-show-duration">${renderDurationOptions(durMin)}</select>
+                                <div class="hint">${(currentTagMeta && /^auto:/.test(currentTagMeta.notes || ''))
+                                    ? `Set automatically — ${escapeHtml(currentTagMeta.notes.replace(/^auto:\s*/, ''))}. Change it if this show belongs in a different slot.`
+                                    : 'The slot length this show usually fits.'}</div>
+                            </div>
+                            <div class="field" id="tvsd-genre-field">
+                                <label>Genres</label>
+                                <div id="tvsd-genre-class"></div>
+                                <div class="hint">Drives genre slots and the TV's browse rails. Your pick wins and is saved to the folder's tvshow.nfo.</div>
+                            </div>
+                            <div class="field">
+                                <label for="tvsd-title-mode">Episode title mode</label>
+                                <select id="tvsd-title-mode">
+                                    <option value="auto">Automatic (number matching)</option>
+                                    <option value="title">Title-matched (re-applies on refresh)</option>
+                                    <option value="filename">Filenames locked (files are truth)</option>
+                                    <option value="numbers">Numbering trusted (audit dismissed)</option>
+                                </select>
+                                <div class="hint" title="Automatic matches S/E numbers against TMDB. Title-matched re-applies the filename-title alignment after every refresh. Filenames locked: your filenames win and disagreeing provider metadata is dropped. Numbering trusted: the episode-title audit ignores this show.">How episode titles are matched to TMDB. Hover for details.</div>
+                            </div>
+                        </div>
+                        <div>
+                            <h3>Playback</h3>
+                            <div class="field">
+                                <label for="tvsd-show-audio">Preferred audio language</label>
+                                <select id="tvsd-show-audio">${renderAudioLangOptions(d.preferred_audio_lang || '')}</select>
+                                <div class="hint">Which track plays on multi-audio files (sub/dub).</div>
+                            </div>
+                            <div class="field">
+                                <label for="tvsd-show-subs">Default subtitles</label>
+                                <select id="tvsd-show-subs">${renderSubtitleLangOptions(d.preferred_subtitle_lang || '')}</select>
+                                <div class="hint">Pick a language to turn subtitles on by default for this show.</div>
+                            </div>
+                            <div class="field">
+                                <label class="krevon-toggle-label">
+                                    <span class="krevon-toggle lg">
+                                        <input type="checkbox" id="tvsd-at-end">
+                                        <span class="slider"></span>
+                                    </span>
+                                    <span>Commercials at the end</span>
+                                </label>
+                                <div class="hint">Plays straight through on every station — no mid-show breaks; the whole commercial pod airs at the end of its block. For shows made without act breaks (HBO-style). Takes effect on the next schedule regeneration.</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button class="tvsd-btn primary" id="tvsd-save">Save changes</button>
+                        <button class="tvsd-btn" id="tvsd-cancel" title="Put the form back the way it was">Revert</button>
+                        <span class="dirty-note" id="tvsd-dirty" style="display:none;">Unsaved changes</span>
+                        <span style="color:var(--p-text-muted);font-size:0.82em;margin-left:auto;">
+                            Show fields apply to all ${d.episode_count} episode rows.
+                        </span>
+                    </div>
+                </div>
+
+                <div id="tvsd-tx-panel" class="krevon-master-only" aria-hidden="true">
+                    <h2>Convert episodes</h2>
+                    <p class="tx-desc">
+                        Re-encode this show's episodes to a streaming-friendly container.
+                        Use this on shows that stutter during streaming playback (most often old DivX / Xvid AVIs).
+                        With <strong>Replace original</strong> on, each completed conversion swaps in-place
+                        — same library UUID, metadata, chapter markers preserved — and the source moves to a
+                        timestamped quarantine folder.
+                    </p>
+                    <div class="tx-options-row">
+                        <div class="field" style="flex:0 0 130px;">
+                            <label for="tvsd-tx-format">Format</label>
+                            <select id="tvsd-tx-format" class="tvsd-input">
+                                <option value="mkv" selected>MKV</option>
+                                <option value="mp4">MP4</option>
+                            </select>
+                        </div>
+                        <div class="field" style="flex:0 0 200px;">
+                            <label for="tvsd-tx-cpu">CPU usage</label>
+                            <select id="tvsd-tx-cpu" class="tvsd-input">
+                                <option value="low">Low (≈25% peak)</option>
+                                <option value="medium" selected>Medium (≈50% peak)</option>
+                                <option value="high">High (no cap)</option>
+                            </select>
+                        </div>
+                        <div class="field" style="flex:1; min-width:240px;">
+                            <label class="krevon-toggle-label">
+                                <span class="krevon-toggle">
+                                    <input type="checkbox" id="tvsd-tx-swap">
+                                    <span class="slider"></span>
+                                </span>
+                                <span>Replace original after conversion (quarantine source)</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="tx-eps-head">
+                        <span class="count-chip" id="tvsd-tx-count">0 of 0 selected</span>
+                        <span class="small-link" id="tvsd-tx-select-all">Select all</span>
+                        <span class="small-link" id="tvsd-tx-clear">Clear</span>
+                    </div>
+                    <div id="tvsd-tx-ep-list" class="tx-eps-list"></div>
+
+                    <div class="tx-actions">
+                        <button class="tvsd-btn primary" id="tvsd-tx-start">Start conversion</button>
+                        <button class="tvsd-btn" id="tvsd-tx-close" type="button">Cancel</button>
+                        <span id="tvsd-tx-feedback" style="font-size:0.86em; margin-left:0.4em;"></span>
+                    </div>
+                </div>
+
+                <div class="tvsd-section" id="tvsd-episodes">
+                    <div class="tvsd-eps-head">
+                        <h2 style="margin:0 0 0.75em 0; font-size:1.05em;">Episodes</h2>
+                        ${(d.seasons || []).length > 1 ? `<span class="small-link" id="tvsd-expand-all">Expand all</span>
+                        <span class="small-link" id="tvsd-collapse-all">Collapse all</span>` : ''}
+                    </div>
+                    ${stragglerBanner}
+                    ${seasonsHtml || '<em style="color:#6b7280;">No episodes scanned.</em>'}
+                </div>
+            `;
+
+            wireMenus();
+            wireShowForm();
+            document.querySelectorAll('[data-jump]').forEach(el =>
+                el.addEventListener('click', () => jumpTo(el.getAttribute('data-jump'))));
+            const expandAll = document.getElementById('tvsd-expand-all');
+            if (expandAll) expandAll.addEventListener('click', () =>
+                document.querySelectorAll('.tvsd-season').forEach(x => { x.open = true; }));
+            const collapseAll = document.getElementById('tvsd-collapse-all');
+            if (collapseAll) collapseAll.addEventListener('click', () =>
+                document.querySelectorAll('.tvsd-season').forEach(x => { x.open = false; }));
+            const refetchBtn = document.getElementById('tvsd-refetch');
+            if (refetchBtn) refetchBtn.addEventListener('click', refetchFromTmdb);
+            const titleMatchBtn = document.getElementById('tvsd-titlematch');
+            if (titleMatchBtn) titleMatchBtn.addEventListener('click', titleMatchFlow);
+            const renameBtn = document.getElementById('tvsd-rename');
+            if (renameBtn) renameBtn.addEventListener('click', renameFlow);
+            // Deep link from the needs-attention grid (?open=…): land
+            // on the flagged thing. One-shot per page load.
+            try {
+                const openParam = new URLSearchParams(location.search).get('open');
+                if (openParam && !window._deepLinked) {
+                    window._deepLinked = true;
+                    setTimeout(() => jumpTo(openParam), 200);
+                }
+            } catch (e) { /* no-op */ }
+            const tvmazeBtn = document.getElementById('tvsd-tvmaze-stills');
+            if (tvmazeBtn) tvmazeBtn.addEventListener('click', fillStillsFromTvmaze);
+            const genBtn = document.getElementById('tvsd-gen-stills');
+            if (genBtn) genBtn.addEventListener('click', generateStillsFromVideo);
+            const subsBtn = document.getElementById('tvsd-fetch-subs');
+            if (subsBtn) subsBtn.addEventListener('click', fetchMissingSubtitles);
+            const overrideBtn = document.getElementById('tvsd-override-btn');
+            if (overrideBtn) overrideBtn.addEventListener('click', openOverrideModal);
+            const removeBtn = document.getElementById('tvsd-remove');
+            if (removeBtn) removeBtn.addEventListener('click', removeShowFlow);
+
+            renderGenreClass();
+            snapshotShowForm();
+
+            // Click an episode row → either the full edit modal (on
+            // master) or a read-only info popup (on players). The role
+            // class gets set on <body> by applyHeadlessNavTweaks before
+            // this renders.
+            const isPlayer = document.body.classList.contains('krevon-role-player');
+            document.querySelectorAll('.tvsd-eptable tbody tr').forEach(tr => {
+                tr.addEventListener('click', () => {
+                    const realpath = tr.getAttribute('data-realpath');
+                    if (!realpath) return;
+                    if (isPlayer) {
+                        openEpisodeViewModal(realpath);
+                    } else {
+                        // Full edit modal IN PLACE — no navigation, so
+                        // a multi-edit pass through a season is fast.
+                        window.libmd.openByRealpath(realpath);
+                    }
+                });
+            });
+
+            // Wire the Convert section (master-only; on players the
+            // krevon-master-only class hides the whole panel).
+            if (!isPlayer) wireConvertSection();
+        }
+
+        // -------------------------------------------------------------
+        // Convert panel — deliberate selection mode for batch transcode
+        //
+        // The panel is hidden by default. Operator clicks "Convert
+        // episodes…" in the actions row to open it. Episode pickers
+        // live INSIDE the panel — the episode table below stays clean.
+        // Only the inline status pips on the episode list itself
+        // appear while jobs are actually queued / running.
+        // -------------------------------------------------------------
+
+        let _txPollTimer = null;
+
+        function wireConvertSection() {
+            const openBtn = document.getElementById('tvsd-tx-open');
+            if (!openBtn) return;
+
+            openBtn.addEventListener('click', openConvertPanel);
+            document.getElementById('tvsd-tx-close').addEventListener('click', closeConvertPanel);
+            document.getElementById('tvsd-tx-start').addEventListener('click', startConversion);
+
+            document.getElementById('tvsd-tx-select-all').addEventListener('click', () => {
+                document.querySelectorAll('.tx-ep-row input[type="checkbox"]').forEach(c => c.checked = true);
+                updateSelectedCount();
+            });
+            document.getElementById('tvsd-tx-clear').addEventListener('click', () => {
+                document.querySelectorAll('.tx-ep-row input[type="checkbox"]').forEach(c => c.checked = false);
+                updateSelectedCount();
+            });
+
+            refreshTranscodeStatuses();
+        }
+
+        function openConvertPanel() {
+            const panel = document.getElementById('tvsd-tx-panel');
+            if (!panel || !currentDetail) return;
+            panel.classList.add('open');
+            panel.setAttribute('aria-hidden', 'false');
+            renderConvertEpisodeList();
+            // Scroll the panel into view so the operator sees the
+            // selection list immediately after clicking.
+            panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function closeConvertPanel() {
+            const panel = document.getElementById('tvsd-tx-panel');
+            if (!panel) return;
+            panel.classList.remove('open');
+            panel.setAttribute('aria-hidden', 'true');
+            const fb = document.getElementById('tvsd-tx-feedback');
+            if (fb) fb.textContent = '';
+        }
+
+        function renderConvertEpisodeList() {
+            const list = document.getElementById('tvsd-tx-ep-list');
+            if (!list) return;
+            const parts = [];
+            for (const s of (currentDetail.seasons || [])) {
+                const sn = s.season_number;
+                const label = (sn === -1 || sn == null) ? 'Unsorted' : `Season ${sn}`;
+                parts.push(`<div class="tx-ep-row season-divider">${escapeHtml(label)}</div>`);
+                for (const e of (s.episodes || [])) {
+                    const epLabel = e.episode_title || e.title || `(${e.episode_number != null ? 'E' + String(e.episode_number).padStart(2, '0') : 'untitled'})`;
+                    const epNum = e.episode_number != null ? `E${String(e.episode_number).padStart(2, '0')}` : '—';
+                    const rp = escapeHtml(e.realpath || '');
+                    parts.push(`
+                        <label class="tx-ep-row">
+                            <span class="krevon-check">
+                                <input type="checkbox" data-realpath="${rp}" checked>
+                                <span class="box"></span>
+                            </span>
+                            <span class="tx-ep-num">${escapeHtml(epNum)}</span>
+                            <span class="tx-ep-label" title="${escapeHtml(e.realpath || '')}">${escapeHtml(epLabel)}</span>
+                        </label>
+                    `);
+                }
+            }
+            list.innerHTML = parts.join('');
+            list.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+                cb.addEventListener('change', updateSelectedCount);
+            });
+            updateSelectedCount();
+        }
+
+        function updateSelectedCount() {
+            const all = document.querySelectorAll('.tx-ep-row input[type="checkbox"]');
+            const checked = document.querySelectorAll('.tx-ep-row input[type="checkbox"]:checked');
+            const chip = document.getElementById('tvsd-tx-count');
+            if (chip) chip.textContent = `${checked.length} of ${all.length} selected`;
+            const btn = document.getElementById('tvsd-tx-start');
+            if (btn) btn.disabled = checked.length === 0;
+        }
+
+        function _cpuToOpts(level) {
+            if (level === 'low')  return { threads: 2, preset: 'slower', nice_level: 19 };
+            if (level === 'high') return { threads: 0, preset: 'medium', nice_level: 0 };
+            return { threads: 4, preset: 'medium', nice_level: 19 };
+        }
+
+        async function startConversion() {
+            const fb = document.getElementById('tvsd-tx-feedback');
+            const paths = Array.from(
+                document.querySelectorAll('.tx-ep-row input[type="checkbox"]:checked')
+            ).map(c => c.getAttribute('data-realpath')).filter(Boolean);
+            if (!paths.length) {
+                fb.style.color = '#f0bdbd';
+                fb.textContent = 'Nothing selected.';
+                return;
+            }
+            if (paths.length > 500) {
+                fb.style.color = '#f0bdbd';
+                fb.textContent = `Batch size cap is 500 (${paths.length} selected).`;
+                return;
+            }
+
+            const fmt  = document.getElementById('tvsd-tx-format').value;
+            const cpu  = document.getElementById('tvsd-tx-cpu').value;
+            const swap = document.getElementById('tvsd-tx-swap').checked;
+            const opts = _cpuToOpts(cpu);
+
+            if (!confirm(
+                `Queue ${paths.length} episode${paths.length === 1 ? '' : 's'} for conversion${swap ? ' AND replace the originals' : ''}?`
+            )) return;
+
+            fb.style.color = 'var(--p-text-muted)';
+            fb.textContent = `Enqueuing ${paths.length}…`;
+            try {
+                const qs = new URLSearchParams({
+                    target_format: fmt,
+                    video_codec: 'libx264',
+                    audio_codec: 'aac',
+                    crf: '20',
+                    preset: opts.preset,
+                }).toString();
+                const r = await window.krevonApi.post(
+                    `admin/transcode/jobs/batch?${qs}`,
+                    {
+                        src_paths: paths,
+                        threads: opts.threads,
+                        nice_level: opts.nice_level,
+                        swap_after_done: !!swap,
+                    },
+                );
+                fb.style.color = '#b6e8c2';
+                fb.textContent = `Enqueued ${r.enqueued_count}${r.skipped_count ? `, skipped ${r.skipped_count} already in queue` : ''}.`;
+                refreshTranscodeStatuses();
+                // Close the panel automatically — operator sees status
+                // pips on the episode list below; no point keeping
+                // the picker open.
+                setTimeout(closeConvertPanel, 1500);
+            } catch (e) {
+                const msg = (e && e.detail) ? e.detail : (e && e.message) || String(e);
+                fb.style.color = '#f0bdbd';
+                fb.textContent = `Failed: ${msg}`;
+            }
+        }
+
+        async function refreshTranscodeStatuses() {
+            if (_txPollTimer) { clearTimeout(_txPollTimer); _txPollTimer = null; }
+            const allSpans = document.querySelectorAll('.ep-tx-status');
+            if (!allSpans.length) return;
+            const pathSet = new Set(Array.from(allSpans).map(s => s.getAttribute('data-realpath')));
+            try {
+                const r = await window.krevonApi.get('admin/transcode/jobs?state=queued,running&limit=500');
+                const jobs = (r && r.jobs) || [];
+                const byPath = new Map();
+                for (const j of jobs) {
+                    if (pathSet.has(j.src_path)) byPath.set(j.src_path, j);
+                }
+                let anyActive = false;
+                for (const span of allSpans) {
+                    const p = span.getAttribute('data-realpath');
+                    const j = byPath.get(p);
+                    if (j) {
+                        anyActive = true;
+                        const pct = (j.progress_pct || 0).toFixed(1);
+                        if (j.state === 'running') {
+                            span.innerHTML = `<span style="color:#bfe3ff;">⇄ ${pct}%</span>`;
+                        } else {
+                            span.innerHTML = `<span style="color:var(--p-text-muted);">⌛ queued</span>`;
+                        }
+                    } else {
+                        span.innerHTML = '';
+                    }
+                }
+                _txPollTimer = setTimeout(refreshTranscodeStatuses,
+                                          anyActive ? 4000 : 20000);
+            } catch (e) {
+                _txPollTimer = setTimeout(refreshTranscodeStatuses, 20000);
+            }
+        }
+
+        // ---- Read-only episode view modal (players only) ----
+        //
+        // Players don't have the library edit modal's controls, so
+        // clicking an episode opens this simpler popup with title,
+        // show/season/episode, air date, still image, and overview.
+        // Data is pulled from the already-loaded currentDetail so no
+        // extra fetch is needed.
+        function openEpisodeViewModal(realpath) {
+            if (!currentDetail) return;
+            let ep = null;
+            for (const s of (currentDetail.seasons || [])) {
+                for (const e of (s.episodes || [])) {
+                    if (e.realpath === realpath) { ep = e; break; }
+                }
+                if (ep) break;
+            }
+            if (!ep) return;
+
+            const modal = document.getElementById('ep-view-modal');
+            const stillUrl = ep.episode_still_path
+                ? (ep.episode_still_path.startsWith('http') || ep.episode_still_path.startsWith('/library/')
+                    ? ep.episode_still_path
+                    : `https://image.tmdb.org/t/p/w500${ep.episode_still_path}`)
+                : '';
+            const stillBox = document.getElementById('ep-view-still');
+            if (stillUrl) {
+                stillBox.style.backgroundImage = `url("${stillUrl.replace(/"/g, '%22')}")`;
+                stillBox.textContent = '';
+            } else {
+                stillBox.style.backgroundImage = '';
+                stillBox.textContent = 'No still';
+            }
+            const sn = ep.season_number;
+            const en = ep.episode_number;
+            const label = (sn != null && en != null)
+                ? `S${String(sn).padStart(2,'0')}E${String(en).padStart(2,'0')}`
+                : '';
+            document.getElementById('ep-view-show').textContent = ep.show_title || currentDetail.show_title || '';
+            document.getElementById('ep-view-title').textContent = ep.episode_title || ep.title || label || 'Episode';
+            document.getElementById('ep-view-meta').textContent =
+                [label, ep.episode_air_date].filter(Boolean).join(' · ');
+            const descEl = document.getElementById('ep-view-desc');
+            if (ep.episode_overview) {
+                descEl.textContent = ep.episode_overview;
+                descEl.classList.remove('empty');
+            } else {
+                descEl.textContent = 'No description available.';
+                descEl.classList.add('empty');
+            }
+            modal.classList.add('visible');
+        }
+        function closeEpisodeViewModal() {
+            document.getElementById('ep-view-modal').classList.remove('visible');
+        }
+
+        // A season the library has nothing of except via a pin (rare)
+        // still gets a group so its missing episodes show.
+        function withMissingSeasons(d) {
+            const list = (d.seasons || []).slice();
+            const have = new Set(list.map(s => s.season_number));
+            for (const k of Object.keys(d.missing || {})) {
+                const sn = parseInt(k, 10);
+                if (!have.has(sn)) list.push({ season_number: sn, episodes: [], episode_count: 0 });
+            }
+            return list.sort((a, b) => (a.season_number ?? 1e9) - (b.season_number ?? 1e9));
+        }
+
+        function renderMissingRow(m) {
+            const tip = `TMDB lists this episode but no file in the library covers it — one to source. ${m.overview || ''}`.trim();
+            return `
+                <tr class="ep-missing" title="${escapeHtml(tip)}">
+                    <td class="ep-num">E${String(m.episode).padStart(2, '0')}</td>
+                    <td class="ep-still"></td>
+                    <td class="ep-title"><span class="missing-tag">Missing</span>${escapeHtml(m.name || '')}</td>
+                    <td class="ep-air">${escapeHtml(m.air_date || '')}</td>
+                    <td></td>
+                </tr>`;
+        }
+
+        function renderSeason(season) {
+            const sn = season.season_number;
+            const label = sn === -1 || sn === null ? 'Unsorted' : `Season ${sn}`;
+            const sPoster = season.season_poster_url
+                ? `<img src="${escapeHtml(season.season_poster_url)}" alt="" class="season-poster">`
+                : '';
+            const missing = ((currentDetail.missing || {})[String(sn)] || []);
+            // Real and missing episodes interleaved by number, so a gap
+            // sits exactly where the episode would be.
+            const eps = [
+                ...(season.episodes || []).map((e, i) => ({ n: e.episode_number ?? 1e9, i, html: renderEpisodeRow(e) })),
+                ...missing.map((m, i) => ({ n: m.episode, i: 1e6 + i, html: renderMissingRow(m) })),
+            ].sort((a, b) => (a.n - b.n) || (a.i - b.i)).map(r => r.html).join('');
+            // Collapsed by default on long shows, except seasons holding
+            // an episode that needs a decision (the header says how many)
+            // or a missing one.
+            const flagged = (season.episodes || []).filter(e =>
+                e.content_mismatch || e.mismatched_show).length;
+            const open = (currentDetail.seasons || []).length <= 3 || flagged > 0 || missing.length > 0;
+            return `
+                <details class="tvsd-season"${open ? ' open' : ''}>
+                    <summary class="tvsd-season-header">
+                        ${sPoster}
+                        <h3>${escapeHtml(label)}</h3>
+                        ${flagged ? `<span class="flags">▲ ${flagged} to check</span>` : ''}
+                        ${missing.length ? `<span class="missing-count" title="TMDB lists these; no file covers them">${missing.length} missing</span>` : ''}
+                        <span class="meta">${season.episode_count} episode${season.episode_count === 1 ? '' : 's'}</span>
+                    </summary>
+                    <table class="tvsd-eptable">
+                        <thead><tr>
+                            <th class="ep-num">Ep</th>
+                            <th class="ep-still"></th>
+                            <th>Title</th>
+                            <th class="ep-air">Air date</th>
+                            <th style="width:3.5em; text-align:center;" title="Subtitle sidecar present">Subs</th>
+                        </tr></thead>
+                        <tbody>${eps}</tbody>
+                    </table>
+                </details>
+            `;
+        }
+
+        function renderEpisodeRow(ep) {
+            const stillUrl = ep.episode_still_path
+                ? (ep.episode_still_path.startsWith('http') || ep.episode_still_path.startsWith('/library/')
+                    ? ep.episode_still_path
+                    : `https://image.tmdb.org/t/p/w300${ep.episode_still_path}`)
+                : '';
+            const still = stillUrl ? `<img src="${escapeHtml(stillUrl)}" alt="" loading="lazy">` : '';
+            const epNum = ep.episode_number != null ? `E${String(ep.episode_number).padStart(2, '0')}` : '—';
+            const epTitle = ep.episode_title || ep.title || '(untitled)';
+            const air = ep.episode_air_date || '';
+            // Mismatched-show badge: this file's row has tmdb_show_id
+            // for a different show than the dominant one for this
+            // folder. UI marks it so operators can spot + retag
+            // without it silently bleeding into the show's poster
+            // and counts.
+            const mismatchBadge = ep.mismatched_show
+                ? `<span class="ep-mismatch-badge" title="Tagged as a different TMDB show — likely a stale auto-enrichment. Click to view / fix.">⚠ ${escapeHtml(ep.show_title || 'wrong show')}</span>`
+                : '';
+            // Enrichment-gap badge — the needs-attention count's
+            // per-episode answer (2026-09-28: it should be clear
+            // what to look at). Two causes, two remedies, spelled
+            // out in the tooltip. Filename-locked shows suppress the
+            // no-overview case (their nulls are deliberate).
+            let enrichBadge = '';
+            if (!ep.tmdb_show_id) {
+                enrichBadge = `<span style="color:var(--p-warning,#ff9357); font-size:0.85em;" title="No TMDB match for this episode — the number doesn't exist in TMDB's listing for this show. Fix: 'Match episodes by title…' if the numbering differs, correct the show's TMDB ID, or edit the episode manually and Accept the gap on the shows page.">▲ no TMDB match</span>`;
+            } else if ((ep.episode_overview == null || ep.episode_overview === '')
+                       && (currentDetail.episode_match_mode !== 'filename')) {
+                enrichBadge = `<span style="color:var(--p-warning,#ff9357); font-size:0.85em;" title="Matched, but TMDB has no overview text for this episode (common for specials and split two-parters). Fix: click the row and write one, wait for the provider-summary backfill, or Accept the gap on the shows page.">▲ no overview</span>`;
+            }
+            let chapterBadge = '';
+            if (ep.chapter_state === 'empty') {
+                chapterBadge = `<span style="color:var(--p-text-faint); font-size:0.85em;" title="Chapter scan ran and found no usable cut points — an honest result for shows without fade-to-blacks. Breaks fall back to synthetic splits (scheduled mode) or pod-after-show (natural mode). Fix: none needed usually; a force re-derive from the library admin re-runs detection after threshold tuning. Accept on the shows page if this is just how the show is.">○ no chapters found</span>`;
+            } else if (ep.chapter_state === null || ep.chapter_state === undefined) {
+                chapterBadge = `<span style="color:var(--p-warning,#ff9357); font-size:0.85em;" title="Never chapter-scanned — the background detection pass hasn't reached this file yet. It will; no action needed unless it persists for days.">▲ awaiting chapter scan</span>`;
+            }
+            // Content-verify badge: the transcript names another
+            // episode's guest characters. Names the episode it matched,
+            // shows the evidence, and offers the one-click adopt.
+            let contentBadge = '';
+            if (ep.content_mismatch) {
+                const cm = ep.content_mismatch;
+                const heard = (cm.best_hits || []).join(', ');
+                const own = (cm.claimed_hits || []).length
+                    ? `Names from the labeled episode: ${(cm.claimed_hits || []).join(', ')}.`
+                    : 'None of the labeled episode\'s names were heard.';
+                const tip = `The dialogue matches E${String(cm.best_episode).padStart(2, '0')} "${cm.best_title}" — heard: ${heard}. ${own} Click to relabel this file as that episode (title, overview, air date, still; the file itself is untouched). Or click “it's right” if you've checked and the label is correct.`;
+                contentBadge = `<span class="ep-content-badge krevon-master-only" data-content-apply="${escapeHtml(ep.realpath)}" style="color:var(--p-warning,#ff9357); font-size:0.85em; cursor:pointer;" title="${escapeHtml(tip)}">▲ content says E${String(cm.best_episode).padStart(2, '0')} "${escapeHtml(cm.best_title)}"</span>`
+                    + ` <span class="ep-content-badge krevon-master-only" data-content-confirm="${escapeHtml(ep.realpath)}" style="color:var(--p-text-muted); font-size:0.85em; cursor:pointer; text-decoration:underline dotted;" title="You've checked it: this file is the episode it's labeled. The flag goes away (until the title changes).">✓ it's right</span>`;
+            }
+            // Identity pin: this title-less file is held to a TMDB
+            // episode other than its file number, surviving refreshes.
+            let pinBadge = '';
+            if (ep.pinned_episode) {
+                const pe = ep.pinned_episode;
+                const why = { content: 'relabeled from its dialogue', backfill: 'remapped before pins existed', title: "matched by the title in its filename" }[pe.source] || pe.source;
+                pinBadge = `<span class="krevon-master-only" data-unpin="${escapeHtml(ep.realpath)}" style="color:var(--p-text-faint); font-size:0.85em; cursor:pointer;" title="Pinned to TMDB S${String(pe.season).padStart(2, '0')}E${String(pe.episode).padStart(2, '0')} (${escapeHtml(why)}). Refresh Metadata keeps this label instead of re-matching by the file's number. Click to release the pin.">📌</span>`;
+            }
+            const rowCls = ep.mismatched_show ? ' class="row-mismatched"' : '';
+            // Inline status pip — only populated while a job is
+            // actually queued or running for this file. Empty by
+            // default; the table stays clean unless something IS
+            // happening. Per-row selection lives in the Convert panel
+            // (opened deliberately) rather than as ambient UI noise.
+            const txStatus = `<span class="ep-tx-status krevon-master-only"
+                                    data-realpath="${escapeHtml(ep.realpath)}"
+                                    style="margin-left:0.5em; font-size:0.8em;"></span>`;
+            return `
+                <tr data-realpath="${escapeHtml(ep.realpath)}"${rowCls} data-missing-still="${ep.episode_still_path ? 0 : 1}" data-missing-sub="${ep.has_sub ? 0 : 1}">
+                    <td class="ep-num">${escapeHtml(epNum)}</td>
+                    <td class="ep-still">${still}</td>
+                    <td class="ep-title">${escapeHtml(epTitle)} ${mismatchBadge}${enrichBadge}${chapterBadge}${contentBadge}${pinBadge}${txStatus}</td>
+                    <td class="ep-air">${escapeHtml(air)}</td>
+                    <td style="text-align:center;">${ep.has_sub
+                        ? '<span title="Has a subtitle sidecar" style="color:#5ad17a; font-weight:700;">CC</span>'
+                        : '<span title="No subtitle sidecar" style="color:#6b7280;">—</span>'}</td>
+                </tr>
+            `;
+        }
+
+        // Build the duration <option> list from the locked tier set.
+        // "" = no row (let server default to "not set"). "delete" is
+        // a sentinel that triggers a DELETE on save so operators can
+        // unset a previously-set value back to "missing".
+        function renderDurationOptions(currentVal) {
+            const opts = [
+                `<option value=""${!currentVal ? ' selected' : ''}>— Not set —</option>`,
+            ];
+            for (const min of TAG_META_TIERS) {
+                const sel = (currentVal === min) ? ' selected' : '';
+                opts.push(`<option value="${min}"${sel}>${min} min</option>`);
+            }
+            if (currentVal) {
+                opts.push(`<option value="delete">— Clear (mark not set) —</option>`);
+            }
+            return opts.join('');
+        }
+
+        // Preferred audio language options. Value is the ISO-639 code
+        // stored in preferred_audio_lang; '' = use the file's default
+        // track. Honored by the in-browser player + the TV apps.
+        function renderAudioLangOptions(currentVal) {
+            const cur = (currentVal || '').toLowerCase();
+            const choices = [
+                ['', 'Default (file’s default track)'],
+                ['eng', 'English'],
+                ['jpn', 'Japanese'],
+                ['spa', 'Spanish'],
+                ['fra', 'French'],
+            ];
+            return choices.map(([v, label]) =>
+                `<option value="${v}"${cur === v ? ' selected' : ''}>${label}</option>`
+            ).join('');
+        }
+
+        // Default-subtitle options. '' = subtitles off by default (the
+        // historical behavior). Any language = that show turns subs ON
+        // in that language by default (honored by the in-browser player
+        // + the TV apps); the remote can still cycle/disable per-view.
+        function renderSubtitleLangOptions(currentVal) {
+            const cur = (currentVal || '').toLowerCase();
+            const choices = [
+                ['', 'Off (no subtitles by default)'],
+                ['eng', 'English'],
+                ['jpn', 'Japanese'],
+                ['spa', 'Spanish'],
+                ['fra', 'French'],
+            ];
+            return choices.map(([v, label]) =>
+                `<option value="${v}"${cur === v ? ' selected' : ''}>${label}</option>`
+            ).join('');
+        }
+
+        // Action menus (Metadata ▾ / Media tools ▾). One open at a
+        // time; a click anywhere else, or on an item, closes it.
+        function wireMenus() {
+            document.querySelectorAll('.tvsd-menu').forEach(m => {
+                m.querySelector('[data-menu]').addEventListener('click', (ev) => {
+                    ev.stopPropagation();
+                    const was = m.classList.contains('open');
+                    document.querySelectorAll('.tvsd-menu.open').forEach(x => x.classList.remove('open'));
+                    if (!was) m.classList.add('open');
+                });
+                m.querySelectorAll('.tvsd-menu-list button').forEach(b =>
+                    b.addEventListener('click', () => m.classList.remove('open')));
+            });
+        }
+        document.addEventListener('click', (ev) => {
+            if (!ev.target.closest || !ev.target.closest('.tvsd-menu')) {
+                document.querySelectorAll('.tvsd-menu.open').forEach(x => x.classList.remove('open'));
+            }
+        });
+
+        // Show settings form. Always open; "Unsaved changes" appears
+        // once any field differs from what was loaded, and Revert puts
+        // it back. FORM_AT_RENDER is that loaded state.
+        const FORM_FIELDS = ['tvsd-show-title', 'tvsd-show-tmdb', 'tvsd-show-desc',
+            'tvsd-show-poster', 'tvsd-show-duration', 'tvsd-title-mode',
+            'tvsd-show-audio', 'tvsd-show-subs'];
+        let FORM_AT_RENDER = null;
+        function formState() {
+            const st = {};
+            for (const id of FORM_FIELDS) {
+                const el = document.getElementById(id);
+                if (el) st[id] = el.value;
+            }
+            st.genres = [...GENRE_PICKED].sort().join(',');
+            const atEnd = document.getElementById('tvsd-at-end');
+            st.at_end = atEnd ? String(atEnd.checked) : '';
+            return st;
+        }
+        function snapshotShowForm() {
+            FORM_AT_RENDER = formState();
+            updateDirty();
+        }
+        function formChanged(key) {
+            return FORM_AT_RENDER && formState()[key] !== FORM_AT_RENDER[key];
+        }
+        function updateDirty() {
+            const note = document.getElementById('tvsd-dirty');
+            if (!note || !FORM_AT_RENDER) return;
+            const now = formState();
+            const dirty = Object.keys(now).some(k => now[k] !== FORM_AT_RENDER[k]);
+            note.style.display = dirty ? '' : 'none';
+        }
+        function wireShowForm() {
+            const form = document.getElementById('tvsd-edit-form');
+            if (!form) return;
+            const modeSel = document.getElementById('tvsd-title-mode');
+            if (modeSel) modeSel.value = currentDetail.episode_match_mode || 'auto';
+            const atEndBox = document.getElementById('tvsd-at-end');
+            if (atEndBox) atEndBox.checked = !!currentDetail.commercials_at_end;
+            form.addEventListener('input', updateDirty);
+            form.addEventListener('change', updateDirty);
+            document.getElementById('tvsd-save').addEventListener('click', saveShowEdits);
+            document.getElementById('tvsd-cancel').addEventListener('click', () => renderDetail());
+            document.getElementById('tvsd-poster-change').addEventListener('click', (ev) => {
+                const inp = document.getElementById('tvsd-show-poster');
+                inp.style.display = '';
+                document.getElementById('tvsd-poster-now').style.display = 'none';
+                ev.target.style.display = 'none';
+                inp.focus();
+                inp.select();
+            });
+        }
+
+        // Land on one flagged thing: an attention chip click, or the
+        // needs-attention grid's ?open= deep link.
+        function flash(el) {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.style.outline = '2px solid var(--p-warning, #ff9357)';
+            el.style.outlineOffset = '3px';
+            setTimeout(() => { el.style.outline = ''; }, 4000);
+        }
+        function jumpTo(kind) {
+            if (kind === 'titlematch') { titleMatchFlow(); return; }
+            if (kind === 'duration') {
+                const sel = document.getElementById('tvsd-show-duration');
+                if (sel) { flash(sel.closest('.field')); sel.focus(); }
+                return;
+            }
+            if (kind === 'genre') {
+                const f = document.getElementById('tvsd-genre-field');
+                if (f) flash(f);
+                return;
+            }
+            // Episode-level flags: open the season holding the first one.
+            const gapSelectors = {
+                enrichgaps: '.ep-title span[title^="No TMDB match"], .ep-title span[title^="Matched, but TMDB"]',
+                chaptergaps: '.ep-title span[title^="Chapter scan ran"], .ep-title span[title^="Never chapter-scanned"]',
+                stillgaps: 'tr[data-missing-still="1"]',
+                subgaps: 'tr[data-missing-sub="1"]',
+                contentgaps: '.ep-content-badge',
+                stragglers: '.ep-mismatch-badge',
+            };
+            const first = gapSelectors[kind] && document.querySelector(gapSelectors[kind]);
+            if (!first) return;
+            const season = first.closest('.tvsd-season');
+            if (season) season.open = true;
+            flash(first.closest('tr') || first);
+        }
+
+        async function saveShowEdits() {
+            await window.krevonCommon.guardedSave('tvsd-save', async () => {
+                const payload = {
+                    show_title:     document.getElementById('tvsd-show-title').value,
+                    show_poster_url: document.getElementById('tvsd-show-poster').value,
+                    description:    document.getElementById('tvsd-show-desc').value,
+                };
+                const audioSel = document.getElementById('tvsd-show-audio');
+                if (audioSel) payload.preferred_audio_lang = audioSel.value;  // '' clears
+                const subsSel = document.getElementById('tvsd-show-subs');
+                if (subsSel) payload.preferred_subtitle_lang = subsSel.value;  // '' = off
+                const tmdbRaw = document.getElementById('tvsd-show-tmdb').value.trim();
+                if (tmdbRaw) {
+                    const n = parseInt(tmdbRaw, 10);
+                    if (Number.isNaN(n)) {
+                        showBanner('TMDB Show ID must be a number.', 'error');
+                        return;
+                    }
+                    payload.tmdb_show_id = n;
+                } else {
+                    payload.tmdb_show_id = '';
+                }
+                // Tag-metadata payload runs in PARALLEL with the show
+                // PUT. The two endpoints touch different tables and
+                // have no foreign-key relationship, so reordering or
+                // partial failure of one doesn't corrupt the other.
+                // We surface metadata-save failure as a warn-banner
+                // suffix rather than rolling back the show save.
+                const durSel = document.getElementById('tvsd-show-duration');
+                const durVal = durSel ? durSel.value : '';
+                const previousDur = currentTagMeta && currentTagMeta.normal_duration_minutes;
+                let metaPromise = null;
+                let metaIntent = 'noop';  // 'set' | 'clear' | 'noop'
+                if (durVal === 'delete') {
+                    metaIntent = 'clear';
+                    metaPromise = fetch(`/tags/metadata/${encodeURIComponent(currentTag)}`, {method: 'DELETE'});
+                } else if (durVal !== '' && parseInt(durVal, 10) !== previousDur) {
+                    metaIntent = 'set';
+                    metaPromise = fetch(`/tags/metadata/${encodeURIComponent(currentTag)}`, {
+                        method: 'PUT',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({normal_duration_minutes: parseInt(durVal, 10)}),
+                    });
+                }
+                // Title mode and programming genres have their own
+                // endpoints; each is sent only when it changed.
+                const modeVal = document.getElementById('tvsd-title-mode').value;
+                const modePromise = formChanged('tvsd-title-mode')
+                    ? window.krevonApi.post(`library/tv-shows/${encodeURIComponent(currentTag)}/title-mode`,
+                                            { mode: modeVal })
+                    : null;
+                const genrePromise = formChanged('genres')
+                    ? window.krevonApi.post(`library/tv-shows/${encodeURIComponent(currentTag)}/genre-class`,
+                                            { buckets: [...GENRE_PICKED] })
+                    : null;
+                const atEndPromise = formChanged('at_end')
+                    ? window.krevonApi.post(`library/tv-shows/${encodeURIComponent(currentTag)}/break-mode`,
+                                            { commercials_at_end: document.getElementById('tvsd-at-end').checked })
+                    : null;
+                try {
+                    const [showR, metaR, modeR, genreR, atEndR] = await Promise.allSettled([
+                        window.krevonApi.put(`library/tv-shows/${encodeURIComponent(currentTag)}`, payload),
+                        metaPromise || Promise.resolve(null),
+                        modePromise || Promise.resolve(null),
+                        genrePromise || Promise.resolve(null),
+                        atEndPromise || Promise.resolve(null),
+                    ]);
+                    if (showR.status !== 'fulfilled') throw showR.reason;
+                    const r = showR.value;
+                    // Build base msg first (re-fetch path supersedes the
+                    // simple "saved" message; we append the duration
+                    // suffix to whichever wins).
+                    let msg;
+                    if (r.refetched) {
+                        const s = r.refetch_summary || {};
+                        msg = `Saved + re-fetched from TMDB — ${s.enriched || 0} episode(s) re-enriched`;
+                        if (s.season_posters_added) msg += `, ${s.season_posters_added} season poster(s)`;
+                        if (s.show_posters_added)   msg += `, ${s.show_posters_added} show poster(s)`;
+                        msg += '.';
+                    } else if (r.refetch_error) {
+                        msg = `Saved the field(s), but re-fetch failed: ${r.refetch_error}`;
+                    } else {
+                        msg = `Saved — ${r.rows_updated} episode row(s) updated.`;
+                    }
+                    // Append slot-duration status. Always reflects what
+                    // the user changed in this same Save click — gives
+                    // immediate confirmation without a second banner.
+                    const metaOk = metaR.status === 'fulfilled' && metaR.value && metaR.value.ok !== false;
+                    if (metaIntent === 'set') {
+                        msg += metaOk
+                            ? ` Slot duration set to ${durVal} min.`
+                            : ` (Duration save failed — try again.)`;
+                    } else if (metaIntent === 'clear') {
+                        msg += metaOk
+                            ? ` Slot duration cleared.`
+                            : ` (Duration clear failed — try again.)`;
+                    }
+                    let sideFail = false;
+                    if (modePromise) {
+                        const ok = modeR.status === 'fulfilled' && modeR.value && modeR.value.ok;
+                        msg += ok ? (modeVal === 'auto'
+                                        ? ' Title mode back to automatic.'
+                                        : ' Title mode saved (applies on the next metadata refresh).')
+                                  : ' (Title mode save failed — try again.)';
+                        sideFail = sideFail || !ok;
+                    }
+                    if (genrePromise) {
+                        const ok = genreR.status === 'fulfilled' && genreR.value && genreR.value.ok;
+                        msg += ok ? ' Genres saved.' : ' (Genre save failed — try again.)';
+                        sideFail = sideFail || !ok;
+                    }
+                    if (atEndPromise) {
+                        const ok = atEndR.status === 'fulfilled' && atEndR.value && atEndR.value.ok;
+                        msg += ok ? (atEndR.value.commercials_at_end
+                                        ? ' Commercials at the end: on (next schedule regeneration).'
+                                        : ' Commercials at the end: off.')
+                                  : ' (Commercials-at-end save failed — try again.)';
+                        sideFail = sideFail || !ok;
+                    }
+                    const banner_kind = (r.refetch_error || sideFail)
+                        ? 'warn'
+                        : ((metaIntent !== 'noop' && !metaOk) ? 'warn' : 'success');
+                    showBanner(msg, banner_kind);
+                    await loadDetail();
+                } catch (e) {
+                    showBanner(`Save failed: ${e.message || e}`, 'error');
+                }
+            });
+        }
+
+        // Per-subfolder TMDB override modal. Solves the "sequence
+        // chain folder" pattern: files physically inside this folder
+        // that should be tagged as a DIFFERENT TMDB show (Crusade
+        // files inside Babylon_5/S06 because Crusade aired in B5's
+        // timeslot — the operator wants them in this folder for
+        // scheduling but tagged with their correct show identity).
+        //
+        // Backend: PUT /library/path-overrides + POST /library/path-
+        // overrides/apply (re-enrich the affected rows under the
+        // declared path prefix).
+        function _commonStragglerPrefix(detail) {
+            // Best-guess the path prefix the operator probably wants:
+            // the longest common directory prefix of every mismatched
+            // realpath. Falls back to the first realpath's dirname.
+            const paths = [];
+            for (const s of (detail.seasons || [])) {
+                for (const e of (s.episodes || [])) {
+                    if (e.mismatched_show && e.realpath) paths.push(e.realpath);
+                }
+            }
+            if (!paths.length) return '';
+            const splits = paths.map(p => p.split('/'));
+            const minLen = Math.min(...splits.map(a => a.length));
+            const common = [];
+            for (let i = 0; i < minLen; i++) {
+                const seg = splits[0][i];
+                if (splits.every(a => a[i] === seg)) common.push(seg);
+                else break;
+            }
+            // Don't include the filename itself (last segment of any path).
+            // Drop the last component to ensure we end at a directory.
+            const prefix = common.join('/');
+            // If by accident the "common prefix" reached the file
+            // itself (single-file mismatch), step back one segment.
+            if (paths.length === 1) {
+                return paths[0].split('/').slice(0, -1).join('/');
+            }
+            return prefix;
+        }
+
+        function openOverrideModal() {
+            const detail = currentDetail;
+            const stragglerPaths = [];
+            for (const s of (detail.seasons || [])) {
+                for (const e of (s.episodes || [])) {
+                    if (e.mismatched_show) stragglerPaths.push({
+                        path: e.realpath || '',
+                        currentShow: e.show_title || '?',
+                    });
+                }
+            }
+            const suggested = _commonStragglerPrefix(detail);
+            const pathList = stragglerPaths.slice(0, 8).map(s =>
+                `<li><code style="font-size:0.85em;">${escapeHtml(s.path)}</code> <span style="color:var(--p-text-muted); font-size:0.85em;">→ ${escapeHtml(s.currentShow)}</span></li>`
+            ).join('');
+            const moreNote = stragglerPaths.length > 8
+                ? `<div style="font-size:0.85em; color:var(--p-text-muted); margin-top:0.4em;">…and ${stragglerPaths.length - 8} more.</div>`
+                : '';
+            const html = `
+                <div class="tvsd-override-modal" id="tvsd-override-modal">
+                    <div class="tvsd-override-card">
+                        <h3>Per-subfolder TMDB override</h3>
+                        <p style="font-size:0.92em; color:var(--p-text-muted); margin-top:0.5em;">
+                            Pin a TMDB show identity to every file under a path prefix.
+                            Future enrichment will lock these rows to that show, and the
+                            sequence-chain scheduler intent is preserved (rows still live
+                            under <code>${escapeHtml(detail.derived_tag)}</code>).
+                        </p>
+                        <div style="margin:0.8em 0;">
+                            <strong>Affected files:</strong>
+                            <ul style="margin:0.4em 0 0 1.2em; padding:0;">${pathList}</ul>
+                            ${moreNote}
+                        </div>
+                        <div style="margin:0.8em 0;">
+                            <label for="tvsd-override-prefix" style="display:block; font-size:0.88em; color:var(--p-text-muted); margin-bottom:0.3em;">Path prefix (everything under this gets the override)</label>
+                            <input type="text" id="tvsd-override-prefix" class="p-input" style="width:100%; font-family:ui-monospace,monospace; font-size:0.9em;" value="${escapeHtml(suggested)}">
+                        </div>
+                        <div style="margin:0.8em 0;">
+                            <label for="tvsd-override-tmdb" style="display:block; font-size:0.88em; color:var(--p-text-muted); margin-bottom:0.3em;">TMDB show ID</label>
+                            <input type="number" id="tvsd-override-tmdb" class="p-input" style="width:100%;" placeholder="e.g. 32869">
+                            <div style="font-size:0.8em; color:var(--p-text-muted); margin-top:0.3em;">Look up on <a href="https://www.themoviedb.org" target="_blank" rel="noopener">themoviedb.org</a> — the ID is in the URL (e.g. <code>/tv/32869</code>).</div>
+                        </div>
+                        <div class="tvsd-override-actions">
+                            <button class="tvsd-btn" id="tvsd-override-cancel">Cancel</button>
+                            <button class="tvsd-btn primary" id="tvsd-override-save">Save & re-enrich</button>
+                        </div>
+                        <div class="ft-feedback" id="tvsd-override-feedback"></div>
+                    </div>
+                </div>
+            `;
+            const div = document.createElement('div');
+            div.innerHTML = html;
+            document.body.appendChild(div.firstElementChild);
+
+            const modal = document.getElementById('tvsd-override-modal');
+            const close = () => modal.remove();
+            document.getElementById('tvsd-override-cancel').addEventListener('click', close);
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) close();
+            });
+
+            document.getElementById('tvsd-override-save').addEventListener('click', async () => {
+                const prefix = document.getElementById('tvsd-override-prefix').value.trim();
+                const tmdb = parseInt(document.getElementById('tvsd-override-tmdb').value, 10);
+                const fb = document.getElementById('tvsd-override-feedback');
+                fb.className = 'ft-feedback';
+                if (!prefix) {
+                    fb.className = 'ft-feedback err';
+                    fb.textContent = 'Path prefix is required.';
+                    return;
+                }
+                if (!isFinite(tmdb) || tmdb < 1) {
+                    fb.className = 'ft-feedback err';
+                    fb.textContent = 'TMDB show ID must be a positive integer.';
+                    return;
+                }
+                fb.textContent = 'Saving…';
+                try {
+                    const putRes = await window.krevonApi.put('library/path-overrides', {
+                        path_prefix: prefix,
+                        tmdb_show_id: tmdb,
+                    });
+                    if (!putRes || !putRes.ok) throw new Error('save returned not-ok');
+                    fb.textContent = 'Saved. Starting re-enrichment…';
+                    const applyRes = await window.krevonApi.post('library/path-overrides/apply', {
+                        path_prefix: prefix,
+                    });
+                    fb.className = 'ft-feedback ok';
+                    const n = applyRes && applyRes.cleared_rows;
+                    fb.textContent = `Override saved (${escapeHtml(putRes.show_title || '#' + tmdb)}) — cleared metadata on ${n} row${n === 1 ? '' : 's'}. Re-enrichment running in background.`;
+                    setTimeout(() => {
+                        close();
+                        // Reload the show detail so the operator sees
+                        // the updated badges as soon as enrichment lands.
+                        loadShow();
+                    }, 2500);
+                } catch (e) {
+                    fb.className = 'ft-feedback err';
+                    fb.textContent = 'Save failed: ' + (e.message || e);
+                }
+            });
+        }
+
+        // 'Refresh from TMDB' — force a re-enrich without needing to
+        // change the TMDB id. Clears the show/episode TMDB fields for
+        // every row under this tag, then runs the enricher, same path
+        // as the id-change flow but idempotent. Useful when a new
+        // field (like the show description) has been added server-
+        // side and existing shows haven't been re-fetched since.
+        async function fetchMissingSubtitles() {
+            const btn = document.getElementById('tvsd-fetch-subs');
+            const orig = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Starting…';
+            try {
+                let r;
+                try {
+                    r = await window.krevonApi.post(
+                        `library/tv-shows/${encodeURIComponent(currentTag)}/fetch-subtitles`,
+                        {},
+                    );
+                } catch (e) {
+                    // 400/409 carry a useful detail (not configured /
+                    // disabled / already running).
+                    showBanner(`Subtitles: ${e.message || e}`, 'error');
+                    return;
+                }
+                if (!r || !r.ok) {
+                    showBanner('Could not start subtitle fetch.', 'error');
+                    return;
+                }
+                if (!r.total) {
+                    showBanner('No episodes to fetch subtitles for.', 'info');
+                    return;
+                }
+                await new Promise((resolve) => {
+                    const poll = setInterval(async () => {
+                        let s;
+                        try {
+                            s = await window.krevonApi.get('library/subtitles/fetch-status');
+                        } catch (_) { return; }
+                        if (s.state === 'running') {
+                            btn.textContent = `Fetching ${s.done}/${s.total}…`;
+                            showBanner(`Fetching subtitles: ${s.done}/${s.total}`
+                                + ` (${s.fetched} got, ${s.skipped} had subs`
+                                + `${s.failed ? `, ${s.failed} none found` : ''})`
+                                + (s.current ? ` — ${s.current}` : ''), 'info');
+                            return;
+                        }
+                        clearInterval(poll);
+                        if (s.state === 'error') {
+                            showBanner(`Subtitle fetch stopped: ${s.error || 'unknown'}`
+                                + ` (${s.fetched} fetched before stopping)`, 'error');
+                        } else {
+                            showBanner(`Subtitles: fetched ${s.fetched}, `
+                                + `${s.skipped} already had them`
+                                + `${s.failed ? `, ${s.failed} with none found` : ''}.`,
+                                s.fetched ? 'success' : 'info');
+                        }
+                        resolve();
+                    }, 2000);
+                });
+            } catch (e) {
+                showBanner(`Subtitle fetch failed: ${e.message || e}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = orig;
+            }
+        }
+
+        async function generateStillsFromVideo() {
+            const btn = document.getElementById('tvsd-gen-stills');
+            const orig = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Starting…';
+            try {
+                const r = await window.krevonApi.post(
+                    `library/tv-shows/${encodeURIComponent(currentTag)}/generate-stills`,
+                    {},
+                );
+                if (!r || !r.ok) {
+                    showBanner('Could not start still generation.', 'error');
+                    return;
+                }
+                if (!r.total) {
+                    showBanner('Every episode already has a still — nothing to generate.', 'info');
+                    return;
+                }
+                // Poll the background pass.
+                await new Promise((resolve) => {
+                    const poll = setInterval(async () => {
+                        let s;
+                        try {
+                            s = await window.krevonApi.get('library/tv-shows/generate-stills/status');
+                        } catch (_) { return; }
+                        if (s.state === 'running') {
+                            btn.textContent = `Generating ${s.done}/${s.total}…`;
+                            showBanner(`Generating stills from video: ${s.done}/${s.total}`
+                                + ` (${s.filled} done${s.failed ? `, ${s.failed} failed` : ''})`
+                                + (s.current ? ` — ${s.current}` : ''), 'info');
+                            return;
+                        }
+                        clearInterval(poll);
+                        if (s.state === 'error') {
+                            showBanner(`Still generation error: ${s.error || 'unknown'}`, 'error');
+                        } else {
+                            showBanner(`Generated ${s.filled} still${s.filled === 1 ? '' : 's'} from video`
+                                + (s.failed ? `, ${s.failed} failed` : '') + '.',
+                                s.filled ? 'success' : 'info');
+                            if (s.filled) await loadDetail();
+                        }
+                        resolve();
+                    }, 1500);
+                });
+            } catch (e) {
+                showBanner(`Generate failed: ${e.message || e}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = orig;
+            }
+        }
+
+        async function fillStillsFromTvmaze() {
+            const btn = document.getElementById('tvsd-tvmaze-stills');
+            const orig = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Querying TVmaze…';
+            try {
+                const r = await window.krevonApi.post(
+                    `library/tv-shows/${encodeURIComponent(currentTag)}/tvmaze-stills`,
+                    {},
+                );
+                if (!r.ok) {
+                    showBanner(`TVmaze: ${r.reason || 'no match'}`, 'error');
+                    return;
+                }
+                const tvName = r.tvmaze_show || r.show;
+                let msg, tone;
+                if (r.filled === 0 && r.tvmaze_with_image === 0
+                    && r.tvmaze_episode_count > 0) {
+                    // Matched the show, but TVmaze has NO stills for it
+                    // at all (common for old shows — same gap as TMDB).
+                    msg = `TVmaze matched “${tvName}” (${r.tvmaze_episode_count} `
+                        + `episodes) but has no episode stills for it — `
+                        + `nothing to pull. These need manual upload `
+                        + `(or a frame grab).`;
+                    tone = 'info';
+                } else {
+                    msg = `TVmaze (${tvName}): filled ${r.filled} `
+                        + `still${r.filled === 1 ? '' : 's'}`;
+                    if (r.skipped_existing)
+                        msg += `, kept ${r.skipped_existing} existing`;
+                    if (r.tvmaze_no_image)
+                        msg += `, ${r.tvmaze_no_image} listed by TVmaze but no image`;
+                    if (r.not_on_tvmaze)
+                        msg += `, ${r.not_on_tvmaze} not in TVmaze`;
+                    if (r.no_season_episode)
+                        msg += `, ${r.no_season_episode} with no season·episode parsed`;
+                    msg += '.';
+                    tone = r.filled ? 'success' : 'info';
+                }
+                showBanner(msg, tone);
+                if (r.filled) await loadDetail();
+            } catch (e) {
+                showBanner(`TVmaze fill failed: ${e.message || e}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = orig;
+            }
+        }
+
+        // 'Match episodes by title…' — preview-and-confirm realignment
+        // for shows whose file numbering disagrees with TMDB's
+        // (2026-09-27, Tales from the Crypt: TMDB combines multi-story
+        // premieres into one episode, shifting everything after it).
+        // The server matches each file's embedded title against the
+        // show's full TMDB episode list; nothing writes until Apply.
+        // Genres: the programming genres (automatic classification,
+        // operator override). Pill clicks only change the form — Save
+        // changes writes them. "Looks right" (confirm a flagged call)
+        // and "Use automatic" (drop the override) act immediately.
+        let GENRE_PICKED = new Set();
+        function renderGenreClass() {
+            const box = document.getElementById('tvsd-genre-class');
+            if (!box) return;
+            const g = currentGenre;
+            if (!g) { box.innerHTML = '<div class="tvsd-gc-source">Genres unavailable.</div>'; return; }
+            GENRE_PICKED = new Set(g.buckets || []);
+            const labelOf = k => ((g.choices || []).find(c => c.key === k) || {}).label || k;
+            const why = (g.reasons || []).join(' · ');
+            const flag = g.source !== 'override' && g.confidence === 'judgment'
+                ? '<span class="flag">▲ needs your call</span> — '
+                : g.source !== 'override' && g.confidence === 'review'
+                    ? '<span class="flag">△ review suggested</span> — ' : '';
+            const src = g.source === 'override'
+                ? `Set by you${(g.auto_buckets || []).length ? ` · automatic would be ${g.auto_buckets.map(labelOf).join(', ')}` : ''}`
+                : (g.confidence ? `Automatic${why ? ' — ' + escapeHtml(why) : ''}` : 'Not classified yet — the daily genre run will file it.');
+            box.innerHTML = `<div class="tvsd-gc-pills">${(g.choices || []).map(c =>
+                    `<button type="button" class="tvsd-gc-btn${GENRE_PICKED.has(c.key) ? ' on' : ''}" data-k="${c.key}">${escapeHtml(c.label)}</button>`
+                ).join('')}</div>
+                <div class="tvsd-gc-source">${flag}${src}</div>
+                <div class="tvsd-gc-actions">
+                    ${g.source !== 'override' && g.confidence && g.confidence !== 'sure' && GENRE_PICKED.size ? '<button type="button" class="tvsd-btn" id="tvsd-gc-accept" title="Keep the automatic call and stop flagging this show">Looks right</button>' : ''}
+                    ${g.source === 'override' ? '<button type="button" class="tvsd-btn" id="tvsd-gc-auto" title="Drop your pick and follow the automatic classification">Use automatic</button>' : ''}
+                    <span id="tvsd-gc-fb" style="font-size:0.85em;"></span>
+                </div>`;
+            box.querySelectorAll('.tvsd-gc-btn').forEach(btn => btn.addEventListener('click', () => {
+                const k = btn.getAttribute('data-k');
+                GENRE_PICKED.has(k) ? GENRE_PICKED.delete(k) : GENRE_PICKED.add(k);
+                // A sitcom is neither Comedy nor Drama; Comedy + Drama
+                // together is a dramedy (You're the Worst).
+                if (GENRE_PICKED.has(k)) {
+                    if (k === 'sitcom') { GENRE_PICKED.delete('comedy'); GENRE_PICKED.delete('drama'); }
+                    if (k === 'comedy' || k === 'drama') GENRE_PICKED.delete('sitcom');
+                }
+                box.querySelectorAll('.tvsd-gc-btn').forEach(b2 =>
+                    b2.classList.toggle('on', GENRE_PICKED.has(b2.getAttribute('data-k'))));
+                updateDirty();
+            }));
+            const saveNow = async (buckets, done) => {
+                const fb = document.getElementById('tvsd-gc-fb');
+                fb.textContent = 'Saving…';
+                try {
+                    await window.krevonApi.post(
+                        `library/tv-shows/${encodeURIComponent(currentTag)}/genre-class`, { buckets });
+                    showBanner(done, 'success');
+                    await loadDetail();
+                } catch (e) { fb.textContent = `Save failed: ${e.message || e}`; }
+            };
+            const acc = document.getElementById('tvsd-gc-accept');
+            if (acc) acc.addEventListener('click', () =>
+                saveNow([...(g.buckets || [])], 'Genres confirmed.'));
+            const auto = document.getElementById('tvsd-gc-auto');
+            if (auto) auto.addEventListener('click', () =>
+                saveNow(null, 'Genres back to automatic.'));
+        }
+
+        async function renameFlow() {
+            let prev;
+            try {
+                prev = await window.krevonApi.get(
+                    `library/tv-shows/${encodeURIComponent(currentTag)}/rename-preview`);
+            } catch (e) {
+                showBanner(`Rename preview: ${e.message || e}`, 'error');
+                return;
+            }
+            const rows = prev.rows || [];
+            const s = prev.summary || {};
+            const why = {
+                ready: '<span style="color:#22c55e;">verified</span>',
+                not_definite: '<span style="color:var(--p-text-faint);" title="The dialogue agrees but not strongly enough to be certain — left alone.">not certain enough</span>',
+                unverified: '<span style="color:var(--p-text-faint);" title="Its season isn\'t fully transcribed yet, so the content check hasn\'t run.">not checked yet</span>',
+                mismatch: '<span style="color:var(--p-warning);" title="The dialogue matches a different episode — resolve the ep-content badge first.">content disagrees</span>',
+                collision: '<span style="color:#ef4444;">target name exists</span>',
+                no_title: '<span style="color:var(--p-text-faint);">no stored title</span>',
+            };
+            const ready = rows.filter(r => r.status === 'ready');
+            const old = document.getElementById('tvsd-rn-overlay');
+            if (old) old.remove();
+            const div = document.createElement('div');
+            div.id = 'tvsd-rn-overlay';
+            div.style.cssText = 'position:fixed; inset:0; z-index:1000; background:rgba(8,12,22,0.72); display:flex; align-items:center; justify-content:center; padding:2em;';
+            const tr = (r) => `<tr${r.status === 'ready' ? '' : ' style="opacity:0.55;"'}>
+                    <td style="text-align:center;">${r.status === 'ready' ? `<input type="checkbox" class="tvsd-rn-cb" data-rp="${escapeHtml(r.realpath)}" checked>` : ''}</td>
+                    <td>${escapeHtml(r.file)}</td>
+                    <td>${r.to ? escapeHtml(r.to) + (r.sidecars.length ? ` <span style="color:var(--p-text-faint);">+${r.sidecars.length} sidecar${r.sidecars.length === 1 ? '' : 's'}</span>` : '') : '—'}</td>
+                    <td>${why[r.status] || escapeHtml(r.status)}</td>
+                </tr>`;
+            div.innerHTML = `
+                <div style="background:var(--p-surface); border:1px solid var(--p-border); border-radius:12px; max-width:1080px; width:100%; max-height:85vh; display:flex; flex-direction:column;">
+                    <div style="padding:1em 1.4em; border-bottom:1px solid var(--p-border);">
+                        <strong>Write titles to filenames</strong>
+                        <div style="color:var(--p-text-faint); font-size:0.9em; margin-top:0.3em;">
+                            ${s.ready || 0} verified and ready · ${s.not_definite || 0} not certain enough · ${s.unverified || 0} not checked yet${s.mismatch ? ` · ${s.mismatch} content disagrees` : ''}.
+                            Only files whose dialogue proves the episode are offered. Numbers stay as they are; subtitles and sidecars rename with their video.
+                        </div>
+                    </div>
+                    <div style="overflow:auto; padding:0.4em 1.4em;">
+                        <table style="width:100%; border-collapse:collapse; font-size:0.88em;">
+                            <thead><tr style="color:var(--p-text-faint); text-align:left;">
+                                <th style="padding:0.4em;">rename</th><th>Current file</th><th>New name</th><th>Status</th>
+                            </tr></thead>
+                            <tbody>${rows.map(tr).join('') || '<tr><td colspan="4" style="padding:1em; color:var(--p-text-faint);">Every file in this show already carries its title.</td></tr>'}</tbody>
+                        </table>
+                    </div>
+                    <div style="padding:1em 1.4em; border-top:1px solid var(--p-border); display:flex; gap:0.8em; align-items:center;">
+                        <span class="spacer" style="flex:1;"></span>
+                        <button class="tvsd-btn" id="tvsd-rn-cancel">Cancel</button>
+                        <button class="tvsd-btn primary" id="tvsd-rn-apply"${ready.length ? '' : ' disabled'}>Rename selected</button>
+                    </div>
+                </div>`;
+            document.body.appendChild(div);
+            document.getElementById('tvsd-rn-cancel').addEventListener('click', () => div.remove());
+            document.getElementById('tvsd-rn-apply').addEventListener('click', async () => {
+                const paths = [...div.querySelectorAll('.tvsd-rn-cb:checked')].map(cb => cb.getAttribute('data-rp'));
+                if (!paths.length) return;
+                if (!confirm(`Rename ${paths.length} file(s) on disk?`)) return;
+                try {
+                    const r = await window.krevonApi.post(
+                        `library/tv-shows/${encodeURIComponent(currentTag)}/rename-apply`, { paths });
+                    div.remove();
+                    showBanner(`Renamed ${r.renamed || 0} file(s)${(r.skipped || []).length ? `, skipped ${r.skipped.length} no longer ready` : ''}.`, 'success');
+                    await loadDetail();
+                } catch (e) {
+                    showBanner(`Rename failed: ${e.message || e}`, 'error');
+                }
+            });
+        }
+
+        async function titleMatchFlow() {
+            const btn = document.getElementById('tvsd-titlematch');
+            const orig = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Matching…';
+            let prev;
+            try {
+                prev = await window.krevonApi.get(
+                    `library/tv-shows/${encodeURIComponent(currentTag)}/title-match/preview`);
+            } catch (e) {
+                showBanner(`Title match: ${e.message || e}`, 'error');
+                btn.disabled = false;
+                btn.textContent = orig;
+                return;
+            }
+            btn.disabled = false;
+            btn.textContent = orig;
+            renderTitleMatchModal(prev);
+        }
+
+        function renderTitleMatchModal(prev) {
+            const rows = prev.rows || [];
+            const s = prev.summary || {};
+            const changeable = rows.filter(r => r.status === 'ok' || r.status === 'low');
+            const old = document.getElementById('tvsd-tm-overlay');
+            if (old) old.remove();
+            const badge = (r) => {
+                const via = r.via ? ' · via ' + r.via : '';
+                if (r.status === 'ok') return `<span style="color:#22c55e;">${Math.round(r.score * 100)}%${via}</span>`;
+                if (r.status === 'low') return `<span style="color:var(--p-warning);">${Math.round(r.score * 100)}% — check me${via}</span>`;
+                if (r.status === 'already') return '<span style="color:var(--p-text-faint);">already right</span>';
+                if (r.status === 'none') return '<span style="color:#ef4444;">no match found</span>';
+                return '<span style="color:var(--p-text-faint);">no title in filename</span>';
+            };
+            const tr = (r) => {
+                const prop = r.proposed
+                    ? `S${String(r.proposed.season).padStart(2, '0')}E${String(r.proposed.episode).padStart(2, '0')} · ${escapeHtml(r.proposed.display_title || r.proposed.name)}`
+                    : '—';
+                const cb = (r.status === 'ok' || r.status === 'low')
+                    ? `<input type="checkbox" class="tvsd-tm-cb" data-rp="${escapeHtml(r.realpath)}"${r.status === 'ok' ? ' checked' : ''}>`
+                    : '';
+                const fileNum = (r.season == null || r.episode == null)
+                    ? '<span style="color:var(--p-warning);">unsorted → adopts</span>'
+                    : `S${String(r.season).padStart(2, '0')}E${String(r.episode).padStart(2, '0')}`;
+                return `<tr${r.status === 'already' || r.status === 'no_title' ? ' style="opacity:0.55;"' : ''}>
+                    <td style="text-align:center;">${cb}</td>
+                    <td>${fileNum} ${escapeHtml(r.file_title || r.file)}</td>
+                    <td>${escapeHtml(r.current_title || '')}</td>
+                    <td>${prop}</td>
+                    <td>${badge(r)}</td>
+                </tr>`;
+            };
+            const div = document.createElement('div');
+            div.id = 'tvsd-tm-overlay';
+            div.style.cssText = 'position:fixed; inset:0; z-index:1000; background:rgba(8,12,22,0.72); display:flex; align-items:center; justify-content:center; padding:2em;';
+            div.innerHTML = `
+                <div style="background:var(--p-surface); border:1px solid var(--p-border); border-radius:12px; max-width:1080px; width:100%; max-height:85vh; display:flex; flex-direction:column;">
+                    <div style="padding:1em 1.4em; border-bottom:1px solid var(--p-border);">
+                        <strong>Match episodes by title</strong>
+                        <div style="color:var(--p-text-faint); font-size:0.9em; margin-top:0.3em;">
+                            ${s.ok || 0} confident fix${(s.ok || 0) === 1 ? '' : 'es'}, ${s.low || 0} low-confidence, ${s.already || 0} already right,
+                            ${s.none || 0} unmatched, ${s.no_title || 0} without filename titles.
+                            File numbering stays as-is — only titles, overviews, air dates and stills change.
+                            ${prev.title_mode ? '<br>This show is already in title-match mode: future TMDB refreshes re-apply automatically.' : ''}
+                        </div>
+                    </div>
+                    <div style="overflow:auto; padding:0.4em 1.4em;">
+                        <table style="width:100%; border-collapse:collapse; font-size:0.88em;">
+                            <thead><tr style="color:var(--p-text-faint); text-align:left;">
+                                <th style="padding:0.4em;">apply</th><th>File (kept numbering)</th><th>Current TMDB title</th><th>Proposed episode</th><th>Confidence</th>
+                            </tr></thead>
+                            <tbody>${rows.map(tr).join('')}</tbody>
+                        </table>
+                    </div>
+                    <div style="padding:1em 1.4em; border-top:1px solid var(--p-border); display:flex; gap:0.8em; align-items:center;">
+                        <button class="tvsd-btn" id="tvsd-tm-dismiss" title="My filenames use alternate/DVD titles on purpose — the TMDB data matched by episode number is correct. Stop flagging this show in the ep-titles audit.">Titles are fine — stop flagging</button>
+                        <button class="tvsd-btn" id="tvsd-tm-lock" title="My filenames carry the original source's episode names and outrank the databases: write them as the titles now, and re-assert them automatically after every future TMDB refresh or re-enrichment.">Filenames are the truth — lock them</button>
+                        <span class="spacer" style="flex:1;"></span>
+                        <button class="tvsd-btn" id="tvsd-tm-cancel">Cancel</button>
+                        <button class="tvsd-btn primary" id="tvsd-tm-apply"${changeable.length ? '' : ' disabled'}>Apply selected</button>
+                    </div>
+                </div>`;
+            document.body.appendChild(div);
+            document.getElementById('tvsd-tm-cancel').addEventListener('click', () => div.remove());
+            document.getElementById('tvsd-tm-dismiss').addEventListener('click', async () => {
+                try {
+                    await window.krevonApi.post(
+                        `library/tv-shows/${encodeURIComponent(currentTag)}/title-match/apply`,
+                        { dismiss: true });
+                    div.remove();
+                    showBanner('Show dismissed from the ep-titles audit — its filenames are trusted as alternate titles.', 'success');
+                } catch (e) {
+                    showBanner(`Dismiss failed: ${e.message || e}`, 'error');
+                }
+            });
+            document.getElementById('tvsd-tm-lock').addEventListener('click', async () => {
+                if (!confirm('Lock this show to its filenames? The embedded episode names become the stored titles now and re-assert themselves after every future TMDB refresh. Titles that were a wholly different name also drop their (presumably wrong-episode) overview/still.')) return;
+                try {
+                    const r = await window.krevonApi.post(
+                        `library/tv-shows/${encodeURIComponent(currentTag)}/title-match/apply`,
+                        { lock_filenames: true });
+                    div.remove();
+                    showBanner(`Filenames locked as the source of truth — ${r.written || 0} title(s) rewritten. Future refreshes can't clobber them.`, 'success');
+                    await loadDetail();
+                } catch (e) {
+                    showBanner(`Lock failed: ${e.message || e}`, 'error');
+                }
+            });
+            document.getElementById('tvsd-tm-apply').addEventListener('click', async () => {
+                const accept = Array.from(div.querySelectorAll('.tvsd-tm-cb'))
+                    .filter(cb => cb.checked).map(cb => cb.getAttribute('data-rp'));
+                if (!accept.length) { div.remove(); return; }
+                const applyBtn = document.getElementById('tvsd-tm-apply');
+                applyBtn.disabled = true;
+                applyBtn.textContent = 'Applying…';
+                try {
+                    const r = await window.krevonApi.post(
+                        `library/tv-shows/${encodeURIComponent(currentTag)}/title-match/apply`,
+                        { accept });
+                    div.remove();
+                    showBanner(`Re-aligned ${r.applied || 0} episode(s) by title. Future TMDB refreshes keep this alignment.`, 'success');
+                    await loadDetail();
+                } catch (e) {
+                    applyBtn.disabled = false;
+                    applyBtn.textContent = 'Apply selected';
+                    showBanner(`Apply failed: ${e.message || e}`, 'error');
+                }
+            });
+        }
+
+        // Remove show (2026-10-04: removing The Vampire Diaries
+        // meant 22 single-episode retires). Preview first — files, size,
+        // what's on the air, and any programming that names the show —
+        // then every episode to .Trash (each restorable until emptied).
+        async function removeShowFlow() {
+            const btn = document.getElementById('tvsd-remove');
+            const orig = btn.textContent;
+            const name = (currentDetail && currentDetail.show_title) || currentTag;
+            const tagPath = `library/tv-shows/${encodeURIComponent(currentTag)}`;
+            btn.disabled = true;
+            let p;
+            try {
+                p = await window.krevonApi.get(`${tagPath}/remove-preview`);
+            } catch (e) {
+                showBanner(`Couldn't check ${name}: ${e.message || e}`, 'error');
+                btn.disabled = false;
+                return;
+            }
+            const gb = p.bytes / 1e9;
+            let msg = `Remove ${name} from the library?\n\n`
+                + `${p.files} episode file${p.files === 1 ? '' : 's'} (${gb >= 10 ? gb.toFixed(0) : gb.toFixed(1)} GB) `
+                + `go to .Trash, with their subtitles. Each can be restored from Library Admin until .Trash is emptied.`;
+            if (p.rules && p.rules.length) {
+                msg += `\n\n${p.rules.length} programming rule${p.rules.length === 1 ? '' : 's'} use this show — `
+                    + `those slots fall back until you change them:\n`
+                    + p.rules.slice(0, 8).map(r => `• ${r.station}, ${r.day} ${r.time}`).join('\n')
+                    + (p.rules.length > 8 ? `\n• …and ${p.rules.length - 8} more` : '');
+            }
+            if (p.stations && p.stations.length)
+                msg += `\n\nStation settings that name it: ${p.stations.join(', ')}.`;
+            if (p.upcoming_blocks)
+                msg += `\n\n${p.upcoming_blocks} scheduled block${p.upcoming_blocks === 1 ? '' : 's'} play it — they'll be re-picked.`;
+            if (p.airing && p.airing.length)
+                msg += `\n\n${p.airing.length} episode${p.airing.length === 1 ? ' is' : 's are'} on the air right now and will be skipped — remove again afterwards.`;
+            if (!confirm(msg)) {
+                btn.disabled = false;
+                return;
+            }
+            btn.textContent = 'Removing…';
+            try {
+                const r = await window.krevonApi.post(`${tagPath}/remove`, {});
+                const skipped = (r.skipped || []).length;
+                if (skipped) {
+                    showBanner(`${r.retired} file(s) of ${name} moved to .Trash; ${skipped} skipped (on the air) — remove again when it's finished.`, 'error');
+                    btn.disabled = false;
+                    btn.textContent = orig;
+                    await loadDetail();
+                    return;
+                }
+                showBanner(`${name} removed — ${r.retired} file(s) moved to .Trash.`, 'success');
+                setTimeout(() => { location.href = '/static/tv_shows_admin.html'; }, 1500);
+            } catch (e) {
+                showBanner(`Remove failed: ${e.message || e}`, 'error');
+                btn.disabled = false;
+                btn.textContent = orig;
+            }
+        }
+
+        async function refetchFromTmdb() {
+            const btn = document.getElementById('tvsd-refetch');
+            const orig = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Refreshing…';
+            try {
+                const r = await window.krevonApi.post(
+                    `library/tv-shows/${encodeURIComponent(currentTag)}/refetch`,
+                    {},
+                );
+                const s = r.refetch_summary || {};
+                let msg = `Metadata refreshed — ${s.enriched || 0} episode(s) re-enriched`;
+                if (s.season_posters_added) msg += `, ${s.season_posters_added} season poster(s)`;
+                if (s.show_posters_added)   msg += `, ${s.show_posters_added} show poster(s)`;
+                msg += '.';
+                showBanner(msg, 'success');
+                await loadDetail();
+            } catch (e) {
+                showBanner(`Refresh failed: ${e.message || e}`, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = orig;
+            }
+        }
+
+        // Capture phase so the row's own click (episode editor) never
+        // sees a badge click.
+        document.addEventListener('click', async (ev) => {
+            const pinEl = ev.target.closest && ev.target.closest('[data-unpin]');
+            if (pinEl) {
+                ev.stopPropagation();
+                ev.preventDefault();
+                if (!confirm('Release this pin?\n\nThe label stays for now, but the next Refresh Metadata will match this file by its number again.')) return;
+                try {
+                    await window.krevonApi.post(
+                        `library/tv-shows/${encodeURIComponent(currentTag)}/unpin`,
+                        { path: pinEl.getAttribute('data-unpin') });
+                    showBanner('Pin released.', 'success');
+                    await loadDetail();
+                } catch (e) {
+                    showBanner(`Unpin failed: ${e.message || e}`, 'error');
+                }
+                return;
+            }
+            const ok = ev.target.closest && ev.target.closest('[data-content-confirm]');
+            if (ok) {
+                ev.stopPropagation();
+                ev.preventDefault();
+                try {
+                    await window.krevonApi.post(
+                        `library/tv-shows/${encodeURIComponent(currentTag)}/content-confirm`,
+                        { paths: [ok.getAttribute('data-content-confirm')] });
+                    showBanner('Marked as checked — the label is right.', 'success');
+                    await loadDetail();
+                } catch (e) {
+                    showBanner(`Couldn't mark it: ${e.message || e}`, 'error');
+                }
+                return;
+            }
+            const badge = ev.target.closest && ev.target.closest('[data-content-apply]');
+            if (!badge) return;
+            ev.stopPropagation();
+            ev.preventDefault();
+            if (!confirm(`Relabel this file as ${badge.textContent.replace(/^▲ content says /, '')}?\n\nTitle, overview, air date and still change; the file and its numbering don't.`)) return;
+            try {
+                const r = await window.krevonApi.post(
+                    `library/tv-shows/${encodeURIComponent(currentTag)}/content-apply`,
+                    { paths: [badge.getAttribute('data-content-apply')] });
+                showBanner(`Relabeled ${r.applied || 0} episode(s) from dialogue evidence.`, 'success');
+                await loadDetail();
+            } catch (e) {
+                showBanner(`Relabel failed: ${e.message || e}`, 'error');
+            }
+        }, true);
+
+    </script>
+</body>
+</html>

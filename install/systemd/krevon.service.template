@@ -1,0 +1,63 @@
+[Unit]
+Description=Krevon Player (Qt)
+# Started by the desktop session, never at boot: the player is a window and
+# needs X. With lingering on, a unit wanted by default.target (and pulling
+# graphical-session.target in with Requires=) started at power-on, before
+# anyone was logged in, and failed every 10 s until the auto-login.
+#   - desktops that run graphical-session.target (GNOME, KDE) start it
+#     through WantedBy= below, and stop it with the session (PartOf=);
+#   - the others (Cinnamon, XFCE, MATE) start it from the session's
+#     autostart entry install/install_services.sh writes
+#     (~/.config/autostart/krevon-player.desktop).
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=__INSTALL_DIR__
+Environment="DISPLAY=:0"
+# QT_QPA_PLATFORM=xcb forces X11 at the Qt layer (Wayland support is
+# a future-day decision; the Qt player has been validated only on X11
+# so far).
+Environment="QT_QPA_PLATFORM=xcb"
+# QtWebEngine Chromium flags:
+#   --disable-gpu: kiosk web pages don't need GPU acceleration; CPU
+#     rasterization is fast enough and avoids Mesa rendering quirks.
+#   --autoplay-policy=no-user-gesture-required: Chromium-side mirror
+#     of Player.qml's `settings.playbackRequiresUserGesture: false`.
+Environment="QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu --autoplay-policy=no-user-gesture-required"
+ExecStartPre=/bin/bash -c 'if [ ! -f /tmp/krevon-started ]; then sleep 5; touch /tmp/krevon-started; fi'
+# Launches the Qt 6 / PySide6 player (single-window composited Qt
+# scene: libmpv via MPVRenderContext + QWebEngineView + libretro into
+# one QQuickWindow).
+# Quoted, so an install folder with a space in its name works.
+ExecStart="__INSTALL_DIR__/env/bin/python3" krevon_player_qt.py
+Restart=on-failure
+RestartSec=10
+# Halt the unit on EXIT_CONFIG_ERROR (78, sysexits.h EX_CONFIG)
+# instead of respawning. krevon emits 78 when the box is misconfigured
+# in a way that won't fix itself by restarting (no stations and no
+# master_url, sync timeout after 1 hour, etc). Without this, systemd
+# would tight-loop the player against the same broken config,
+# flooding the journal. Codes other than 78 still trigger restart.
+# Qt player also returns 4 from its single-instance lock check —
+# don't tight-loop that either.
+RestartPreventExitStatus=4 78
+# Shutdown behavior — Qt + libmpv + QtWebEngine occasionally hang on
+# graceful shutdown (libmpv audio thread or WebEngine subprocess
+# doesn't yield), leaving an orphan mpv audio sink playing after
+# `systemctl --user stop krevon`. Default systemd TimeoutStopSec is
+# 90s, which is too long to wait for an obviously-hung process.
+#   KillMode=mixed: SIGTERM the main pid for graceful exit, then if
+#     the control group is still alive after TimeoutStopSec, SIGKILL
+#     EVERY child process — guarantees no orphan QtWebEngine helpers
+#     or mpv audio threads survive a restart.
+#   TimeoutStopSec=10s: 10 seconds for graceful shutdown is plenty;
+#     if the main process hasn't exited by then it's hung, escalate.
+KillMode=mixed
+TimeoutStopSec=10s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=graphical-session.target

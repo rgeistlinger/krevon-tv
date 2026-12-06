@@ -1,0 +1,160 @@
+/* Stations pages (stations.html, station_editor.html).
+   Uses the portal tokens from themes/portal.css. */
+
+/* ---- Toolbar: type filter + search ---------------------------------- */
+.stn-toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.5em;
+    margin-bottom: 1.2em; padding: 0.7em;
+    background: var(--p-surface);
+    border: 1px solid var(--p-border); border-radius: var(--p-radius-lg);
+}
+.stn-toolbar select, .stn-toolbar input {
+    font-family: inherit; font-size: 0.9em;
+    color: var(--p-text); background: var(--p-surface-2);
+    border: 1px solid var(--p-border-strong); border-radius: var(--p-radius);
+    padding: 0.45em 0.7em;
+}
+.stn-toolbar select:focus, .stn-toolbar input:focus {
+    outline: none; border-color: var(--p-accent);
+    box-shadow: 0 0 0 3px var(--p-accent-ring);
+}
+.stn-toolbar select { min-width: 140px; }
+.stn-search { position: relative; flex: 1; max-width: 400px; }
+.stn-search input { width: 100%; padding-right: 2.5em; }
+.stn-search svg {
+    position: absolute; right: 0.75em; top: 50%; transform: translateY(-50%);
+    width: 16px; height: 16px; pointer-events: none;
+    color: var(--p-text-muted);
+}
+
+/* ---- Station cards --------------------------------------------------- */
+.stn-grid {
+    display: grid; gap: 0.7em;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+.stn-card {
+    display: flex; flex-direction: column;
+    padding: 0.75em 0.9em;
+    background: var(--p-surface);
+    border: 1px solid var(--p-border); border-radius: var(--p-radius-lg);
+    transition: border-color .15s var(--p-easing), transform .15s var(--p-easing), box-shadow .15s var(--p-easing);
+}
+.stn-card:hover {
+    transform: translateY(-1px);
+    border-color: var(--p-border-strong); box-shadow: var(--p-shadow);
+}
+.stn-card-head { display: flex; flex-direction: column; margin-bottom: 0.5em; }
+.stn-card-top {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 0.5em;
+    margin-bottom: 0.3em;
+}
+.stn-name {
+    flex: 1; margin: 0; overflow-wrap: break-word;
+    font-size: 1em; font-weight: 600; letter-spacing: -0.01em; color: var(--p-text);
+}
+.stn-num {
+    white-space: nowrap; font-size: 0.95em; font-weight: 500;
+    font-feature-settings: "tnum"; color: var(--p-accent);
+}
+/* The kind of channel as a coloured word, no chip. */
+.stn-kind {
+    align-self: flex-start; display: inline-flex; align-items: center;
+    font-size: 0.76em; font-weight: 650; line-height: 1.4;
+    letter-spacing: 0.05em; text-transform: uppercase;
+}
+.stn-kind[data-kind="standard"]  { color: #b3c5ff; }
+.stn-kind[data-kind="web"]       { color: #ffb088; }
+.stn-kind[data-kind="guide"]     { color: #d4b6ff; }
+.stn-kind[data-kind="loop"]      { color: #fca5a5; }
+.stn-kind[data-kind="streaming"] { color: #b8f5cf; }
+.stn-kind[data-kind="playlist"]  { color: #f9a8d4; }
+.stn-kind[data-kind="music"]     { color: #99f6e4; background: rgba(45,212,191,0.12); }
+/* Channels Krevon keeps for itself (Guide, Weather, PPV, Games, the
+   rental slots): neutral, whatever their underlying kind. */
+.stn-kind[data-kind="system"]    { color: #cbd5e1; background: rgba(148,163,184,0.14); }
+
+.stn-card-buttons {
+    display: flex; flex-wrap: wrap; gap: 0.35em;
+    padding-top: 0.5em; border-top: 1px solid var(--p-border);
+}
+.stn-card-buttons .p-btn {
+    flex: 1 1 auto; min-width: 5em;
+    padding: 0.3em 0.55em; font-size: 0.78em; text-align: center;
+}
+.stn-card-buttons .stn-delete { flex-basis: 100%; color: #f85149; }
+
+/* ---- List states ------------------------------------------------------ */
+.stn-note { padding: 2em; text-align: center; font-size: 0.95em; color: var(--p-text-muted); }
+.stn-none {
+    padding: 3em 1em; text-align: center; color: var(--p-text-muted);
+    background: var(--p-surface);
+    border: 1px dashed var(--p-border-strong); border-radius: var(--p-radius-lg);
+}
+.stn-none h3 { margin-bottom: 0.5em; color: var(--p-text-muted); }
+.stn-failed {
+    margin: 1em 0; padding: 1em; color: #fecaca;
+    background: var(--p-danger-soft);
+    border: 1px solid rgba(248,113,113,0.3); border-radius: var(--p-radius);
+}
+
+/* ---- New-station dialog ---------------------------------------------- */
+.stn-dialog {
+    position: fixed; inset: 0; z-index: 1000; padding: 1em;
+    display: flex; align-items: center; justify-content: center;
+}
+.stn-dialog[hidden] { display: none; }
+.stn-dialog-scrim {
+    position: absolute; inset: 0;
+    background: rgba(0,0,0,0.6); backdrop-filter: blur(4px);
+}
+/* Opaque popover colour: the dialog sits over dimmed content. */
+.stn-dialog-panel {
+    position: relative; width: 100%; max-width: 800px; max-height: 90vh; overflow-y: auto;
+    background: var(--p-popover);
+    border: 1px solid var(--p-border); border-radius: var(--p-radius-xl);
+    box-shadow: var(--p-shadow-lg);
+}
+.stn-dialog-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 1.2em 1.4em; border-bottom: 1px solid var(--p-border);
+}
+.stn-dialog-head h2 { margin: 0; font-size: 1.2em; font-weight: 600; color: var(--p-text); }
+.stn-dialog-x {
+    display: flex; align-items: center; justify-content: center;
+    width: 1.4em; height: 1.4em; padding: 0;
+    font-size: 1.6em; line-height: 1; cursor: pointer;
+    color: var(--p-text-muted); background: none; border: 0; border-radius: var(--p-radius-sm);
+    transition: color .15s, background .15s;
+}
+.stn-dialog-x:hover { color: var(--p-text); background: var(--p-surface-2); }
+.stn-dialog-body { padding: 1.4em; }
+.stn-dialog-body > p { margin: 0 0 1.5em; color: var(--p-text-muted); }
+
+.stn-kinds {
+    display: grid; gap: 0.8em;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+.stn-kind-pick {
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+    width: 100%; padding: 1.2em 1em;
+    font: inherit; color: inherit; text-align: center; cursor: pointer;
+    background: var(--p-surface-2);
+    border: 1px solid var(--p-border-strong); border-radius: var(--p-radius-lg);
+    transition: border-color .15s var(--p-easing), background .15s var(--p-easing), transform .15s var(--p-easing), box-shadow .15s var(--p-easing);
+}
+.stn-kind-pick:hover, .stn-kind-pick:focus-visible {
+    outline: none; transform: translateY(-1px);
+    border-color: var(--p-accent); background: var(--p-surface-3);
+    box-shadow: 0 4px 14px rgba(124,156,255,0.15);
+}
+.stn-kind-pick svg { flex: none; width: 38px; height: 38px; margin: 0 0 0.45em; color: var(--p-accent); }
+.stn-kind-pick h3 { margin: 0 0 0.4em; font-size: 1em; font-weight: 600; color: var(--p-text); }
+.stn-kind-pick p { margin: 0; font-size: 0.85em; line-height: 1.4; color: var(--p-text-muted); }
+
+@media (max-width: 768px) {
+    .stn-grid { grid-template-columns: 1fr; }
+    .stn-toolbar { flex-direction: column; align-items: stretch; }
+    .stn-search { max-width: 100%; }
+    .stn-kinds { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+    .stn-dialog-panel { max-height: 95vh; }
+}

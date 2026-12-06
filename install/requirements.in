@@ -1,0 +1,12 @@
+python-mpv
+fastapi
+uvicorn
+PySide6>=6.8
+jsonschema
+requests
+mutagen
+evdev ; sys_platform == "linux"
+zeroconf
+astral
+qrcode[pil]
+sqlean.py

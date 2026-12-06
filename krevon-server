@@ -1,0 +1,3427 @@
+#!/usr/bin/env bash
+# krevon-server — install, update, check and look after the Krevon server.
+#
+#   ./krevon-server install      guided first install (safe to run again)
+#   ./krevon-server update       get the new version; goes back by itself
+#                                if the new one does not come up healthy
+#   ./krevon-server status       is it running, which version, where
+#   ./krevon-server doctor       check everything and say how to fix it
+#   ./krevon-server help         every command and option
+#
+# The server comes as a ready-built image in a release (a folder with a
+# manifest, the image, this script's kit and the source), from the one
+# place Krevon is published — or from a copy of that folder on a disk,
+# with no network at all. Building the image on this machine from source
+# (--build) is the other way; that one downloads from Docker Hub, Debian
+# and the Python package index (release review 2026-11-28).
+#
+# It needs bash, the usual core tools (sed, grep, awk, df, du, tar,
+# sha256sum) and Docker with Compose version 2. Downloading a release
+# needs curl or wget; a signed release needs openssl; --build from a git
+# checkout needs git. The script itself contacts the release location
+# and nothing else.
+#
+# Three rules it keeps:
+#   * It never deletes, moves or renames anything in your media folder.
+#   * It never chooses a password, PIN or code for you.
+#   * It acts only on the server installed from THIS folder. Another
+#     Krevon on the same machine is left alone.
+#
+# The settings it writes are in .env (docs/install-master.md lists them);
+# its own notes and the logs of failed updates are in .krevon-server/.
+
+set -u
+set -o pipefail
+
+SERVICE="krevon-master"
+DEFAULT_PORT=7979
+IMAGE_GB=3            # the image is about 2.1 GB; this is image + what a build needs on top
+STATE_NAME=".krevon-server"
+# Raised when a release needs a newer copy of this script to install it
+# (a release's manifest says the least it accepts: "min_script").
+SCRIPT_VERSION=1
+
+# ---------------------------------------------------------------------------
+# Where this script lives — through symlinks, from any directory
+# ---------------------------------------------------------------------------
+
+resolve_home() {
+    local self="${BASH_SOURCE[0]}" dir
+    while [ -L "$self" ]; do
+        dir="$(cd -P "$(dirname "$self")" && pwd)"
+        self="$(readlink "$self")"
+        case "$self" in /*) ;; *) self="$dir/$self" ;; esac
+    done
+    cd -P "$(dirname "$self")" && pwd
+}
+
+# During an update the code in this folder is replaced, this file
+# included, and bash reads a script as it goes. So `update` and
+# `rollback` run from a copy (see run_from_copy); KREVON_SERVER_HOME then
+# says where the real folder is.
+HOME_DIR="${KREVON_SERVER_HOME:-$(resolve_home)}"
+STATE_DIR="$HOME_DIR/$STATE_NAME"
+ENV_FILE="$HOME_DIR/.env"
+HELPER="${KREVON_SERVER_HELPER:-$HOME_DIR/install/krevon_server_helper.py}"
+SCRIPT_NAME="./krevon-server"
+# Where releases are downloaded from, and the key their manifests are
+# signed with. Both are single files so that one edit sets each.
+RELEASE_CONF="$HOME_DIR/install/release-source.conf"
+RELEASE_KEY="$HOME_DIR/install/release-signing-key.pem"
+
+# ---------------------------------------------------------------------------
+# Talking to the person at the keyboard
+# ---------------------------------------------------------------------------
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'
+    C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'; C_OFF=$'\033[0m'
+else
+    C_RED=""; C_GREEN=""; C_YELLOW=""; C_BOLD=""; C_DIM=""; C_OFF=""
+fi
+
+say()   { printf '%s\n' "$*"; }
+step()  { printf '\n%s%s%s\n' "$C_BOLD" "$*" "$C_OFF"; }
+good()  { printf '  %s[ok]%s %s\n' "$C_GREEN" "$C_OFF" "$*"; }
+note()  { printf '  %s[--]%s %s\n' "$C_DIM" "$C_OFF" "$*"; }
+warn()  { printf '  %s[!!]%s %s\n' "$C_YELLOW" "$C_OFF" "$*"; }
+bad()   { printf '  %s[XX]%s %s\n' "$C_RED" "$C_OFF" "$*"; }
+# The line under a finding that says what to do about it.
+fix()   { printf '       %s\n' "$@"; }
+
+die() {
+    printf '\n%s%s%s\n' "$C_RED" "$1" "$C_OFF" >&2
+    shift
+    [ $# -gt 0 ] && printf '%s\n' "$@" >&2
+    exit 1
+}
+
+PROBLEMS=0
+WARNINGS=0
+problem() { PROBLEMS=$((PROBLEMS + 1)); bad "$1"; shift; [ $# -gt 0 ] && fix "$@"; return 0; }
+caution() { WARNINGS=$((WARNINGS + 1)); warn "$1"; shift; [ $# -gt 0 ] && fix "$@"; return 0; }
+
+ASSUME_YES="${KREVON_ASSUME_YES:-0}"
+STDIN_DONE=0
+
+# ask "Question" "default" → the answer in $REPLY_TEXT. With --yes, or
+# when there is nothing left to read, the default.
+ask() {
+    local question="$1" default="${2:-}" line=""
+    REPLY_TEXT="$default"
+    if [ "$ASSUME_YES" = 1 ] || [ "$STDIN_DONE" = 1 ]; then
+        return 0
+    fi
+    if [ -n "$default" ]; then
+        printf '%s [%s]: ' "$question" "$default"
+    else
+        printf '%s: ' "$question"
+    fi
+    if IFS= read -r line; then
+        # Someone who pasted a path with quotes or a trailing space
+        # meant the path.
+        line="$(printf '%s' "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+        [ -t 0 ] || printf '%s\n' "$line"
+        [ -n "$line" ] && REPLY_TEXT="$line"
+    else
+        STDIN_DONE=1
+        printf '\n'
+    fi
+    return 0
+}
+
+# confirm "Question" default(y|n) → 0 for yes
+confirm() {
+    local question="$1" default="${2:-n}" hint="[y/N]"
+    [ "$default" = y ] && hint="[Y/n]"
+    if [ "$ASSUME_YES" = 1 ]; then
+        return 0
+    fi
+    ask "$question $hint" ""
+    case "$REPLY_TEXT" in
+        y|Y|yes|Yes|YES) return 0 ;;
+        n|N|no|No|NO) return 1 ;;
+        "") [ "$default" = y ] ;;
+        *) return 1 ;;
+    esac
+}
+
+human_kb() {
+    awk -v kb="${1:-0}" 'BEGIN {
+        if (kb >= 1048576) printf "%.1f GB", kb / 1048576;
+        else if (kb >= 1024) printf "%.0f MB", kb / 1024;
+        else printf "%d KB", kb }'
+}
+
+# ---------------------------------------------------------------------------
+# .env: read and write single settings without disturbing the rest
+# ---------------------------------------------------------------------------
+
+# env_get KEY [FILE] → the value (quotes removed). Fails when not set.
+env_get() {
+    local key="$1" file="${2:-$ENV_FILE}" line value
+    [ -f "$file" ] || return 1
+    line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}=" "$file" 2>/dev/null | tail -n 1)"
+    [ -n "$line" ] || return 1
+    value="${line#*=}"
+    case "$value" in
+        \'*\') value="${value#\'}"; value="${value%\'}" ;;
+        \"*\") value="${value#\"}"; value="${value%\"}" ;;
+        *) value="$(printf '%s' "$value" | sed -e 's/[[:space:]]#.*$//' -e 's/[[:space:]]*$//')" ;;
+    esac
+    printf '%s' "$value"
+}
+
+# How a value is written so that Compose reads back exactly this text:
+# bare when it is plain, in single quotes otherwise (Compose takes
+# single-quoted text literally; unquoted and double-quoted text would
+# have $NAME replaced).
+env_quote() {
+    case "$1" in
+        "") printf '' ;;
+        *[!A-Za-z0-9_./:@+,=-]*) printf "'%s'" "$1" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# env_set FILE KEY VALUE — replace the line that sets KEY (or the
+# commented-out example of it), or add one at the end.
+env_set() {
+    local file="$1" key="$2" value="$3" tmp line written=0 active=0
+    tmp="$file.tmp.$$"
+    grep -Eq "^[[:space:]]*(export[[:space:]]+)?${key}=" "$file" 2>/dev/null && active=1
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ "$active" = 1 ]; then
+            case "$line" in
+                "$key="*|"export $key="*)
+                    [ "$written" = 0 ] && printf '%s=%s\n' "$key" "$(env_quote "$value")"
+                    written=1
+                    continue ;;
+            esac
+        elif [ "$written" = 0 ]; then
+            case "$line" in
+                "# $key="*|"#$key="*)
+                    printf '%s=%s\n' "$key" "$(env_quote "$value")"
+                    written=1
+                    continue ;;
+            esac
+        fi
+        printf '%s\n' "$line"
+    done < "$file" > "$tmp"
+    [ "$written" = 1 ] || printf '%s=%s\n' "$key" "$(env_quote "$value")" >> "$tmp"
+    mv "$tmp" "$file"
+}
+
+# env_unset FILE KEY — turn the line that sets KEY back into a comment.
+env_unset() {
+    local file="$1" key="$2" tmp line
+    tmp="$file.tmp.$$"
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "$key="*) printf '# %s\n' "$line" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done < "$file" > "$tmp"
+    mv "$tmp" "$file"
+}
+
+abs_path() {     # a path as given in .env → absolute (relative means: to this folder)
+    case "$1" in
+        /*) printf '%s' "$1" ;;
+        ./*) printf '%s/%s' "$HOME_DIR" "${1#./}" ;;
+        *) printf '%s/%s' "$HOME_DIR" "$1" ;;
+    esac
+}
+
+physical() {     # the real path of an existing folder, or the text unchanged
+    ( cd -P "$1" 2>/dev/null && pwd ) || printf '%s' "$1"
+}
+
+# ---------------------------------------------------------------------------
+# This install's settings
+# ---------------------------------------------------------------------------
+
+load_settings() {
+    PROJECT="$(env_get COMPOSE_PROJECT_NAME || true)";        [ -n "$PROJECT" ] || PROJECT="krevon"
+    IMAGE="$(env_get KREVON_IMAGE || true)";                  [ -n "$IMAGE" ] || IMAGE="krevon-krevon-master"
+    CONTAINER_NAME="$(env_get KREVON_CONTAINER_NAME || true)"; [ -n "$CONTAINER_NAME" ] || CONTAINER_NAME="krevon-master"
+    NETWORK="$(env_get KREVON_NETWORK || true)";              [ -n "$NETWORK" ] || NETWORK="host"
+    BIND="$(env_get KREVON_BIND || true)";                    [ -n "$BIND" ] || BIND="0.0.0.0"
+    MEDIA_DIR="$(env_get KREVON_MEDIA_DIR || true)"
+    CONFS_DIR="$(abs_path "$(env_get KREVON_CONFS_DIR || echo ./confs)")"
+    LOGOS_DIR="$(abs_path "$(env_get KREVON_LOGOS_DIR || echo ./logos)")"
+    RUNTIME_DIR="$(abs_path "$(env_get KREVON_RUNTIME_DIR || echo ./runtime)")"
+    RUN_UID="$(env_get KREVON_UID || true)"; [ -n "$RUN_UID" ] || RUN_UID=0
+    RUN_GID="$(env_get KREVON_GID || true)"; [ -n "$RUN_GID" ] || RUN_GID=0
+    TZ_NAME="$(env_get TZ || true)"
+}
+
+# The port the server answers on, as seen from this machine.
+server_port() {
+    local port=""
+    if [ "$NETWORK" = bridge ]; then
+        port="$(env_get KREVON_PORT || true)"
+    elif [ -r "$CONFS_DIR/main_config.json" ]; then
+        # Host networking: the server listens on server_port from its own
+        # settings (the setup wizard can change it), not on anything in .env.
+        port="$(sed -n 's/.*"server_port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+                "$CONFS_DIR/main_config.json" 2>/dev/null | head -n 1)"
+    fi
+    printf '%s' "${port:-$DEFAULT_PORT}"
+}
+
+# ---------------------------------------------------------------------------
+# Docker
+# ---------------------------------------------------------------------------
+
+# Compose for THIS install: its folder, its project name, its files. The
+# shell's own TZ and KREVON_* variables are taken out first — Compose
+# prefers them to .env, and .env is the one place this install is
+# described.
+compose() {
+    local files
+    files=(-f "$HOME_DIR/docker-compose.yml")
+    [ -f "$HOME_DIR/docker-compose.override.yml" ] && files+=(-f "$HOME_DIR/docker-compose.override.yml")
+    [ "$NETWORK" = bridge ] && files+=(-f "$HOME_DIR/docker-compose.bridge.yml")
+    (
+        unset TZ KREVON_MEDIA_DIR KREVON_CONFS_DIR KREVON_LOGOS_DIR KREVON_RUNTIME_DIR \
+              KREVON_UID KREVON_GID KREVON_TRANSCRIPTS KREVON_IMAGE KREVON_CONTAINER_NAME \
+              KREVON_PORT KREVON_BIND KREVON_NETWORK COMPOSE_PROJECT_NAME COMPOSE_FILE
+        if [ -n "${BUILD_LABEL:-}" ]; then
+            export KREVON_BUILD="$BUILD_LABEL"
+            # Also in .env, which Compose reads itself: the variable alone
+            # is lost when `docker` is a wrapper that runs `sudo docker`
+            # (common on a Synology), and then every update came up as
+            # build "unknown" and was rolled back (found on DSM, 2026-11-29).
+            [ -f "$HOME_DIR/.env" ] && env_set "$HOME_DIR/.env" KREVON_BUILD "$BUILD_LABEL"
+        fi
+        docker compose --project-directory "$HOME_DIR" -p "$PROJECT" "${files[@]}" "$@"
+    )
+}
+
+# Every Krevon server container on this machine, and anything holding
+# the name this install wants:  name|project|folder|state
+krevon_containers() {
+    local format='{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}|{{.State}}'
+    {
+        docker ps -a --filter "label=com.docker.compose.service=$SERVICE" --format "$format" 2>/dev/null
+        docker ps -a --filter "name=^/${CONTAINER_NAME}\$" --format "$format" 2>/dev/null
+    } | sort -u
+}
+
+# A server that is NOT this folder's but would be hit by this folder's
+# commands (same project name or same container name). Prints its line.
+foreign_server() {
+    local line name project folder
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        name="${line%%|*}"; line="${line#*|}"
+        project="${line%%|*}"; line="${line#*|}"
+        folder="${line%%|*}"
+        if [ -n "$folder" ] && [ "$(physical "$folder")" = "$HOME_DIR" ] && [ "$project" = "$PROJECT" ]; then
+            continue
+        fi
+        if [ "$project" = "$PROJECT" ] || [ "$name" = "$CONTAINER_NAME" ]; then
+            printf '%s|%s|%s\n' "$name" "$project" "${folder:-not started with Compose}"
+            return 0
+        fi
+    done <<EOF
+$(krevon_containers)
+EOF
+    return 1
+}
+
+# Refuse to go on when this folder's commands would land on someone
+# else's server. Called before anything that starts, stops or removes.
+only_ours() {
+    local other name rest folder
+    other="$(foreign_server)" || return 0
+    name="${other%%|*}"; rest="${other#*|}"; folder="${rest#*|}"
+    die "Another Krevon server already uses this name on this machine." \
+        "" \
+        "  Container:      $name" \
+        "  Installed from: $folder" \
+        "  This folder:    $HOME_DIR" \
+        "" \
+        "Nothing was changed. To look after that server, run the script in its own" \
+        "folder:  cd \"$folder\" && $SCRIPT_NAME status" \
+        "To run a second server beside it from this folder, give this one its own" \
+        "names and port (docs/install-master.md, \"Two servers on one host\")."
+}
+
+# This install's container, by NAME (so that every command this script
+# runs says in plain text what it is aimed at). Found by its Compose
+# labels, not by the name .env asks for: an override file may rename it.
+container_id() {
+    docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
+        --filter "label=com.docker.compose.service=$SERVICE" --format '{{.Names}}' 2>/dev/null | head -n 1
+}
+
+inspect() { docker inspect -f "$2" "$1" 2>/dev/null; }
+
+# The build a container was made from: the KREVON_BUILD its image carries.
+container_build() {
+    inspect "$1" '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^KREVON_BUILD=//p' | head -n 1
+}
+
+image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
+
+# Run the helper inside the server's container; when the server is not
+# running, in a throw-away container made from the same image with the
+# same folders and user. Prints the helper's key=value lines.
+helper() {
+    local cid
+    cid="$(container_id)"
+    if [ -n "$cid" ] && [ "$(inspect "$cid" '{{.State.Status}}')" = running ]; then
+        docker exec -i "$cid" python3 - "$@" < "$HELPER"
+    else
+        compose run --rm --no-deps -T "$SERVICE" python3 - "$@" < "$HELPER" 2>>"$STATE_DIR/helper.log"
+    fi
+}
+
+# Always in a throw-away container: for work that needs the server stopped.
+helper_offline() {
+    compose run --rm --no-deps -T "$SERVICE" python3 - "$@" < "$HELPER" 2>>"$STATE_DIR/helper.log"
+}
+
+kv() { printf '%s\n' "$2" | sed -n "s/^$1=//p" | head -n 1; }
+
+same_build() {   # two build labels name the same commit (one may be a longer hash)
+    [ -n "$1" ] && [ -n "$2" ] && [ "$1" != unknown ] && [ "$2" != unknown ] || return 1
+    # A label made from a source archive ("1.2.0+3f9a…") is not a hash:
+    # "1.2.0" must not pass for it.
+    case "$1$2" in *+*) [ "$1" = "$2" ]; return ;; esac
+    case "$1" in "$2"*) return 0 ;; esac
+    case "$2" in "$1"*) return 0 ;; esac
+    return 1
+}
+
+# ---------------------------------------------------------------------------
+# Files this script creates belong to whoever owns the folder
+# ---------------------------------------------------------------------------
+
+folder_owner() { ls -nd "$HOME_DIR" | awk '{print $3 ":" $4}'; }
+
+# Under sudo the script is root, but .env, the data folders and the git
+# checkout are the user's: hand new files back, and run git as the user
+# (git as root would leave root-owned files inside .git, and refuses a
+# folder it does not own).
+give_back() {
+    [ "$(id -u)" = 0 ] || return 0
+    local owner
+    owner="$(folder_owner)"
+    [ "${owner%%:*}" != 0 ] || return 0
+    chown -R "$owner" "$@" 2>/dev/null || true
+}
+
+as_owner() {
+    local owner uid
+    owner="$(folder_owner)"; uid="${owner%%:*}"
+    if [ "$(id -u)" = 0 ] && [ "$uid" != 0 ]; then
+        if command -v sudo >/dev/null 2>&1; then
+            sudo -n -u "#$uid" -- "$@"
+        elif command -v runuser >/dev/null 2>&1; then
+            runuser -u "$(id -nu "$uid")" -- "$@"
+        else
+            "$@"
+        fi
+    else
+        "$@"
+    fi
+}
+
+git_here() { as_owner git -C "$HOME_DIR" "$@"; }
+
+is_git() { [ -d "$HOME_DIR/.git" ] && command -v git >/dev/null 2>&1; }
+
+state_dir() {
+    mkdir -p "$STATE_DIR/logs" 2>/dev/null || die "Can't write in $HOME_DIR." \
+        "The script keeps its notes in $STATE_DIR. Run it as the user who owns this folder, or with sudo."
+    give_back "$STATE_DIR"
+}
+
+code_version() {   # the product version in this folder's code
+    sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$HOME_DIR/krevon/__init__.py" 2>/dev/null | head -n 1
+}
+
+code_label() {     # what this folder's code is called in GET /version → build
+    if is_git; then
+        git_here rev-parse --short HEAD 2>/dev/null
+    elif [ -f "$STATE_DIR/build-label" ]; then
+        cat "$STATE_DIR/build-label"
+    else
+        code_version
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# One run at a time
+# ---------------------------------------------------------------------------
+
+LOCKED=0
+lock() {
+    state_dir
+    local lockdir="$STATE_DIR/lock" pid
+    if ! mkdir "$lockdir" 2>/dev/null; then
+        pid="$(cat "$lockdir/pid" 2>/dev/null || true)"
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            die "Another $SCRIPT_NAME is working on this server right now (process $pid)." \
+                "Wait for it to finish, then run this again."
+        fi
+        # Left behind by a run that was killed: take it over.
+        rm -rf "$lockdir"
+        mkdir "$lockdir" 2>/dev/null || die "Can't write in $STATE_DIR."
+    fi
+    echo $$ > "$lockdir/pid"
+    LOCKED=1
+}
+
+cleanup() {
+    [ "$LOCKED" = 1 ] && rm -rf "$STATE_DIR/lock"
+    [ -n "${RUN_COPY_DIR:-}" ] && rm -rf "$RUN_COPY_DIR"
+    return 0
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# update and rollback replace the code in this folder — this file too.
+# They run from a copy, with the helper copied beside it.
+run_from_copy() {
+    [ -n "${KREVON_SERVER_HOME:-}" ] && return 0
+    state_dir
+    local copy_dir="$STATE_DIR/run.$$"
+    mkdir -p "$copy_dir" || die "Can't write in $STATE_DIR."
+    cp "${BASH_SOURCE[0]}" "$copy_dir/krevon-server" && cp "$HELPER" "$copy_dir/helper.py" \
+        || die "Can't copy the script to $copy_dir."
+    trap - EXIT
+    KREVON_SERVER_HOME="$HOME_DIR" KREVON_SERVER_HELPER="$copy_dir/helper.py" \
+        RUN_COPY_DIR="$copy_dir" exec bash "$copy_dir/krevon-server" "$@"
+}
+
+# ---------------------------------------------------------------------------
+# Checks. Each prints one finding and, when something is wrong, what to do.
+# ---------------------------------------------------------------------------
+
+require_linux() {
+    local system release
+    system="$(uname -s 2>/dev/null || echo unknown)"
+    release="$(uname -r 2>/dev/null || echo)"
+    case "$system" in
+        Linux) ;;
+        Darwin)
+            die "This script runs on Linux. This is a Mac." \
+                "The Krevon server is supported on a Linux machine or NAS only: it shares the" \
+                "host's network so that TVs find it, and Docker Desktop on a Mac cannot do that." \
+                "docs/install-master.md (\"Host networking\") describes the by-hand way to try it" \
+                "on a Mac anyway; that way is not supported." ;;
+        *)
+            die "This script runs on Linux. This looks like $system." \
+                "The Krevon server is supported on a Linux machine or NAS only" \
+                "(docs/install-master.md, \"What you need\")." ;;
+    esac
+    case "$release" in
+        *[Mm]icrosoft*|*WSL*)
+            [ "${KREVON_ALLOW_WSL:-0}" = 1 ] && return 0
+            die "This is Linux inside Windows (WSL), which is not a supported host." \
+                "Docker under Windows does not put the server on your home network the way a" \
+                "Linux machine does: TVs will not find it by themselves and may not reach it." \
+                "To try anyway, with bridge networking and the TVs set up by hand:" \
+                "  KREVON_ALLOW_WSL=1 $SCRIPT_NAME install --network bridge" ;;
+    esac
+}
+
+check_docker() {
+    local out version
+    if ! command -v docker >/dev/null 2>&1; then
+        problem "Docker is not installed." \
+            "Krevon runs in Docker. Install Docker Engine with its Compose plugin:" \
+            "  https://docs.docker.com/engine/install/   (pick your Linux distribution)" \
+            "On a Synology-style NAS: install \"Container Manager\" (or \"Docker\") from the" \
+            "package centre. Then run this again."
+        return 1
+    fi
+    if out="$(docker info --format '{{.ServerVersion}}' 2>&1)"; then
+        good "Docker is installed and running (version $out)."
+    else
+        case "$out" in
+            *"ermission denied"*)
+                problem "Docker is installed, but your user ($(id -un)) may not use it." \
+                    "Either run this script with sudo:" \
+                    "  sudo $SCRIPT_NAME ${COMMAND:-install}" \
+                    "  (the script itself never calls sudo; with sudo it still sets Krevon up" \
+                    "  to belong to you, not to root)" \
+                    "or allow your user to use Docker, then log out and in again:" \
+                    "  sudo usermod -aG docker $(id -un)"
+                ;;
+            *"annot connect"*|*"daemon running"*)
+                problem "Docker is installed but not running." \
+                    "Start it:  sudo systemctl enable --now docker" \
+                    "On a NAS: open Container Manager (or Docker) once in the web interface." \
+                    "Then run this again."
+                ;;
+            *)
+                problem "Docker does not answer." \
+                    "\`docker info\` said: $(printf '%s' "$out" | tail -n 1)"
+                ;;
+        esac
+        return 1
+    fi
+    if version="$(docker compose version --short 2>/dev/null)" && [ -n "$version" ]; then
+        case "$version" in
+            1.*|v1.*)
+                problem "Docker Compose is version $version; Krevon needs version 2 or newer." \
+                    "Install the Compose plugin (package docker-compose-plugin, or docker-compose-v2)."
+                return 1 ;;
+        esac
+        good "Docker Compose is available (version $version)."
+    elif command -v docker-compose >/dev/null 2>&1; then
+        problem "Only the old \`docker-compose\` (version 1) is installed." \
+            "Krevon needs Compose version 2, the \`docker compose\` plugin. Install the package" \
+            "docker-compose-plugin (Docker's own packages) or docker-compose-v2 (Ubuntu)," \
+            "then run this again. The old one can stay; it is not used."
+        return 1
+    else
+        problem "Docker Compose is not installed." \
+            "Install the Compose plugin: package docker-compose-plugin (Docker's own packages)" \
+            "or docker-compose-v2 (Ubuntu). On a NAS it comes with Container Manager."
+        return 1
+    fi
+    return 0
+}
+
+check_arch() {
+    local arch
+    arch="$(uname -m)"
+    case "$arch" in
+        x86_64|amd64) good "Processor type $arch is supported." ;;
+        aarch64|arm64) good "Processor type $arch (64-bit ARM) is supported." ;;
+        *)
+            problem "Processor type $arch is not supported." \
+                "Krevon needs a 64-bit machine: Intel/AMD (x86_64) or ARM (aarch64)."
+            return 1 ;;
+    esac
+}
+
+free_kb() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 {print $4}'; }
+
+# check_disk NEED_GB — room where Docker keeps images
+check_disk() {
+    local need_gb="$1" root free
+    root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)"
+    [ -n "$root" ] || root=/var/lib/docker
+    free="$(free_kb "$root")"
+    [ -n "$free" ] || free="$(free_kb /)"
+    if [ -z "$free" ]; then
+        note "Could not measure free disk space for Docker ($root)."
+        return 0
+    fi
+    if [ "$free" -lt $((need_gb * 1048576)) ]; then
+        problem "Not enough free disk space for the image: $(human_kb "$free") free where Docker keeps its data ($root)." \
+            "The Krevon image is about 2.1 GB and building it needs room on top: free up" \
+            "at least $need_gb GB there, then run this again."
+        return 1
+    fi
+    if [ "$free" -lt $(((need_gb + 5) * 1048576)) ]; then
+        caution "Disk space is tight: $(human_kb "$free") free where Docker keeps its data ($root)." \
+            "Enough for now. An update keeps the previous image until the new one works."
+    else
+        good "Enough free disk space for the image ($(human_kb "$free") free in $root)."
+    fi
+}
+
+# Is something answering on this port of this machine? (bash's own
+# network redirection: no curl or ss needed.)
+port_open() {
+    local host="$1" port="$2"
+    ( exec 3<>"/dev/tcp/$host/$port" ) 2>/dev/null
+}
+
+http_get() {      # http_get HOST PORT PATH → body on stdout; fails when nothing answers
+    local host="$1" port="$2" path="$3"
+    if command -v curl >/dev/null 2>&1; then
+        curl -s -m 10 "http://$host:$port$path"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -T 10 -O - "http://$host:$port$path"
+    else
+        exec 3<>"/dev/tcp/$host/$port" || return 1
+        printf 'GET %s HTTP/1.0\r\nHost: %s\r\n\r\n' "$path" "$host" >&3
+        sed -e '1,/^\r\{0,1\}$/d' <&3
+        exec 3<&-
+    fi
+}
+
+# The addresses other devices on the home network can use: the one the
+# default route leaves from first, then the rest. Docker's own networks
+# and VPN tunnels are left out.
+lan_ips() {
+    local primary="" others=""
+    if command -v ip >/dev/null 2>&1; then
+        primary="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)"
+        others="$(ip -4 -o addr show scope global 2>/dev/null \
+            | awk '$2 !~ /^(docker|br-|veth|virbr|lxc|lxd|cni|flannel|tailscale|zt|tun|tap|wg)/ {split($4, a, "/"); print a[1]}')"
+    fi
+    if [ -z "$primary$others" ]; then
+        others="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+    fi
+    printf '%s\n%s\n' "$primary" "$others" | awk 'NF && !seen[$0]++'
+}
+
+addresses() {     # one "http://…/" line per address to open
+    local port ip
+    port="$(server_port)"
+    if [ "$NETWORK" = bridge ] && [ "$BIND" != "0.0.0.0" ]; then
+        printf 'http://%s:%s/\n' "$BIND" "$port"
+        return 0
+    fi
+    for ip in $(lan_ips); do
+        printf 'http://%s:%s/\n' "$ip" "$port"
+    done
+}
+
+detect_timezone() {
+    local zone="" link
+    if command -v timedatectl >/dev/null 2>&1; then
+        zone="$(timedatectl show -p Timezone --value 2>/dev/null || true)"
+    fi
+    if [ -z "$zone" ] && [ -r /etc/timezone ]; then
+        zone="$(head -n 1 /etc/timezone | tr -d '[:space:]')"
+    fi
+    if [ -z "$zone" ] && [ -L /etc/localtime ]; then
+        link="$(readlink /etc/localtime)"
+        case "$link" in *zoneinfo/*) zone="${link##*zoneinfo/}" ;; esac
+    fi
+    [ -n "$zone" ] || zone="${TZ:-}"
+    printf '%s' "$zone"
+}
+
+valid_timezone() {
+    case "$1" in
+        ""|*[!A-Za-z0-9_+/-]*|/*|*..*) return 1 ;;
+    esac
+    if [ -d /usr/share/zoneinfo ]; then
+        [ -f "/usr/share/zoneinfo/$1" ]
+    else
+        return 0
+    fi
+}
+
+# The file types the scanner picks up (docs/first-channel.md).
+MEDIA_FIND=( -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mkv' -o -iname '*.mov'
+             -o -iname '*.avi' -o -iname '*.webm' -o -iname '*.wmv' -o -iname '*.flv'
+             -o -iname '*.3gp' -o -iname '*.mpg' -o -iname '*.mpeg' -o -iname '*.ts'
+             -o -iname '*.mp3' -o -iname '*.m4a' -o -iname '*.wav' -o -iname '*.flac'
+             -o -iname '*.ogg' -o -iname '*.aac' )
+MEDIA_CAP=5000
+
+# count_media DIR → how many media files, stopping at MEDIA_CAP (a big
+# library on a sleeping disk should not hold the install up).
+count_media() {
+    find "$1" \( -name '@eaDir' -o -name '@Recycle' -o -name '.Trash' -o -name 'lost+found' \
+              -o -name '$RECYCLE.BIN' -o -name '#recycle' \) -prune \
+        -o -type f \( "${MEDIA_FIND[@]}" \) -print 2>/dev/null | head -n "$MEDIA_CAP" | wc -l | tr -d ' '
+}
+
+media_folders() {  # the folders directly inside, as "a, b, c"
+    find "$1" -mindepth 1 -maxdepth 1 \( -type d -o -type l \) ! -name '.*' ! -name '@*' 2>/dev/null \
+        | sed 's|.*/||' | sort | head -n 12 | awk '{printf "%s%s", (NR > 1 ? ", " : ""), $0} END {print ""}'
+}
+
+# Links directly inside the media folder that lead OUT of it. In the
+# container only the media folder itself exists, so such a link leads
+# nowhere there — and the server removes links that lead nowhere from
+# the top of the media folder when it starts (docker-entrypoint.sh).
+outside_links() {
+    local dir="$1" link target real
+    real="$(physical "$dir")"
+    find "$dir" -mindepth 1 -maxdepth 1 -type l 2>/dev/null | while IFS= read -r link; do
+        target="$(readlink "$link")"
+        case "$target" in
+            /*) case "$target/" in "$real"/*|"$dir"/*) ;; *) printf '%s -> %s\n' "${link##*/}" "$target" ;; esac ;;
+            ../*|*/../*) printf '%s -> %s\n' "${link##*/}" "$target" ;;
+        esac
+    done
+}
+
+show_media() {     # show_media DIR → prints what is in it; sets MEDIA_COUNT
+    MEDIA_COUNT="$(count_media "$1")"
+    local folders
+    folders="$(media_folders "$1")"
+    if [ "$MEDIA_COUNT" -ge "$MEDIA_CAP" ]; then
+        good "$1: more than $MEDIA_CAP video and music files."
+    elif [ "$MEDIA_COUNT" -gt 0 ]; then
+        good "$1: $MEDIA_COUNT video and music files."
+    else
+        warn "$1: no video or music files found."
+    fi
+    [ -n "$folders" ] && fix "Folders in it: $folders"
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Building and starting
+# ---------------------------------------------------------------------------
+
+# A build step in plain words; nothing for the steps that only shuffle files.
+describe_step() {
+    case "$1" in
+        *apt-get*)          printf 'system packages: ffmpeg, mpv, fonts, subtitle tools (the longest step)' ;;
+        "COPY . ."*)        printf "Krevon's own code" ;;
+        COPY*|WORKDIR*|ARG*|ENV*|"RUN chmod"*|"RUN cp "*) ;;
+        *"pip install"*requirements-headless*) printf 'Python packages' ;;
+        *KREVON_TRANSCRIPTS*) printf 'speech-to-text packages (only if switched on)' ;;
+        FROM*)              printf 'the base system (downloaded from Docker Hub the first time)' ;;
+        *) printf '%s' "$1" | cut -c 1-64 ;;
+    esac
+}
+
+# build LOGFILE — build the image, showing one line per step and keeping
+# everything Docker printed in LOGFILE.
+build() {
+    local log="$1" pid rc shown=0 total start now last line step text
+    : > "$log"
+    # No provenance record: it carries the time of the build, so the same
+    # code would come out as a different image every time.
+    ( BUILDKIT_PROGRESS=plain BUILDX_NO_DEFAULT_ATTESTATIONS=1 compose build "$SERVICE" ) >> "$log" 2>&1 &
+    pid=$!
+    start="$(date +%s)"; last="$start"
+    while :; do
+        total="$(wc -l < "$log" | tr -d ' ')"
+        if [ "$total" -gt "$shown" ]; then
+            while IFS= read -r line; do
+                case "$line" in
+                    "#"*" ["*"/"*"] "*)
+                        step="$(printf '%s' "$line" | sed -n 's/^#[0-9]* \[\([^]]* \)\{0,1\}\([0-9]*\/[0-9]*\)\] .*/\2/p')"
+                        text="$(describe_step "${line#*] }")"
+                        [ -n "$step" ] && [ -n "$text" ] && printf '  step %-6s %s\n' "$step" "$text"
+                        last="$(date +%s)" ;;
+                    "Step "*"/"*" : "*)
+                        step="$(printf '%s' "$line" | sed -n 's/^Step \([0-9]*\/[0-9]*\) : .*/\1/p')"
+                        text="$(describe_step "${line#* : }")"
+                        [ -n "$text" ] && printf '  step %-6s %s\n' "$step" "$text"
+                        last="$(date +%s)" ;;
+                esac
+            done <<EOF
+$(sed -n "$((shown + 1)),${total}p" "$log")
+EOF
+            shown="$total"
+        fi
+        kill -0 "$pid" 2>/dev/null || break
+        now="$(date +%s)"
+        if [ $((now - last)) -ge 20 ]; then
+            printf '  %s… still working (%s s so far)%s\n' "$C_DIM" "$((now - start))" "$C_OFF"
+            last="$now"
+        fi
+        sleep 2
+    done
+    wait "$pid"; rc=$?
+    return "$rc"
+}
+
+# What a build from this folder is made of: the code and the build
+# options in .env. Kept after each build, so that a second `install
+# --build` rebuilds when an option changed (speech-to-text switched on)
+# although the code did not.
+built_as() { printf '%s|transcripts=%s\n' "${BUILD_LABEL:-unknown}" "$(env_get KREVON_TRANSCRIPTS || echo off)"; }
+
+build_failure_hint() {
+    local log="$1"
+    if grep -qi 'no space left on device' "$log"; then
+        fix "The disk filled up during the build. Free up space where Docker keeps its data, then run this again."
+    elif grep -Eqi 'temporary failure|could not resolve|name resolution|network is unreachable|i/o timeout|TLS handshake timeout|connection reset' "$log"; then
+        fix "The build could not download what it needs. Check this machine's internet connection, then run this again."
+    elif grep -qi 'toomanyrequests' "$log"; then
+        fix "Docker Hub is limiting downloads from your address right now. Wait an hour, then run this again."
+    elif grep -qi 'requires buildx' "$log"; then
+        fix "Docker's build plugin is missing. Install the package docker-buildx-plugin, then run this again."
+    else
+        fix "The reason is in the lines above; the full output is in the log file."
+    fi
+}
+
+WAIT_REASON=""
+# wait_healthy SECONDS [BUILD] — until the server answers its health
+# check (the one Docker runs, asked directly so there is no half-minute
+# wait for Docker's next round) and, when BUILD is given, says it is that
+# build. Returns 0 healthy, 1 timed out, 2 not running, 3 the server
+# refuses its database.
+wait_healthy() {
+    local timeout="$1" want="${2:-}" start now cid status restarts first="" out health got last=0
+    start="$(date +%s)"
+    WAIT_REASON=""
+    while :; do
+        cid="$(container_id)"
+        if [ -z "$cid" ]; then
+            WAIT_REASON="the container is gone"; return 2
+        fi
+        status="$(inspect "$cid" '{{.State.Status}}')"
+        restarts="$(inspect "$cid" '{{.RestartCount}}')"
+        [ -n "$first" ] || first="${restarts:-0}"
+        if [ "$status" = running ]; then
+            out="$(docker exec -i "$cid" python3 - probe --quick --timeout 5 < "$HELPER" 2>/dev/null || true)"
+            health="$(kv health "$out")"
+            if [ "$(kv refused "$out")" = 1 ]; then
+                WAIT_REASON="the server refuses the database: a newer Krevon has used it"; return 3
+            fi
+            # The verdict is the image's own health check, the command
+            # Docker runs every 30 seconds — run now instead of waited for.
+            if [ "$health" = 200 ] && ! docker exec "$cid" python3 /app/docker-healthcheck.py >/dev/null 2>&1; then
+                health="failing"
+            fi
+            if [ "$health" = 200 ]; then
+                # What the server says it is (GET /version). A server that
+                # is not set up yet answers only its setup pages; then the
+                # build its container was made from stands in.
+                got="$(kv server_build "$out")"
+                [ -n "$got" ] || got="$(container_build "$cid")"
+                # "unknown" is not a build to wait for: going back to a
+                # version that never said which build it was could
+                # otherwise never succeed (found on DSM, 2026-11-29).
+                if [ -z "$want" ] || [ "$want" = unknown ] || same_build "$got" "$want"; then
+                    return 0
+                fi
+                WAIT_REASON="the server answers, but as build ${got:-unknown}, not $want"
+            elif [ "$health" = failing ]; then
+                WAIT_REASON="the server answers, but its own health check fails"
+            else
+                WAIT_REASON="the server does not answer its health check yet"
+            fi
+        elif [ "$status" = exited ] || [ "$status" = dead ]; then
+            WAIT_REASON="the server stopped right after starting"; return 2
+        else
+            WAIT_REASON="the container is $status"
+        fi
+        if [ $(( ${restarts:-0} - first )) -ge 3 ]; then
+            WAIT_REASON="the server keeps crashing and restarting"; return 2
+        fi
+        now="$(date +%s)"
+        if [ $((now - start)) -ge "$timeout" ]; then
+            return 1
+        fi
+        if [ $((now - last)) -ge 15 ] && [ $((now - start)) -ge 10 ]; then
+            printf '  %s… waiting for the server (%s s)%s\n' "$C_DIM" "$((now - start))" "$C_OFF"
+            last="$now"
+        fi
+        sleep 2
+    done
+}
+
+# The lines of the server's output that matter when it did not come up.
+show_log_tail() {
+    local cid="$1" lines
+    lines="$(docker logs --tail 400 "$cid" 2>&1 | grep -E ':(WARNING|ERROR|CRITICAL):|Traceback|Error|error:' | tail -n 15 || true)"
+    if [ -z "$lines" ]; then
+        # Nothing that looks like an error: the last things it said,
+        # without the one-line-per-request chatter.
+        lines="$(docker logs --tail 200 "$cid" 2>&1 | grep -v '^INFO: ' | tail -n 12 || true)"
+    fi
+    if [ -n "$lines" ]; then
+        say "  Last lines of the server's log:"
+        printf '%s\n' "$lines" | cut -c 1-300 | sed 's/^/    /'
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Releases: a ready-built image, from the place Krevon is published
+# ---------------------------------------------------------------------------
+#
+# A release is one folder:
+#   manifest.json        what is in it: version, build, sizes, SHA-256 sums
+#   manifest.json.sig    the manifest's signature (when releases are signed)
+#   krevon-server-<version>-<arch>.tar.gz   the image: `docker save`, gzip
+#   krevon-server-<version>-kit.tar.gz      this script and the few files it needs
+#   krevon-server-<version>-source.tar      the source of everything in the image
+#
+# The folder can be an https address, a folder on this machine, or a USB
+# stick. Nothing but that one place is contacted: no Docker Hub, no
+# package mirror. gzip because `docker load` reads it by itself on every
+# Docker there is; nothing has to be installed to unpack it.
+
+RELEASE_SOURCE=""        # the release folder in use (address or path)
+MANIFEST=""              # its manifest, as a file on this machine
+INSECURE_UNSIGNED=0
+HOW=""                   # release | imagefile | build
+SOURCE_ARG=""
+IMAGE_FILE=""
+FETCHED=""
+
+# The base address releases are published under: <base>/latest and
+# <base>/<version>. Empty until Krevon has a download site.
+configured_release_base() {
+    local base="${KREVON_RELEASE_SOURCE:-}"
+    [ -n "$base" ] || base="$(env_get RELEASE_URL "$RELEASE_CONF" || true)"
+    printf '%s' "${base%/}"
+}
+
+is_url() { case "$1" in http://*|https://*) return 0 ;; esac; return 1; }
+
+release_arch() {
+    case "$(uname -m)" in
+        x86_64|amd64) echo amd64 ;;
+        aarch64|arm64) echo arm64 ;;
+        *) uname -m ;;
+    esac
+}
+
+# manifest KEY [FILE] — one value. The release tool writes the manifest
+# as JSON with one key per line, so that it can be read here without a
+# JSON program.
+manifest() {
+    local file="${2:-$MANIFEST}"
+    sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*//p" "$file" 2>/dev/null | head -n 1 \
+        | sed -e 's/[[:space:]]*$//' -e 's/,$//' -e 's/^"//' -e 's/"$//'
+}
+
+# A key is set when the file has a PEM block (a line that starts one);
+# the placeholder file only talks about one in its comments.
+key_configured() { [ -f "$RELEASE_KEY" ] && grep -q '^-----BEGIN PUBLIC KEY-----' "$RELEASE_KEY"; }
+
+# Braces: the shell opens "$1" for the < before a 2>/dev/null written after
+# it applies, so a file that isn't there yet (a download's .part) printed
+# "No such file or directory" in the middle of an install that worked
+# (clean install on Linux Mint, 2026-12-05).
+# When the container started, in this machine's time like the rest of
+# `status` (it said "13:04 UTC" beside a backup at "08:02", 2026-12-05).
+started_local() {
+    local at
+    at="$(inspect "$1" '{{.State.StartedAt}}')"
+    date -d "$at" '+%Y-%m-%d %H:%M' 2>/dev/null \
+        || printf '%s UTC' "$(printf '%s' "$at" | cut -c 1-16 | tr T ' ')"
+}
+
+file_size() { { wc -c < "$1"; } 2>/dev/null | tr -d ' '; }
+
+verified() {     # verified FILE SIZE SHA256
+    [ -f "$1" ] && [ "$(file_size "$1")" = "$2" ] && [ "$(sha256sum "$1" | cut -c 1-64)" = "$3" ]
+}
+
+# download URL DEST [quiet] — into DEST.part, continuing a part that is
+# already there. The caller checks the part before giving it its name.
+download() {
+    local url="$1" part="$2.part" quiet="${3:-}" rc=0 try bar
+    mkdir -p "$(dirname "$part")"
+    if command -v curl >/dev/null 2>&1; then
+        bar=(--silent --show-error)
+        [ -z "$quiet" ] && [ -t 2 ] && bar=(--progress-bar)
+        for try in 1 2; do
+            rc=0
+            curl --fail --location --retry 3 --retry-delay 2 --connect-timeout 20 \
+                "${bar[@]}" --continue-at - --output "$part" "$url" 2>"$STATE_DIR/download.err" || rc=$?
+            [ "$rc" = 0 ] && return 0
+            # 33: the server can't continue a download. 22 with a part
+            # on disk: it was asked for bytes past the end. Start over, once.
+            if [ "$try" = 1 ] && [ -s "$part" ] && { [ "$rc" = 33 ] || [ "$rc" = 22 ]; }; then
+                rm -f "$part"
+                continue
+            fi
+            return "$rc"
+        done
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -c -T 20 -O "$part" "$url" 2>"$STATE_DIR/download.err"
+    else
+        return 127
+    fi
+}
+
+need_downloader() {
+    command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || \
+        die "Downloading needs curl or wget, and this machine has neither." \
+            "Install one (Debian, Ubuntu:  sudo apt install curl), or copy the release folder to this" \
+            "machine and give its path:  $SCRIPT_NAME $COMMAND --from /path/to/release-folder" \
+            "Nothing was changed."
+}
+
+# fetch_verified NAME SIZE SHA256 — one file of the release, checked
+# against the manifest BEFORE anything uses it. Sets FETCHED to its path.
+fetch_verified() {
+    local name="$1" size="$2" sha="$3" file part have rc=0
+    case "$name" in ""|*/*|.*) die "The release's manifest names a file this script won't fetch ('$name')." "Nothing was changed." ;; esac
+    case "$size" in ""|*[!0-9]*) die "The release's manifest gives no size for $name." "Nothing was changed." ;; esac
+    if is_url "$RELEASE_SOURCE"; then
+        file="$STATE_DIR/downloads/$name"; part="$file.part"
+        if verified "$file" "$size" "$sha"; then
+            good "$name is already downloaded and matches its checksum."
+            FETCHED="$file"
+            return 0
+        fi
+        rm -f "$file"
+        have="$(file_size "$part")"; have="${have:-0}"
+        if [ "$have" -gt "$size" ]; then rm -f "$part"; have=0; fi
+        if [ "$have" -lt "$size" ]; then
+            if [ "$have" -gt 0 ]; then
+                say "  Continuing the download of $name ($(human_kb $((have / 1024))) of $(human_kb $((size / 1024))) are here)…"
+            else
+                say "  Downloading $name ($(human_kb $((size / 1024))))…"
+            fi
+            download "$RELEASE_SOURCE/$name" "$file" || rc=$?
+            if [ "$rc" != 0 ]; then
+                die "The download of $name stopped: $(tail -n 1 "$STATE_DIR/download.err" 2>/dev/null)" \
+                    "What arrived so far is kept. Run the same command again and it continues from there." \
+                    "Nothing was changed."
+            fi
+        fi
+        if ! verified "$part" "$size" "$sha"; then
+            rm -f "$part"
+            die "$name does not match the checksum in the release's manifest." \
+                "The download was damaged on the way, or the file on the server is not the one that was" \
+                "released. It has been deleted and nothing was installed. Run the command again; if it" \
+                "fails the same way, do not use this release and report it."
+        fi
+        mv "$part" "$file"
+        good "$name downloaded; size and checksum match."
+        FETCHED="$file"
+    else
+        file="$RELEASE_SOURCE/$name"
+        [ -f "$file" ] || die "The release folder has no $name." \
+            "$RELEASE_SOURCE is incomplete: copy the whole release folder again. Nothing was changed."
+        say "  Checking $name ($(human_kb $((size / 1024))))…"
+        verified "$file" "$size" "$sha" || die "$name does not match the checksum in the release's manifest." \
+            "The file in $RELEASE_SOURCE is damaged or incomplete (a copy that stopped half-way?)." \
+            "Copy the release folder again. Nothing was installed."
+        good "$name: size and checksum match."
+        FETCHED="$file"
+    fi
+}
+
+# open_release SOURCE — read and check the manifest of a release folder.
+open_release() {
+    local sig=""
+    RELEASE_SOURCE="${1%/}"
+    mkdir -p "$STATE_DIR/downloads" || die "Can't write in $STATE_DIR."
+    if is_url "$RELEASE_SOURCE"; then
+        need_downloader
+        MANIFEST="$STATE_DIR/downloads/manifest.json"
+        rm -f "$MANIFEST" "$MANIFEST.part" "$MANIFEST.sig" "$MANIFEST.sig.part"
+        download "$RELEASE_SOURCE/manifest.json" "$MANIFEST" quiet && mv "$MANIFEST.part" "$MANIFEST" \
+            || die "No release could be read from $RELEASE_SOURCE" \
+                   "($(tail -n 1 "$STATE_DIR/download.err" 2>/dev/null))" \
+                   "Check the address and this machine's connection to it. Nothing was changed."
+        if download "$RELEASE_SOURCE/manifest.json.sig" "$MANIFEST.sig" quiet 2>/dev/null; then
+            mv "$MANIFEST.sig.part" "$MANIFEST.sig"; sig="$MANIFEST.sig"
+        else
+            rm -f "$MANIFEST.sig.part"
+        fi
+    else
+        case "$RELEASE_SOURCE" in /*) ;; *) RELEASE_SOURCE="$PWD/$RELEASE_SOURCE" ;; esac
+        [ -d "$RELEASE_SOURCE" ] || die "There is no folder $RELEASE_SOURCE." "Nothing was changed."
+        MANIFEST="$RELEASE_SOURCE/manifest.json"
+        [ -f "$MANIFEST" ] || die "$RELEASE_SOURCE is not a Krevon release folder (it has no manifest.json)." "Nothing was changed."
+        [ -f "$MANIFEST.sig" ] && sig="$MANIFEST.sig"
+    fi
+    if [ "$(manifest format)" != 1 ] || [ -z "$(manifest version)" ] || [ -z "$(manifest build)" ]; then
+        die "The manifest of the release at $RELEASE_SOURCE can't be read." \
+            "It is not a Krevon release manifest, or it is from a newer kind of release than this" \
+            "script knows. Nothing was changed."
+    fi
+
+    # Who made it. A checksum from the same place as the file only shows
+    # that the file arrived whole; the signature shows the release is the
+    # publisher's. The public half of the key ships with this script.
+    if key_configured; then
+        command -v openssl >/dev/null 2>&1 || die "Checking the release's signature needs openssl, which is not installed." \
+            "Install it (Debian, Ubuntu:  sudo apt install openssl) and run this again. Nothing was changed."
+        if [ -n "$sig" ] && openssl dgst -sha256 -verify "$RELEASE_KEY" -signature "$sig" "$MANIFEST" >/dev/null 2>&1; then
+            good "The release is signed with Krevon's release key."
+        elif [ "$INSECURE_UNSIGNED" = 1 ]; then
+            caution "This release is NOT signed with Krevon's release key (--insecure-unsigned: going on anyway)." \
+                "Only do this with a release you made yourself."
+        else
+            die "This release is not signed with Krevon's release key$([ -n "$sig" ] && echo ' (the signature does not match)')." \
+                "A release from Krevon's download page always is, so this one was changed on the way, or" \
+                "comes from somewhere else. Nothing was installed." \
+                "If it is a release you built yourself, say so:  --insecure-unsigned"
+        fi
+    else
+        note "No release key is set in this copy of Krevon: files are checked against the manifest's checksums only."
+    fi
+
+    local need
+    need="$(manifest min_script)"
+    case "$need" in ""|*[!0-9]*) need=1 ;; esac
+    RELEASE_NEEDS_SCRIPT="$need"
+}
+
+# Room for the download (when there is one) and for the loaded image.
+check_release_disk() {
+    local arch size loaded root free need
+    arch="$(release_arch)"
+    size="$(manifest "image_${arch}_size")"; loaded="$(manifest "image_${arch}_loaded_bytes")"
+    case "$size" in ""|*[!0-9]*) return 0 ;; esac
+    case "$loaded" in ""|*[!0-9]*) loaded=$((size * 3)) ;; esac
+    root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)"; [ -n "$root" ] || root=/var/lib/docker
+    free="$(free_kb "$root")"; [ -n "$free" ] || free="$(free_kb /)"
+    need=$(( loaded / 1024 + 1048576 ))
+    if [ -n "$free" ] && [ "$free" -lt "$need" ]; then
+        die "Not enough free disk space for the image: $(human_kb "$free") free where Docker keeps its data ($root)." \
+            "This release needs about $(human_kb "$need") there. Free up space, then run this again. Nothing was changed."
+    fi
+    if is_url "$RELEASE_SOURCE"; then
+        free="$(free_kb "$STATE_DIR")"
+        need=$(( size / 1024 + 102400 ))
+        if [ -n "$free" ] && [ "$free" -lt "$need" ]; then
+            die "Not enough free disk space for the download: $(human_kb "$free") free in $STATE_DIR." \
+                "The image file is $(human_kb $((size / 1024))). Free up space, then run this again. Nothing was changed."
+        fi
+    fi
+    return 0
+}
+
+image_build_label() {    # the build an image says it is (its KREVON_BUILD)
+    docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | sed -n 's/^KREVON_BUILD=//p' | head -n 1
+}
+
+# Fetch, check and load the release's image; afterwards "$IMAGE:latest"
+# is that image and BUILD_LABEL its build. Nothing running is touched.
+# The release has no ready-made image for this processor type: say how to
+# build one here from the release's source (2026-12-05: on ARM it only said
+# "run from the unpacked source", and where that comes from was nowhere).
+# install calls it before anything is asked or written.
+no_image_for_this_machine() {
+    local src v get
+    src="$(manifest source_file)"; v="$(manifest version)"
+    if [ -n "$src" ]; then
+        if is_url "$RELEASE_SOURCE"; then get="curl -fLO $RELEASE_SOURCE/$src"; else get="cp \"$RELEASE_SOURCE/$src\" ."; fi
+        die "This release has no ready-made image for this machine's processor type ($(uname -m))." \
+            "Krevon can be built here from the release's source instead (a few minutes; about 6 GB free):" \
+            "  $get" \
+            "  tar -xf $src && cd krevon-server-$v-source/krevon && tar -xzf krevon-*.tar.gz && cd krevon-$v" \
+            "  ./krevon-server install --build" \
+            "Nothing was changed."
+    fi
+    die "This release has no ready-made image for this machine's processor type ($(uname -m))," \
+        "and no source to build one from. Nothing was changed."
+}
+
+load_release_image() {
+    local arch name size sha ref out
+    arch="$(release_arch)"
+    name="$(manifest "image_${arch}_file")"
+    [ -n "$name" ] || no_image_for_this_machine
+    size="$(manifest "image_${arch}_size")"; sha="$(manifest "image_${arch}_sha256")"
+    check_release_disk
+    fetch_verified "$name" "$size" "$sha"
+    load_image_file "$FETCHED" "$(manifest image_ref)"
+    BUILD_LABEL="$(manifest build)"
+    if ! same_build "$(image_build_label "$IMAGE:latest")" "$BUILD_LABEL"; then
+        die "The image in $name says it is build $(image_build_label "$IMAGE:latest"), the manifest says $BUILD_LABEL." \
+            "This release was put together wrongly; do not use it. The server was not restarted."
+    fi
+    cp "$MANIFEST" "$STATE_DIR/pending-release.json"
+    # The download has done its job; the loaded image is what counts now.
+    is_url "$RELEASE_SOURCE" && rm -f "$FETCHED"
+    return 0
+}
+
+# load_image_file FILE [NAME-INSIDE] — `docker load`, then give the
+# loaded image this install's name.
+load_image_file() {
+    local file="$1" ref="${2:-}" out
+    say "  Loading the image into Docker (a minute or two)…"
+    out="$(docker load -i "$file" 2>&1)" || die "Docker could not load $file." \
+        "$(printf '%s' "$out" | tail -n 2)" "The server was not restarted."
+    if [ -z "$ref" ] || ! docker image inspect "$ref" >/dev/null 2>&1; then
+        ref="$(printf '%s\n' "$out" | sed -n 's/^Loaded image: //p' | head -n 1)"
+    fi
+    [ -n "$ref" ] && docker image inspect "$ref" >/dev/null 2>&1 \
+        || die "Docker loaded $file, but no image came out of it." "$(printf '%s' "$out" | tail -n 2)"
+    if [ "$ref" != "$IMAGE:latest" ] && [ "$ref" != "$IMAGE" ]; then
+        docker tag "$ref" "$IMAGE:latest" || die "Could not name the loaded image $IMAGE."
+        docker rmi "$ref" >/dev/null 2>&1 || true      # only the extra name goes; the image stays
+    fi
+    good "Image loaded ($(image_build_label "$IMAGE:latest"))."
+}
+
+# pick_source FROM IMAGEFILE BUILD [VERSION] — where this install or
+# update gets Krevon from. Sets HOW and SOURCE_ARG / IMAGE_FILE.
+pick_source() {
+    local from="$1" file="$2" build="$3" version="${4:-}" base
+    if [ "$build" = 1 ]; then
+        [ -f "$HOME_DIR/Dockerfile" ] || die "--build needs Krevon's source, and this folder holds only the installer." \
+            "Get the source (the release's source bundle, or git clone) and run --build from there." \
+            "Nothing was changed."
+        HOW=build
+        return 0
+    fi
+    if [ -n "$file" ]; then
+        case "$file" in /*) ;; *) file="$PWD/$file" ;; esac
+        [ -f "$file" ] || die "There is no file $file." "Nothing was changed."
+        if [ -f "$(dirname "$file")/manifest.json" ]; then
+            HOW=release; SOURCE_ARG="$(dirname "$file")"
+        else
+            HOW=imagefile; IMAGE_FILE="$file"
+        fi
+        return 0
+    fi
+    if [ -n "$from" ]; then
+        HOW=release; SOURCE_ARG="$from"
+        return 0
+    fi
+    base="$(configured_release_base)"
+    if [ -n "$base" ]; then
+        HOW=release; SOURCE_ARG="$base/${version:-latest}"
+        return 0
+    fi
+    die "This copy of Krevon has no download location set yet, so it can't fetch a release by itself." \
+        "Two ways work:" \
+        "  $SCRIPT_NAME $COMMAND --from <release folder>     a release you already have: a folder, a USB" \
+        "  $SCRIPT_NAME $COMMAND --image <image file>        stick or an https address. No other network needed." \
+        "  $SCRIPT_NAME $COMMAND --build                     build it on this machine from this folder's source." \
+        "                                                   This downloads from Docker Hub, Debian and the" \
+        "                                                   Python package index." \
+        "Nothing was changed."
+}
+
+# ---------------------------------------------------------------------------
+# help
+# ---------------------------------------------------------------------------
+
+cmd_help() {
+    cat <<EOF
+Krevon server — install, update and look after the master.
+
+Usage:  $SCRIPT_NAME <command> [options]
+
+  install      Guided first install: checks this machine, asks where your
+               media is, gets the server, starts it and waits until it
+               answers. Safe to run again at any time.
+  update       Get the new version, restart, and check that it runs. Puts
+               the previous version back if it does not.
+               update --check       only say whether there is a newer version
+               update 1.2.0         a named version
+  rollback     Go back to the version from before the last update.
+  status       Running? Healthy? Which version, which address, disk used,
+               last database backup.
+  doctor       Check everything, with a fix for each finding. Changes nothing.
+  logs         Follow the server's log.   --errors  only warnings and errors
+                                          --no-follow, -n LINES
+  start | stop | restart
+  backup       Take a database snapshot now.   backup "before the big edit"
+  uninstall    Stop and remove the container and the image. Your media is
+               never touched; Krevon's data stays unless you add
+               --delete-data and confirm it.
+  compose ...  Run \`docker compose\` for this install (right folder, project
+               and files), e.g.  $SCRIPT_NAME compose ps
+  verify       Check a release without installing it: its signature and every
+               file against its checksum.   verify --from WHERE
+  help | version
+
+Where install and update get Krevon from:
+
+  (nothing)              the download location set in install/release-source.conf
+  --from WHERE           a release folder: an https address, a folder on this
+                         machine, a USB stick. Nothing else is contacted.
+  --image FILE           a release's image file you already have
+  --build                build it here from the source in this folder (downloads
+                         from Docker Hub, Debian and the Python package index)
+  --insecure-unsigned    accept a release that is not signed with Krevon's key
+                         (for a release you built yourself)
+
+install options (each can also be given as an environment variable; with
+--yes nothing is asked):
+
+  --media-dir DIR        KREVON_MEDIA_DIR   your media folder (required)
+  --data-dir DIR         KREVON_DATA_DIR    where Krevon keeps settings, database and
+                                            backups (default: this folder)
+  --port N               KREVON_PORT        port of the web portal (default $DEFAULT_PORT)
+  --timezone ZONE        KREVON_TZ          e.g. Europe/Berlin (default: this machine's)
+  --run-as user|root     KREVON_RUN_AS      who the server runs as (default: you)
+  --network host|bridge  KREVON_NETWORK     host (default) lets TVs find the server by
+                                            themselves; bridge publishes one port
+  --bind ADDRESS         KREVON_BIND        bridge only: publish on this address only
+  --project NAME         COMPOSE_PROJECT_NAME    \\ only for a second server on the
+  --container-name NAME  KREVON_CONTAINER_NAME    > same machine: each needs its
+  --image-name NAME      KREVON_IMAGE            /  own names and port
+  --allow-empty-media                       accept a media folder with no media in it
+  --yes, -y              KREVON_ASSUME_YES=1     take the defaults, ask nothing
+
+Other options:
+  update:     --allow-downgrade   --even-if-busy   --timeout SECONDS (default 300)
+              --build --archive FILE   build from a source archive instead of git
+  rollback:   --yes   --use-older-snapshot
+  uninstall:  --yes   --delete-data   --confirm-delete-data=<database folder>
+
+Documentation: docs/install-master.md, docs/troubleshooting.md
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# install
+# ---------------------------------------------------------------------------
+
+is_synology() { [ -f /etc/synoinfo.conf ] || [ -d /usr/syno ]; }
+
+# Who is installing: the user behind sudo when there is one.
+invoking_user() {
+    if [ "$(id -u)" = 0 ] && [ -n "${SUDO_UID:-}" ] && [ "${SUDO_UID}" != 0 ]; then
+        printf '%s:%s' "$SUDO_UID" "${SUDO_GID:-$SUDO_UID}"
+    else
+        printf '%s:%s' "$(id -u)" "$(id -g)"
+    fi
+}
+
+can_read_as() {   # can_read_as UID DIR — may that user list the folder?
+    local uid="$1" dir="$2"
+    if [ "$(id -u)" = "$uid" ] || [ "$uid" = 0 ]; then
+        [ -r "$dir" ] && [ -x "$dir" ]
+    elif [ "$(id -u)" = 0 ] && command -v sudo >/dev/null 2>&1; then
+        sudo -n -u "#$uid" test -r "$dir" -a -x "$dir" 2>/dev/null
+    else
+        [ -r "$dir" ] && [ -x "$dir" ]
+    fi
+}
+
+owner_uid() { ls -nd "$1" 2>/dev/null | awk '{print $3}'; }
+
+cmd_install() {
+    local opt_media="${KREVON_MEDIA_DIR:-}" opt_data="${KREVON_DATA_DIR:-}" opt_port="${KREVON_PORT:-}"
+    local opt_tz="${KREVON_TZ:-}" opt_run_as="${KREVON_RUN_AS:-}" opt_network="${KREVON_NETWORK:-}"
+    local opt_bind="${KREVON_BIND:-}" opt_project="${COMPOSE_PROJECT_NAME:-}"
+    local opt_container="${KREVON_CONTAINER_NAME:-}" opt_image="${KREVON_IMAGE:-}"
+    local allow_empty=0 timeout="${KREVON_HEALTH_TIMEOUT:-240}"
+    local opt_from="" opt_file="" opt_build=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --from) opt_from="${2:-}"; shift ;;
+            --from=*) opt_from="${1#*=}" ;;
+            --image) opt_file="${2:-}"; shift ;;
+            --image=*) opt_file="${1#*=}" ;;
+            --build) opt_build=1 ;;
+            --insecure-unsigned) INSECURE_UNSIGNED=1 ;;
+            --media-dir) opt_media="${2:-}"; shift ;;
+            --media-dir=*) opt_media="${1#*=}" ;;
+            --data-dir) opt_data="${2:-}"; shift ;;
+            --data-dir=*) opt_data="${1#*=}" ;;
+            --port) opt_port="${2:-}"; shift ;;
+            --port=*) opt_port="${1#*=}" ;;
+            --timezone|--tz) opt_tz="${2:-}"; shift ;;
+            --timezone=*|--tz=*) opt_tz="${1#*=}" ;;
+            --run-as) opt_run_as="${2:-}"; shift ;;
+            --run-as=*) opt_run_as="${1#*=}" ;;
+            --network) opt_network="${2:-}"; shift ;;
+            --network=*) opt_network="${1#*=}" ;;
+            --bind) opt_bind="${2:-}"; shift ;;
+            --bind=*) opt_bind="${1#*=}" ;;
+            --project) opt_project="${2:-}"; shift ;;
+            --project=*) opt_project="${1#*=}" ;;
+            --container-name) opt_container="${2:-}"; shift ;;
+            --container-name=*) opt_container="${1#*=}" ;;
+            --image-name) opt_image="${2:-}"; shift ;;
+            --image-name=*) opt_image="${1#*=}" ;;
+            --timeout) timeout="${2:-}"; shift ;;
+            --timeout=*) timeout="${1#*=}" ;;
+            --allow-empty-media) allow_empty=1 ;;
+            --yes|-y) ASSUME_YES=1 ;;
+            *) die "install: unknown option $1" "See: $SCRIPT_NAME help" ;;
+        esac
+        shift
+    done
+
+    say "${C_BOLD}Krevon server — install${C_OFF}"
+    say "Folder: $HOME_DIR"
+    require_linux
+    [ -f "$HOME_DIR/docker-compose.yml" ] && [ -f "$HOME_DIR/.env.example" ] && [ -f "$HELPER" ] \
+        || die "This folder is not a complete copy of Krevon's installer." \
+               "docker-compose.yml, .env.example or install/krevon_server_helper.py is missing from $HOME_DIR." \
+               "Unpack the installer kit again (or get the source again) and run the script from there."
+    pick_source "$opt_from" "$opt_file" "$opt_build"
+
+    step "1. Checking this machine"
+    check_docker || die "Fix the above, then run this again:  $SCRIPT_NAME install"
+    check_arch || die "Krevon can't run on this machine."
+
+    # This install's names: what was asked for now, else what .env says,
+    # else the standard ones.
+    load_settings
+    [ -n "$opt_project" ] && PROJECT="$opt_project"
+    [ -n "$opt_container" ] && CONTAINER_NAME="$opt_container"
+    [ -n "$opt_image" ] && IMAGE="$opt_image"
+    [ -n "$opt_network" ] && NETWORK="$opt_network"
+    [ -n "$opt_bind" ] && BIND="$opt_bind"
+    case "$NETWORK" in host|bridge) ;; *) die "--network must be host or bridge (got '$NETWORK')." ;; esac
+    case "$PROJECT$CONTAINER_NAME$IMAGE" in
+        *[!a-z0-9_.-]*) die "Project, container and image names may only use a-z, 0-9, dot, dash and underscore." ;;
+    esac
+
+    local other name rest folder
+    if other="$(foreign_server)"; then
+        name="${other%%|*}"; rest="${other#*|}"; folder="${rest#*|}"
+        problem "Another Krevon server is already installed on this machine." \
+            "Container:      $name" \
+            "Installed from: $folder" \
+            "Installing here with the same names would replace it, so nothing was done." \
+            "To look after that server:  cd \"$folder\" && $SCRIPT_NAME status" \
+            "To run a second one beside it, give this one its own names and port:" \
+            "  $SCRIPT_NAME install --project krevon2 --container-name krevon2 --image-name krevon2 --port 7980" \
+            "(docs/install-master.md, \"Two servers on one host\")"
+        die "Nothing was changed."
+    fi
+
+    local cid running=0 fresh=1
+    cid="$(container_id)"
+    if [ -n "$cid" ]; then
+        fresh=0
+        [ "$(inspect "$cid" '{{.State.Status}}')" = running ] && running=1
+        note "Krevon is already installed from this folder (container $cid, $(inspect "$cid" '{{.State.Status}}')). Checking it over."
+    fi
+    if [ "$HOW" = build ] && [ -z "$(image_id "$IMAGE:latest")" ]; then
+        check_disk $((IMAGE_GB + 2)) || die "Free up disk space, then run this again."
+    else
+        check_disk 2 || die "Free up disk space, then run this again."
+    fi
+    lock
+    if [ "$HOW" = release ]; then
+        # Before any question: a release that can't be read, or is not
+        # the publisher's, should stop here.
+        open_release "$SOURCE_ARG"
+        good "Release found: Krevon $(manifest version) (build $(manifest build), released $(manifest released))."
+        [ "$RELEASE_NEEDS_SCRIPT" -le "$SCRIPT_VERSION" ] || die "This release needs a newer installer than the one in this folder." \
+            "Get the installer kit that belongs to it (krevon-server-$(manifest version)-kit.tar.gz, in the same" \
+            "place as the release), unpack it over this folder and run install again. Nothing was changed."
+        [ -n "$(manifest "image_$(release_arch)_file")" ] || no_image_for_this_machine
+        check_release_disk
+    elif [ "$HOW" = imagefile ] && key_configured && [ "$INSECURE_UNSIGNED" != 1 ]; then
+        die "An image file on its own can't be checked: it has no manifest and no signature." \
+            "Use the whole release folder (--from), or, if you built this file yourself:  --insecure-unsigned" \
+            "Nothing was changed."
+    fi
+
+    # ---- questions -------------------------------------------------------
+    step "2. A few questions"
+    [ "$ASSUME_YES" = 1 ] && note "--yes: taking the answers from the options and the defaults."
+
+    # Media folder.
+    local media="$opt_media" tries=0 links
+    [ -n "$media" ] || media="$MEDIA_DIR"
+    if [ "$ASSUME_YES" != 1 ]; then
+        say ""
+        say "Where is your media? One folder that holds your shows, movies, music and so on,"
+        say "each kind in its own folder inside it (docs/first-channel.md shows a layout)."
+        say "Krevon reads it; it never moves or deletes your files."
+    fi
+    while :; do
+        tries=$((tries + 1))
+        if [ -z "$opt_media" ] || [ "$tries" -gt 1 ]; then
+            ask "Media folder" "$media"
+            media="$REPLY_TEXT"
+        fi
+        # A typed "~/Videos" means the home folder; the shell did not
+        # expand it because it was read, not written on a command line.
+        # shellcheck disable=SC2088
+        case "$media" in "~/"*) media="$HOME/${media#\~/}" ;; esac
+        local why=""
+        if [ -z "$media" ]; then
+            why="No media folder was given."
+        elif [ "${media#/}" = "$media" ]; then
+            why="'$media' is not a full path. Give the whole path, starting with /."
+        elif [ ! -e "$media" ]; then
+            why="'$media' does not exist on this machine."
+        elif [ ! -d "$media" ]; then
+            why="'$media' is a file, not a folder."
+        elif ! [ -r "$media" ] || ! [ -x "$media" ]; then
+            why="'$media' exists, but your user ($(id -un)) may not read it."
+        fi
+        case "$media" in
+            *"'"*|*":"*|*'
+'*) why="'$media' has a quote or a colon in its name, which Docker's settings file can't hold. Rename the folder or use a link to it." ;;
+        esac
+        if [ -z "$why" ]; then
+            media="$(physical "$media")"
+            show_media "$media"
+            links="$(outside_links "$media")"
+            if [ -n "$links" ]; then
+                why="This folder contains links that lead outside it:
+$(printf '%s\n' "$links" | sed 's/^/         /')
+       Inside the container only the media folder itself exists, so those links lead
+       nowhere there, and Krevon would not see what is behind them. Give the folder
+       the links point to, or move the real folders inside the media folder."
+            elif [ "$MEDIA_COUNT" = 0 ] && [ "$allow_empty" != 1 ]; then
+                if [ "$ASSUME_YES" = 1 ] || [ "$STDIN_DONE" = 1 ]; then
+                    why="'$media' has no video or music files in it. If that is really the folder (you will add media later), say so with --allow-empty-media."
+                elif confirm "This folder has no media in it yet. Use it anyway?" n; then
+                    :
+                else
+                    why="Not using '$media'."
+                fi
+            fi
+        fi
+        [ -z "$why" ] && break
+        bad "$why"
+        media="$MEDIA_DIR"          # not offered again as the default
+        if [ "$ASSUME_YES" = 1 ] || [ "$STDIN_DONE" = 1 ] || [ "$tries" -ge 5 ]; then
+            die "No usable media folder." \
+                "Run again with the folder:  $SCRIPT_NAME install --media-dir /path/to/your/media" \
+                "Nothing was changed."
+        fi
+    done
+
+    # Data folder.
+    local data current_data="" default_data="$HOME_DIR"
+    if [ "$(dirname "$CONFS_DIR")" = "$(dirname "$RUNTIME_DIR")" ] && [ "$(dirname "$LOGOS_DIR")" = "$(dirname "$RUNTIME_DIR")" ]; then
+        current_data="$(dirname "$RUNTIME_DIR")"
+        default_data="$current_data"
+    fi
+    data="$opt_data"
+    if [ -z "$data" ]; then
+        if [ "$ASSUME_YES" != 1 ]; then
+            say ""
+            say "Where should Krevon keep its own data: settings, the database and its backups?"
+            say "Three folders (confs, logos, runtime) are made there. A few GB is plenty to start."
+        fi
+        ask "Data folder" "$default_data"
+        data="$REPLY_TEXT"
+    fi
+    # shellcheck disable=SC2088
+    case "$data" in "~/"*) data="$HOME/${data#\~/}" ;; esac
+    [ "${data#/}" != "$data" ] || die "'$data' is not a full path. Give the whole path, starting with /." "Nothing was changed."
+    case "$data" in *"'"*|*":"*) die "The data folder's name has a quote or a colon in it, which Docker's settings file can't hold." "Nothing was changed." ;; esac
+    case "$(physical "$data")/" in
+        "$media"/*) die "The data folder must not be inside the media folder." \
+            "Krevon's database and settings do not belong among your media. Pick another folder. Nothing was changed." ;;
+    esac
+
+    # Networking and port.
+    local port="$opt_port" port_now
+    load_dirs_for "$data"
+    port_now="$(server_port)"
+    [ -n "$port" ] || port="$port_now"
+    if [ -z "$opt_port" ] && [ "$fresh" = 1 ]; then
+        if [ "$ASSUME_YES" != 1 ]; then
+            say ""
+            say "Which port should the web portal use? $DEFAULT_PORT unless something else already uses it."
+        fi
+        ask "Port" "$port"
+        port="$REPLY_TEXT"
+    fi
+    case "$port" in ""|*[!0-9]*) die "'$port' is not a port number." "Nothing was changed." ;; esac
+    if [ "$port" -lt 1024 ] || [ "$port" -gt 65535 ]; then
+        die "Port $port is out of range. Use a number from 1024 to 65535." "Nothing was changed."
+    fi
+    if [ "$running" != 1 ] || [ "$port" != "$port_now" ]; then
+        local probe_host="127.0.0.1"
+        [ "$NETWORK" = bridge ] && [ "$BIND" != "0.0.0.0" ] && probe_host="$BIND"
+        if port_open "$probe_host" "$port"; then
+            problem "Port $port is already in use on this machine." \
+                "Something else is listening there (another server, or another Krevon)." \
+                "Pick a free port:  $SCRIPT_NAME install --port $((port + 1))" \
+                "or stop the other program first."
+            die "Nothing was changed."
+        fi
+        good "Port $port is free."
+    fi
+
+    # Time zone.
+    local zone="$opt_tz" detected
+    detected="$(detect_timezone)"
+    [ -n "$zone" ] || zone="$TZ_NAME"
+    [ -n "$zone" ] && [ "$zone" != UTC ] || zone="${opt_tz:-${detected:-${TZ_NAME:-UTC}}}"
+    if [ -z "$opt_tz" ]; then
+        if [ "$ASSUME_YES" != 1 ]; then
+            say ""
+            say "Which time zone? Schedules run on the server's clock, so this decides what is"
+            say "on at 8 pm. This machine says: ${detected:-unknown}."
+        fi
+        ask "Time zone (a name like Europe/Berlin or America/New_York)" "$zone"
+        zone="$REPLY_TEXT"
+    fi
+    valid_timezone "$zone" || die "'$zone' is not a time zone name this machine knows." \
+        "Use a name like Europe/Berlin or America/New_York (the folders and files under" \
+        "/usr/share/zoneinfo are the full list). Nothing was changed."
+    [ "$zone" = UTC ] && [ -z "$opt_tz" ] && [ -z "$detected" ] && \
+        caution "Could not find this machine's time zone; using UTC." \
+            "If that is wrong, every schedule is off by some hours: run install again with --timezone."
+
+    # Who the server runs as.
+    local me me_uid me_gid run_uid run_gid run_as="$opt_run_as" default_as existing_owner
+    me="$(invoking_user)"; me_uid="${me%%:*}"; me_gid="${me#*:}"
+    if [ -n "$(env_get KREVON_UID || true)" ]; then
+        [ "$RUN_UID" = 0 ] && default_as=root || default_as=user
+    elif [ -f "$RUNTIME_DIR/krevon_fluid.db" ]; then
+        # Data that is already there decides: a database written by root
+        # can't be opened by a server that runs as you.
+        existing_owner="$(owner_uid "$RUNTIME_DIR/krevon_fluid.db")"
+        [ "$existing_owner" = 0 ] && default_as=root || default_as=user
+    elif [ "$me_uid" = 0 ] || is_synology; then
+        default_as=root
+    else
+        default_as=user
+    fi
+    if [ -z "$run_as" ]; then
+        if [ "$me_uid" = 0 ]; then
+            run_as=root
+            note "You are root, so the server runs as root."
+        else
+            if [ "$ASSUME_YES" != 1 ]; then
+                say ""
+                say "Who should the server run as inside its container?"
+                say "  user  as you ($(id -nu "$me_uid" 2>/dev/null || echo "$me_uid")). The files Krevon writes (settings, database, backups) are"
+                say "        yours, and Krevon can read exactly the media that you can read."
+                say "  root  can read any media folder, but its files belong to root: you need"
+                say "        sudo to edit, copy or delete them."
+                if is_synology; then
+                    say "On a Synology-style NAS, root is the simpler choice: shared folders grant"
+                    say "access by group, and a container running as you does not get your groups"
+                    say "(docs/install-master.md, \"Synology-style NAS\")."
+                fi
+            fi
+            ask "Run as (user or root)" "$default_as"
+            run_as="$REPLY_TEXT"
+        fi
+    fi
+    case "$run_as" in
+        user) run_uid="$me_uid"; run_gid="$me_gid"
+              [ "$run_uid" != 0 ] || { run_as=root; run_gid=0; } ;;
+        root) run_uid=0; run_gid=0 ;;
+        *) die "--run-as must be user or root (got '$run_as')." "Nothing was changed." ;;
+    esac
+    if [ "$run_uid" != 0 ] && ! can_read_as "$run_uid" "$media"; then
+        die "The media folder can't be read by the user the server would run as (uid $run_uid)." \
+            "Either make $media readable for that user, or install with --run-as root." \
+            "Nothing was changed."
+    fi
+    # Data that exists already must be writable by the user chosen now.
+    local folder_path owner
+    for folder_path in "$CONFS_DIR" "$LOGOS_DIR" "$RUNTIME_DIR"; do
+        [ -d "$folder_path" ] || continue
+        owner="$(owner_uid "$folder_path")"
+        if [ "$run_uid" != 0 ] && [ "$owner" != "$run_uid" ]; then
+            die "$folder_path belongs to another user (uid $owner); a server running as uid $run_uid could not write there." \
+                "Either hand the data folders to that user:" \
+                "  sudo chown -R $run_uid:$run_gid \"$CONFS_DIR\" \"$LOGOS_DIR\" \"$RUNTIME_DIR\"" \
+                "or install with --run-as root. Nothing was changed."
+        fi
+    done
+
+    # ---- write the settings ---------------------------------------------
+    step "3. Saving the settings"
+    local made
+    for folder_path in "$CONFS_DIR" "$LOGOS_DIR" "$RUNTIME_DIR"; do
+        if [ ! -d "$folder_path" ]; then
+            mkdir -p "$folder_path" || die "Can't create $folder_path." \
+                "Create it yourself or pick another data folder, then run this again."
+            made=1
+            [ "$(id -u)" = 0 ] && chown "$run_uid:$run_gid" "$folder_path"
+        fi
+    done
+    [ "${made:-0}" = 1 ] && good "Data folders are ready in $(dirname "$RUNTIME_DIR")."
+
+    # With host networking the port is the server's own setting. Before
+    # the first start it can only come from the settings file, so a port
+    # other than the standard one is put there now; the setup wizard
+    # starts from it.
+    local config="$CONFS_DIR/main_config.json"
+    if [ "$NETWORK" = host ] && [ "$port" != "$port_now" ]; then
+        if [ ! -e "$config" ] || ! grep -q '[^[:space:]{}]' "$config" 2>/dev/null \
+           || [ "$(tr -d '[:space:]' < "$config")" = "{\"server_port\":$port_now}" ]; then
+            printf '{"server_port": %s}\n' "$port" > "$config" || die "Can't write $config."
+            [ "$(id -u)" = 0 ] && chown "$run_uid:$run_gid" "$config"
+            good "The server will listen on port $port."
+        else
+            caution "The port was not changed: this server is already set up on port $port_now." \
+                "Change it in the portal instead (the setting is server_port in $config)," \
+                "then:  $SCRIPT_NAME restart"
+            port="$port_now"
+        fi
+    fi
+
+    local new_env="$ENV_FILE.new.$$" stamp
+    if [ -f "$ENV_FILE" ]; then
+        cp "$ENV_FILE" "$new_env"
+    else
+        cp "$HOME_DIR/.env.example" "$new_env"
+    fi
+    env_set "$new_env" KREVON_MEDIA_DIR "$media"
+    env_set "$new_env" TZ "$zone"
+    # The container cannot see /etc/synoinfo.conf, so the server learns
+    # it runs on a NAS from here (its host profile: a small server's
+    # first setup starts heavy background work limited).
+    if is_synology; then
+        env_set "$new_env" KREVON_HOST synology
+    fi
+    [ -n "$(env_get KREVON_TRANSCRIPTS "$new_env" || true)" ] || env_set "$new_env" KREVON_TRANSCRIPTS off
+    if [ "$(physical "$data")" = "$HOME_DIR" ]; then
+        env_unset "$new_env" KREVON_CONFS_DIR
+        env_unset "$new_env" KREVON_LOGOS_DIR
+        env_unset "$new_env" KREVON_RUNTIME_DIR
+    else
+        env_set "$new_env" KREVON_CONFS_DIR "$CONFS_DIR"
+        env_set "$new_env" KREVON_LOGOS_DIR "$LOGOS_DIR"
+        env_set "$new_env" KREVON_RUNTIME_DIR "$RUNTIME_DIR"
+    fi
+    env_set "$new_env" KREVON_UID "$run_uid"
+    env_set "$new_env" KREVON_GID "$run_gid"
+    if [ "$PROJECT" != krevon ] || [ -n "$(env_get COMPOSE_PROJECT_NAME "$new_env" || true)" ]; then
+        env_set "$new_env" COMPOSE_PROJECT_NAME "$PROJECT"
+    fi
+    if [ "$CONTAINER_NAME" != krevon-master ] || [ -n "$(env_get KREVON_CONTAINER_NAME "$new_env" || true)" ]; then
+        env_set "$new_env" KREVON_CONTAINER_NAME "$CONTAINER_NAME"
+    fi
+    if [ "$IMAGE" != krevon-krevon-master ] || [ -n "$(env_get KREVON_IMAGE "$new_env" || true)" ]; then
+        env_set "$new_env" KREVON_IMAGE "$IMAGE"
+    fi
+    if [ "$NETWORK" = bridge ]; then
+        env_set "$new_env" KREVON_NETWORK bridge
+        env_set "$new_env" KREVON_PORT "$port"
+        env_set "$new_env" KREVON_BIND "$BIND"
+    elif [ -n "$(env_get KREVON_NETWORK "$new_env" || true)" ]; then
+        env_set "$new_env" KREVON_NETWORK host
+    fi
+
+    if [ ! -f "$ENV_FILE" ]; then
+        mv "$new_env" "$ENV_FILE"
+        give_back "$ENV_FILE"
+        good "Settings written to $ENV_FILE."
+    elif cmp -s "$ENV_FILE" "$new_env"; then
+        rm -f "$new_env"
+        good "Settings in $ENV_FILE are already right; nothing to change."
+    else
+        say "  $ENV_FILE exists. These lines would change  (- now, + new):"
+        grep -Fxv -f "$new_env" "$ENV_FILE" | sed 's/^/    - /' || true
+        grep -Fxv -f "$ENV_FILE" "$new_env" | sed 's/^/    + /' || true
+        if ! confirm "  Change them?" y; then
+            rm -f "$new_env"
+            die "Left $ENV_FILE as it was. Nothing was changed."
+        fi
+        stamp="$(date +%Y%m%d-%H%M%S)"
+        mkdir -p "$STATE_DIR/env-backups"
+        cp -p "$ENV_FILE" "$STATE_DIR/env-backups/env.$stamp"
+        mv "$new_env" "$ENV_FILE"
+        give_back "$ENV_FILE" "$STATE_DIR"
+        good "Settings updated. The file as it was: $STATE_DIR/env-backups/env.$stamp"
+    fi
+    chmod 600 "$ENV_FILE" 2>/dev/null || true
+    load_settings
+
+    # ---- build, start, wait ---------------------------------------------
+    local log began
+    log="$STATE_DIR/logs/install-$(date +%Y%m%d-%H%M%S).log"
+    began="$(date +%s)"
+    : > "$log"
+    case "$HOW" in
+    build)
+        step "4. Building Krevon"
+        say "  The server is built on this machine from the source in this folder. This downloads"
+        say "  about 1 GB from Docker Hub, Debian and the Python package index and takes a few"
+        say "  minutes the first time; later builds reuse most of it."
+        BUILD_LABEL="$(code_label)"
+        if [ "$running" = 1 ] && same_build "$(container_build "$cid")" "$BUILD_LABEL" \
+           && [ "$(inspect "$cid" '{{.Image}}')" = "$(image_id "$IMAGE:latest")" ] \
+           && [ "$(cat "$STATE_DIR/built" 2>/dev/null)" = "$(built_as)" ]; then
+            # A rebuild would give the same code a new image id (Docker
+            # stamps each build), and a new image id restarts the server.
+            good "The server already runs this folder's code (build $BUILD_LABEL); nothing to build."
+        elif ! build "$log"; then
+            bad "The build failed. The server was not started."
+            tail -n 25 "$log" | cut -c 1-300 | sed 's/^/    /'
+            build_failure_hint "$log"
+            give_back "$STATE_DIR"
+            die "Build log: $log" \
+                "Your settings are saved. When the cause is fixed, run this again:  $SCRIPT_NAME install --build"
+        else
+            good "Built in $(( $(date +%s) - began )) s (build ${BUILD_LABEL:-unknown})."
+            built_as > "$STATE_DIR/built"
+        fi
+        rm -f "$STATE_DIR/pending-release.json" "$STATE_DIR/installed-release.json"
+        ;;
+    release)
+        step "4. Getting Krevon $(manifest version)"
+        BUILD_LABEL="$(manifest build)"
+        if same_build "$(image_build_label "$IMAGE:latest")" "$BUILD_LABEL"; then
+            good "This version's image is already loaded (build $BUILD_LABEL)."
+            cp "$MANIFEST" "$STATE_DIR/pending-release.json"
+        else
+            load_release_image
+        fi
+        ;;
+    imagefile)
+        step "4. Loading Krevon from $(basename "$IMAGE_FILE")"
+        note "This file has no manifest beside it, so it can't be checked; it is loaded as it is."
+        load_image_file "$IMAGE_FILE"
+        BUILD_LABEL="$(image_build_label "$IMAGE:latest")"
+        rm -f "$STATE_DIR/pending-release.json" "$STATE_DIR/installed-release.json"
+        ;;
+    esac
+    give_back "$STATE_DIR"
+
+    step "5. Starting"
+    only_ours
+    if ! compose up -d --no-build >>"$log" 2>&1; then
+        bad "Docker could not start the server."
+        tail -n 15 "$log" | cut -c 1-300 | sed 's/^/    /'
+        die "Start log: $log" "Then:  $SCRIPT_NAME doctor"
+    fi
+    local rc=0
+    wait_healthy "$timeout" "$BUILD_LABEL" || rc=$?
+    cid="$(container_id)"
+    if [ "$rc" != 0 ]; then
+        bad "The server was started but is not healthy after $timeout s: ${WAIT_REASON:-no answer}."
+        [ -n "$cid" ] && show_log_tail "$cid"
+        die "It is still there, so you can look:" \
+            "  $SCRIPT_NAME doctor     checks everything and says what to fix" \
+            "  $SCRIPT_NAME logs       the full log"
+    fi
+    good "The server is up and healthy."
+    [ -f "$STATE_DIR/pending-release.json" ] && mv "$STATE_DIR/pending-release.json" "$STATE_DIR/installed-release.json"
+
+    # What the server itself sees: the real test of the folders.
+    local info seen
+    info="$(helper info 2>/dev/null || true)"
+    seen="$(kv media_files "$info")"
+    if [ "$(kv media_readable "$info")" != 1 ]; then
+        problem "Inside the container the media folder can't be read." \
+            "The server runs as uid $RUN_UID; on this machine that user can only read $media" \
+            "through a group, and a container does not get your groups. Either" \
+            "  $SCRIPT_NAME install --run-as root" \
+            "or add the group in docker-compose.override.yml (group_add; see" \
+            "docs/install-master.md, \"Synology-style NAS\")."
+    elif [ "${seen:-0}" = 0 ] && [ "$MEDIA_COUNT" -gt 0 ]; then
+        problem "The server sees no media files, although $media has $MEDIA_COUNT." \
+            "Run  $SCRIPT_NAME doctor  for the details."
+    else
+        good "The server sees your media: ${seen:-0}$([ "$(kv media_capped "$info")" = 1 ] && echo '+') files."
+    fi
+    local label
+    for label in confs runtime logos; do
+        [ "$(kv "write_$label" "$info")" = 1 ] || problem "The server can't write to its $label folder." \
+            "Run  $SCRIPT_NAME doctor  for the fix."
+    done
+
+    install_summary "$info"
+    [ "$PROBLEMS" = 0 ] || exit 1
+}
+
+# CONFS_DIR / LOGOS_DIR / RUNTIME_DIR for a chosen data folder.
+load_dirs_for() {
+    local data
+    data="$(physical "$1")"
+    CONFS_DIR="$data/confs"; LOGOS_DIR="$data/logos"; RUNTIME_DIR="$data/runtime"
+}
+
+install_summary() {
+    local info="$1" address first=""
+    step "Krevon is running"
+    if [ "$NETWORK" = bridge ] && [ "$BIND" != "0.0.0.0" ]; then
+        say "  Open it in a browser:"
+    else
+        say "  Open it in a browser on any device on your home network:"
+    fi
+    while IFS= read -r address; do
+        [ -n "$address" ] || continue
+        [ -n "$first" ] || first="$address"
+        say "      ${C_BOLD}$address${C_OFF}"
+    done <<EOF
+$(addresses)
+EOF
+    if [ -z "$first" ]; then
+        say "      http://<this machine's address>:$(server_port)/"
+    fi
+    if [ "$NETWORK" = bridge ] && [ "$BIND" != "0.0.0.0" ]; then
+        say "  (published on $BIND only: other devices can't reach it)"
+    fi
+    say ""
+    if [ "$(kv configured "$info")" = 1 ]; then
+        say "  This server is already set up: sign in with your admin account."
+    else
+        say "  The first page is the setup wizard. It asks for:"
+        say "    - Server or player: pick Server"
+        say "    - a name for this server, as the TVs will see it"
+        say "    - an admin account: a user name and a password that YOU choose (8+ characters)"
+        say "    - which of your media folders holds shows, movies, commercials, music …"
+        say "    - optional: keys for posters and episode titles (can be added later)"
+        say "  It also shows the server's clock, so you can check the time zone ($TZ_NAME)."
+    fi
+    say ""
+    say "  Everyday commands, from $HOME_DIR:"
+    say "    $SCRIPT_NAME status     is it running, which version, which address"
+    say "    $SCRIPT_NAME update     get the new version (goes back by itself if it fails)"
+    say "    $SCRIPT_NAME backup     take a database snapshot now"
+    say "    $SCRIPT_NAME doctor     something wrong? this checks everything"
+    say ""
+    say "  Speech-to-text transcripts are switched off (they add several GB). To turn them"
+    say "  on later: docs/optional-services.md. Next: docs/install-player.md for the TVs,"
+    say "  docs/first-channel.md for your first channel."
+}
+
+# ---------------------------------------------------------------------------
+# What every other command starts with
+# ---------------------------------------------------------------------------
+
+# need_install [docker] — this folder holds an install, Docker answers,
+# and the server found is this folder's own.
+need_install() {
+    require_linux
+    command -v docker >/dev/null 2>&1 || die "Docker is not installed." "Run:  $SCRIPT_NAME doctor"
+    docker info >/dev/null 2>&1 || die "Docker does not answer (not running, or your user may not use it)." \
+        "Run:  $SCRIPT_NAME doctor"
+    [ -f "$ENV_FILE" ] || die "Krevon is not installed from this folder yet (no .env in $HOME_DIR)." \
+        "Run:  $SCRIPT_NAME install"
+    [ -f "$HELPER" ] || die "A file is missing: $HELPER" "Get the code again and run the script from there."
+    load_settings
+    only_ours
+    state_dir
+}
+
+need_container() {
+    CID="$(container_id)"
+    [ -n "$CID" ] || die "The Krevon server is not installed (no container for this folder)." \
+        "Run:  $SCRIPT_NAME install"
+}
+
+# ---------------------------------------------------------------------------
+# status
+# ---------------------------------------------------------------------------
+
+cmd_status() {
+    need_install
+    local cid state="" health="" probe="" info="" build="" version="" verdict=1
+    cid="$(container_id)"
+    say "${C_BOLD}Krevon server${C_OFF}  ($HOME_DIR)"
+    if [ -z "$cid" ]; then
+        say "  State:    not installed (no container). Run:  $SCRIPT_NAME install"
+    else
+        state="$(inspect "$cid" '{{.State.Status}}')"
+        health="$(inspect "$cid" '{{if .State.Health}}{{.State.Health.Status}}{{end}}')"
+        build="$(container_build "$cid")"
+        if [ "$state" = running ]; then
+            probe="$(docker exec -i "$cid" python3 - probe --timeout 5 < "$HELPER" 2>/dev/null || true)"
+            version="$(kv server_version "$probe")"
+            if [ "$(kv refused "$probe")" = 1 ]; then
+                say "  State:    ${C_RED}running, but NOT serving${C_OFF}: the database was last used by a newer Krevon."
+                say "            Run:  $SCRIPT_NAME doctor"
+            elif [ "$(kv health "$probe")" = 200 ]; then
+                say "  State:    ${C_GREEN}running and healthy${C_OFF} (since $(started_local "$cid"))"
+                verdict=0
+            else
+                say "  State:    ${C_YELLOW}running, but not answering${C_OFF} (Docker says: ${health:-no health check yet})."
+                say "            Run:  $SCRIPT_NAME doctor"
+            fi
+        else
+            say "  State:    ${C_YELLOW}$state${C_OFF}.  Start it:  $SCRIPT_NAME start"
+        fi
+        say "  Version:  ${version:-$(code_version)} (build ${build:-unknown})"
+        if [ "$(kv setup_required "$probe")" = 1 ]; then
+            say "  Setup:    not finished yet. Open the address below to run the setup wizard."
+        fi
+    fi
+    local address shown=0
+    while IFS= read -r address; do
+        [ -n "$address" ] || continue
+        if [ "$shown" = 0 ]; then say "  Address:  $address"; else say "            $address"; fi
+        shown=1
+    done <<EOF
+$(addresses)
+EOF
+    say "  Media:    ${MEDIA_DIR:-not set}"
+    say "  Data:     $RUNTIME_DIR ($(du -sh "$RUNTIME_DIR" 2>/dev/null | awk '{print $1}'))"
+    say "            $CONFS_DIR ($(du -sh "$CONFS_DIR" 2>/dev/null | awk '{print $1}'))"
+    say "            $LOGOS_DIR ($(du -sh "$LOGOS_DIR" 2>/dev/null | awk '{print $1}'))"
+    local size previous
+    size="$(docker image inspect -f '{{.Size}}' "$IMAGE:latest" 2>/dev/null || true)"
+    if [ -n "$size" ]; then
+        previous=""
+        [ -n "$(image_id "$IMAGE:previous")" ] && previous="; the previous version is kept for going back"
+        say "  Image:    $IMAGE, $(human_kb $((size / 1024)))$previous"
+    else
+        say "  Image:    not built"
+    fi
+    local newest count
+    newest="$(find "$RUNTIME_DIR/backups" -maxdepth 1 -type f -name 'krevon_fluid_[0-9]*_[0-9]*.db' 2>/dev/null | sed 's|.*/||' | sort | tail -n 1)"
+    count="$(find "$RUNTIME_DIR/backups" -maxdepth 1 -type f -name 'krevon_fluid_[0-9]*_[0-9]*.db' 2>/dev/null | wc -l | tr -d ' ')"
+    if [ -n "$newest" ]; then
+        say "  Last database backup: $(printf '%s' "$newest" | sed 's/^krevon_fluid_\(....\)\(..\)\(..\)_\(..\)\(..\)\(..\).*/\1-\2-\3 \4:\5/') ($newest; $count kept)"
+    elif [ -n "$cid" ] && [ "$state" = running ]; then
+        info="$(helper info --no-media 2>/dev/null || true)"
+        if [ -n "$(kv last_backup "$info")" ]; then
+            say "  Last database backup: $(kv last_backup_time "$info") ($(kv last_backup "$info"); $(kv backups "$info") kept)"
+        else
+            say "  Last database backup: none yet (one is taken every night at 03:00; now:  $SCRIPT_NAME backup)"
+        fi
+    else
+        say "  Last database backup: none yet"
+    fi
+    local here release="$STATE_DIR/installed-release.json"
+    if [ -f "$release" ]; then
+        say "  From:     release $(manifest version "$release") (build $(manifest build "$release"), released $(manifest released "$release"))"
+    elif [ -n "$cid" ]; then
+        here="$(code_label)"
+        if same_build "$here" "$build"; then
+            say "  From:     built here from this folder's source ($here)."
+        elif [ -n "$here" ]; then
+            say "  From:     built here; this folder's source is at $here, the running server is ${build:-unknown}."
+            say "            To build and run what is in the folder:  $SCRIPT_NAME update --build"
+        fi
+    fi
+    return "$verdict"
+}
+
+# ---------------------------------------------------------------------------
+# doctor
+# ---------------------------------------------------------------------------
+
+# What a kind of log line usually means, and where the fix is described.
+explain_log_line() {
+    case "$1" in
+        *"Krevon is NOT starting"*|*"newer version of Krevon"*|*"newer than this code"*)
+            fix "Means: the database was last used by a newer Krevon than the one running." \
+                "See docs/troubleshooting.md, \"The portal says 'Krevon has not started'\"." ;;
+        *"ermission denied"*|*"Read-only file system"*|*"readonly database"*)
+            fix "Means: the server may not write to one of its folders." \
+                "See docs/troubleshooting.md, \"The log says 'Permission denied'\"." ;;
+        *"No space left on device"*|*"database or disk is full"*)
+            fix "Means: the disk that holds Krevon's data is full." \
+                "See docs/troubleshooting.md, \"The log says 'No space left on device'\"." ;;
+        *"ddress already in use"*)
+            fix "Means: another program has the server's port." \
+                "See docs/troubleshooting.md, \"The server does not start: 'Address already in use'\"." ;;
+        *"database is locked"*)
+            fix "Means: two jobs wanted to write to the database at once and one gave up." \
+                "Once is harmless. Often: see docs/troubleshooting.md, \"The log says 'database is locked'\"." ;;
+        *"unable to open database file"*)
+            fix "Means: the database file can't be opened: wrong owner, or the folder is gone." \
+                "See docs/troubleshooting.md, \"The log says 'Permission denied'\"." ;;
+        *"main_config.json"*|*"unknown key"*|*"validation failed"*|*"StationManager"*)
+            fix "Means: something in confs/ is not what the server expects." \
+                "See docs/troubleshooting.md, \"The master exits at start with 'main_config.json validation failed'\"" \
+                "and \"The log warns 'unknown key ... will be ignored' at every start\"." ;;
+        *TMDB*|*tmdb*|*TVDB*|*IGDB*|*MusicBrainz*|*OpenSubtitles*|*"Open-Meteo"*|*weather*)
+            fix "Means: an outside service (metadata, weather, subtitles) did not answer or refused the key." \
+                "Krevon carries on without it. See docs/troubleshooting.md, \"No posters, no episode titles, no descriptions\"." ;;
+        *ffmpeg*|*mpv*|*"Live TV"*|*livetv*|*hls*)
+            fix "Means: a video stream or conversion failed, usually one file the encoder can't read." \
+                "See docs/troubleshooting.md, \"Live TV in the browser stutters or keeps buffering\"." ;;
+        *)
+            fix "Not one of the usual ones. The full line is in:  $SCRIPT_NAME logs --errors --no-follow" \
+                "docs/troubleshooting.md, \"Where to look first\"." ;;
+    esac
+}
+
+doctor_log() {
+    local cid="$1" lines groups count key last
+    lines="$(docker logs --since 24h "$cid" 2>&1 | grep -E '^[0-9-]+ [0-9:,]+:(WARNING|ERROR|CRITICAL):' || true)"
+    if [ -z "$lines" ]; then
+        good "No warnings or errors in the server's log in the last 24 hours."
+        return 0
+    fi
+    count="$(printf '%s\n' "$lines" | wc -l | tr -d ' ')"
+    caution "The server's log has $count warning or error lines from the last 24 hours. By kind, most frequent first:"
+    # A kind = level + the part of the server that wrote it.
+    groups="$(printf '%s\n' "$lines" | awk -F: '{print $4 " " $5}' | sort | uniq -c | sort -rn | head -n 8)"
+    while IFS= read -r key; do
+        [ -n "$key" ] || continue
+        count="$(printf '%s' "$key" | awk '{print $1}')"
+        key="$(printf '%s' "$key" | awk '{print $2 ":" $3}')"
+        last="$(printf '%s\n' "$lines" | grep -F ":$key:" | tail -n 1 | cut -c 1-240)"
+        say "       ${count}x  $last"
+        explain_log_line "$last"
+    done <<EOF
+$groups
+EOF
+}
+
+cmd_doctor() {
+    say "${C_BOLD}Krevon server — check-up${C_OFF}  ($HOME_DIR)"
+    say "Nothing is changed by this command."
+    require_linux
+
+    step "This machine"
+    local docker_ok=1
+    check_docker || docker_ok=0
+    check_arch || true
+    if [ "$docker_ok" = 1 ]; then
+        check_disk 2 || true
+    fi
+
+    step "This install"
+    if [ ! -f "$ENV_FILE" ]; then
+        problem "Krevon is not installed from this folder (no .env)." "Run:  $SCRIPT_NAME install"
+        doctor_verdict
+        return
+    fi
+    load_settings
+    good "Settings file: $ENV_FILE"
+    if [ -z "$MEDIA_DIR" ]; then
+        problem "KREVON_MEDIA_DIR is empty in .env." "Run:  $SCRIPT_NAME install   (it asks for the folder)"
+    elif [ ! -d "$MEDIA_DIR" ]; then
+        problem "The media folder $MEDIA_DIR does not exist on this machine." \
+            "If it is on another disk or a network share, that disk is not mounted right now:" \
+            "mount it, then  $SCRIPT_NAME restart . If the folder moved:  $SCRIPT_NAME install --media-dir <new path>"
+    else
+        show_media "$MEDIA_DIR"
+        [ "$MEDIA_COUNT" = 0 ] && caution "The media folder is empty." \
+            "If your media is on another disk or a network share, it is probably not mounted."
+        local links
+        links="$(outside_links "$MEDIA_DIR")"
+        [ -n "$links" ] && problem "The media folder has links that lead outside it: $(printf '%s' "$links" | tr '\n' ';')" \
+            "Inside the container these lead nowhere, and Krevon does not see what is behind them." \
+            "Point Krevon at the real folder, or move the real folders inside the media folder."
+    fi
+    local folder free
+    for folder in "$CONFS_DIR" "$LOGOS_DIR" "$RUNTIME_DIR"; do
+        [ -d "$folder" ] || problem "The data folder $folder is missing." \
+            "Run:  $SCRIPT_NAME install   (it creates the folders; existing data is kept)"
+    done
+    free="$(free_kb "$RUNTIME_DIR")"
+    if [ -n "$free" ]; then
+        if [ "$free" -lt 1048576 ]; then
+            problem "The disk with Krevon's data is nearly full: $(human_kb "$free") free in $RUNTIME_DIR." \
+                "Free up space. Old database backups are in $RUNTIME_DIR/backups; delete them" \
+                "in the portal (Server, tab Backups) rather than by hand."
+        elif [ "$free" -lt 5242880 ]; then
+            caution "The disk with Krevon's data is getting full: $(human_kb "$free") free in $RUNTIME_DIR." \
+                "Database backups need room: each is as large as the database."
+        else
+            good "Free space for Krevon's data: $(human_kb "$free")."
+        fi
+    fi
+    if [ -n "$TZ_NAME" ] && ! valid_timezone "$TZ_NAME"; then
+        problem "TZ in .env is '$TZ_NAME', which is not a time zone name." \
+            "Run:  $SCRIPT_NAME install --timezone Europe/Berlin   (with your own zone)"
+    fi
+
+    if [ "$docker_ok" != 1 ]; then
+        doctor_verdict
+        return
+    fi
+
+    step "The server"
+    local other
+    if other="$(foreign_server)"; then
+        problem "The Krevon server on this machine belongs to another folder: ${other##*|} (container ${other%%|*})." \
+            "This folder's commands would act on it, so they refuse to. Use the script in that folder," \
+            "or give this install its own names (docs/install-master.md, \"Two servers on one host\")."
+        doctor_verdict
+        return
+    fi
+    local cid state restarts build here
+    cid="$(container_id)"
+    if [ -z "$cid" ]; then
+        problem "There is no Krevon container for this folder." "Run:  $SCRIPT_NAME install"
+        doctor_verdict
+        return
+    fi
+    state="$(inspect "$cid" '{{.State.Status}}')"
+    restarts="$(inspect "$cid" '{{.RestartCount}}')"
+    build="$(container_build "$cid")"
+    case "$state" in
+        running)
+            if [ "${restarts:-0}" -ge 3 ] && docker_started_recently "$cid"; then
+                problem "The server keeps restarting ($restarts restarts): it crashes shortly after it starts."
+                show_log_tail "$cid"
+                fix "The lines above usually name the cause. If they do not:  $SCRIPT_NAME logs"
+            else
+                good "The container is running."
+            fi ;;
+        restarting)
+            problem "The server is in a restart loop: it crashes at start and Docker starts it again."
+            show_log_tail "$cid"
+            fix "The lines above usually name the cause. If they do not:  $SCRIPT_NAME logs" ;;
+        exited|created|dead)
+            problem "The server is stopped (state: $state)." "Start it:  $SCRIPT_NAME start"
+            show_log_tail "$cid"
+            if port_open 127.0.0.1 "$(server_port)"; then
+                problem "Port $(server_port) is taken by another program while Krevon is stopped." \
+                    "Krevon can't start until the port is free. Find the program:" \
+                    "  sudo ss -ltnp | grep :$(server_port)" \
+                    "Stop it, or see docs/troubleshooting.md, \"The server does not start: 'Address already in use'\"."
+            fi ;;
+        *)
+            problem "The container is in state '$state'." "Try:  $SCRIPT_NAME restart" ;;
+    esac
+
+    local probe="" info="" port host
+    port="$(server_port)"
+    if [ "$state" = running ]; then
+        probe="$(docker exec -i "$cid" python3 - probe --timeout 10 < "$HELPER" 2>/dev/null || true)"
+        if [ "$(kv refused "$probe")" = 1 ]; then
+            problem "The server refuses its database: a newer version of Krevon has used it." \
+                "This folder holds older code than the one that last ran. Either" \
+                "  get the newer version back (nothing is lost):  $SCRIPT_NAME update" \
+                "or go back to the database from before the upgrade (changes since then are lost):" \
+                "  docs/install-master.md, \"Going back to an older version\"."
+        elif [ "$(kv health "$probe")" = 200 ] && [ "$(kv setup_required "$probe")" = 1 ]; then
+            # Until the setup wizard has run, every page but the wizard's
+            # says so (2026-12-05: doctor called that "not Krevon").
+            good "The server answers its health check (it is waiting for its first-run setup)."
+        elif [ "$(kv health "$probe")" = 200 ]; then
+            good "The server answers its health check (version $(kv server_version "$probe"), build $(kv server_build "$probe"))."
+        else
+            problem "The server does not answer its health check (inside the container, port $(kv port "$probe"))." \
+                "It may still be starting: wait a minute and run this again. Otherwise:"
+            show_log_tail "$cid"
+        fi
+        host="127.0.0.1"
+        [ "$NETWORK" = bridge ] && [ "$BIND" != "0.0.0.0" ] && host="$BIND"
+        if http_get "$host" "$port" /version 2>/dev/null | grep -q -e '"name"' -e '"setup_required"'; then
+            good "Port $port answers from this machine."
+        elif port_open "$host" "$port"; then
+            problem "Port $port is open, but what answers there is not Krevon." \
+                "Another program has the port. Find it:  sudo ss -ltnp | grep :$port" \
+                "then stop it, or move Krevon: see docs/troubleshooting.md, \"The server does not start: 'Address already in use'\"."
+        else
+            problem "Port $port does not answer from this machine." \
+                "The server is not listening there (see the log lines below), or a firewall on this" \
+                "machine blocks it. With ufw:  sudo ufw allow $port/tcp"
+        fi
+        if [ "$(kv setup_required "$probe")" = 1 ]; then
+            note "Setup is not finished: open $(addresses | head -n 1) and run the setup wizard."
+        fi
+
+        info="$(helper info 2>/dev/null || true)"
+        if [ -z "$info" ]; then
+            caution "Could not look inside the container."
+        else
+            if [ "$(kv media_exists "$info")" != 1 ] || [ "$(kv media_readable "$info")" != 1 ]; then
+                problem "Inside the container the media folder can't be read (the server runs as uid $(kv uid "$info"))." \
+                    "On this machine: ls -ld \"$MEDIA_DIR\" shows who may read it. Either make it readable" \
+                    "for that user, or run the server as root:  $SCRIPT_NAME install --run-as root" \
+                    "On a Synology-style NAS see docs/install-master.md, \"Synology-style NAS\" (group_add)."
+            elif [ "$(kv media_files "$info")" = 0 ]; then
+                if [ "${MEDIA_COUNT:-0}" -gt 0 ]; then
+                    problem "Inside the container the media folder is empty, but on this machine it has files." \
+                        "The disk was probably mounted after the server started:  $SCRIPT_NAME restart" \
+                        "If that does not help, the server's user (uid $(kv uid "$info")) may not read the folders inside it."
+                else
+                    caution "The server sees no media files in its media folder."
+                fi
+            else
+                good "The server sees the media folder: $(kv media_files "$info")$([ "$(kv media_capped "$info")" = 1 ] && echo '+') files ($(kv media_folders "$info"))."
+            fi
+            local label bad_write=""
+            for label in confs runtime logos; do
+                [ "$(kv "write_$label" "$info")" = 1 ] || bad_write="$bad_write $label"
+            done
+            if [ -n "$bad_write" ]; then
+                problem "The server (uid $(kv uid "$info")) can't write to:$bad_write." \
+                    "Hand the data folders to the user it runs as:" \
+                    "  sudo chown -R $(kv uid "$info"):$(kv gid "$info") \"$CONFS_DIR\" \"$LOGOS_DIR\" \"$RUNTIME_DIR\"" \
+                    "then:  $SCRIPT_NAME restart"
+            else
+                good "The server can write to its data folders (it runs as uid $(kv uid "$info"))."
+            fi
+            local inside outside
+            inside="$(kv utc_offset "$info")"; outside="$(date +%z)"
+            if [ "$inside" = "$outside" ]; then
+                good "The server's clock is in the same time zone as this machine (${TZ_NAME:-UTC}, UTC$inside)."
+            else
+                caution "The server's clock is in another time zone than this machine: UTC$inside inside (TZ=${TZ_NAME:-UTC}), UTC$outside outside." \
+                    "If schedules run at the wrong hour:  $SCRIPT_NAME install --timezone $(detect_timezone)" \
+                    "(right if this machine's zone is the one you live in)."
+            fi
+            if [ "$(kv db_refused "$info")" = 1 ] && [ "$(kv refused "$probe")" != 1 ]; then
+                problem "The database is from a newer Krevon (schema $(kv db_schema "$info")) than this code understands ($(kv code_schema "$info"))." \
+                    "Get the newer version back:  $SCRIPT_NAME update"
+            fi
+            if [ -n "$(kv last_backup "$info")" ]; then
+                good "Newest database backup: $(kv last_backup_time "$info") ($(kv backups "$info") kept)."
+            elif [ "$(kv configured "$info")" = 1 ] && [ "$(kv backup_due "$info")" = 1 ]; then
+                caution "There is no database backup yet." \
+                    "One is taken every night at $(printf '%02d' "$(kv backup_hour "$info")"):00. To take one now:  $SCRIPT_NAME backup"
+            elif [ "$(kv configured "$info")" = 1 ] && [ -n "$(kv backup_hour "$info")" ]; then
+                note "No database backup yet: the first is taken at $(printf '%02d' "$(kv backup_hour "$info")"):00. To take one now:  $SCRIPT_NAME backup"
+            elif [ "$(kv configured "$info")" = 1 ]; then
+                caution "There is no database backup, and the nightly backup is switched off (backup_auto_hour)." \
+                    "To take one now:  $SCRIPT_NAME backup"
+            fi
+        fi
+        doctor_log "$cid"
+    fi
+
+    step "Where this server came from"
+    local release="$STATE_DIR/installed-release.json"
+    if [ -f "$release" ]; then
+        if same_build "$(manifest build "$release")" "$build"; then
+            good "The running server is release $(manifest version "$release") (build $build), as installed."
+        else
+            caution "The running server is build ${build:-unknown}, but the release installed last is $(manifest version "$release") (build $(manifest build "$release"))." \
+                "Someone started another image by hand. To put the release back:  $SCRIPT_NAME update"
+        fi
+    else
+        here="$(code_label)"
+        if same_build "$here" "$build"; then
+            good "The running server was built from this folder's source ($here)."
+        elif [ -z "$build" ] || [ "$build" = unknown ]; then
+            caution "The running server does not say which version it is." \
+                "It was probably built and started by hand. To build and check it with the script:  $SCRIPT_NAME update --build"
+        else
+            caution "The running server is build $build; this folder's source is at ${here:-unknown}." \
+                "To build and run what is in the folder:  $SCRIPT_NAME update --build"
+        fi
+        if is_git; then
+            local changed
+            changed="$(git_here status --porcelain --untracked-files=no 2>/dev/null | head -n 5)"
+            [ -n "$changed" ] && caution "Files of Krevon itself were changed in this folder: $(printf '%s' "$changed" | awk '{print $2}' | tr '\n' ' ')" \
+                "A build-from-source update refuses to overwrite them. To drop the changes:  git -C \"$HOME_DIR\" checkout -- ."
+        fi
+    fi
+    if [ -z "$(configured_release_base)" ]; then
+        note "No download location is set in this copy: updates need --from <release folder> or --build."
+    fi
+    doctor_verdict
+}
+
+docker_started_recently() {   # started less than ten minutes ago?
+    local started now
+    started="$(date -d "$(inspect "$1" '{{.State.StartedAt}}')" +%s 2>/dev/null)" || return 0
+    now="$(date +%s)"
+    [ $((now - started)) -lt 600 ]
+}
+
+doctor_verdict() {
+    say ""
+    if [ "$PROBLEMS" = 0 ] && [ "$WARNINGS" = 0 ]; then
+        say "${C_GREEN}Everything looks fine.${C_OFF}"
+        exit 0
+    fi
+    local total=$((PROBLEMS + WARNINGS)) word="things need"
+    [ "$total" = 1 ] && word="thing needs"
+    say "${C_YELLOW}$total $word attention.${C_OFF}  ([XX] is broken, [!!] is worth a look.)"
+    exit 1
+}
+
+# ---------------------------------------------------------------------------
+# logs, start, stop, restart, backup, compose
+# ---------------------------------------------------------------------------
+
+cmd_logs() {
+    local follow=1 errors=0 lines=200
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --errors) errors=1 ;;
+            --no-follow) follow=0 ;;
+            -n|--lines) lines="${2:-200}"; shift ;;
+            *) die "logs: unknown option $1" ;;
+        esac
+        shift
+    done
+    need_install
+    need_container
+    local args
+    args=(--tail "$lines")
+    [ "$follow" = 1 ] && args+=(-f)
+    if [ "$errors" = 1 ]; then
+        [ "$follow" = 1 ] && say "Warnings and errors as they happen (Ctrl+C to stop). Nothing here means nothing is wrong." >&2
+        # All of the kept log is searched: the few lines that matter are
+        # rarely among the last 200.
+        args=(--tail all)
+        [ "$follow" = 1 ] && args+=(-f)
+        docker logs "${args[@]}" "$CID" 2>&1 | grep --line-buffered -E ':(WARNING|ERROR|CRITICAL):|Traceback' || true
+    else
+        docker logs "${args[@]}" "$CID" 2>&1
+    fi
+}
+
+cmd_start() {
+    need_install
+    lock
+    local timeout="${KREVON_HEALTH_TIMEOUT:-240}" rc=0
+    [ -n "$(image_id "$IMAGE:latest")" ] || die "The server has not been built yet." "Run:  $SCRIPT_NAME install"
+    say "Starting Krevon…"
+    compose up -d --no-build >>"$STATE_DIR/helper.log" 2>&1 || die "Docker could not start the server." \
+        "Run:  $SCRIPT_NAME doctor"
+    wait_healthy "$timeout" || rc=$?
+    if [ "$rc" != 0 ]; then
+        bad "Started, but not healthy after $timeout s: ${WAIT_REASON:-no answer}."
+        die "Run:  $SCRIPT_NAME doctor"
+    fi
+    good "Krevon is running: $(addresses | head -n 1)"
+}
+
+cmd_stop() {
+    need_install
+    need_container
+    lock
+    say "Stopping Krevon… (TVs show \"Lost connection to server\" until it is started again)"
+    compose stop >>"$STATE_DIR/helper.log" 2>&1 || die "Docker could not stop the server." "Run:  $SCRIPT_NAME doctor"
+    good "Stopped. It stays stopped, also after a reboot, until:  $SCRIPT_NAME start"
+}
+
+cmd_restart() {
+    need_install
+    need_container
+    lock
+    local timeout="${KREVON_HEALTH_TIMEOUT:-240}" rc=0
+    say "Restarting Krevon…"
+    # `up` rather than `restart`: a changed .env (time zone, media folder)
+    # only takes effect when the container is made again.
+    compose up -d --no-build --force-recreate >>"$STATE_DIR/helper.log" 2>&1 \
+        || die "Docker could not restart the server." "Run:  $SCRIPT_NAME doctor"
+    wait_healthy "$timeout" || rc=$?
+    if [ "$rc" != 0 ]; then
+        bad "Restarted, but not healthy after $timeout s: ${WAIT_REASON:-no answer}."
+        die "Run:  $SCRIPT_NAME doctor"
+    fi
+    good "Krevon is running: $(addresses | head -n 1)"
+}
+
+cmd_backup() {
+    local label="${1:-}"
+    need_install
+    [ -n "$(image_id "$IMAGE:latest")" ] || die "The server has not been built yet." "Run:  $SCRIPT_NAME install"
+    say "Taking a database snapshot…"
+    # The server's own way (SQLite's online backup, checked afterwards):
+    # safe while the server runs. The file is never copied by hand.
+    local out rc=0
+    out="$(helper backup --label "$label")" || rc=$?
+    if [ "$rc" != 0 ] || [ -z "$(kv backup "$out")" ]; then
+        bad "No snapshot was taken: $(kv error "$out")"
+        [ "$rc" = 3 ] && die "The server has no database yet. It is created at the first start."
+        die "Run:  $SCRIPT_NAME doctor"
+    fi
+    good "Saved $RUNTIME_DIR/backups/$(kv backup "$out") ($(human_kb $(( $(kv bytes "$out") / 1024 )))); $(kv backups "$out") snapshots kept."
+    say "  It holds the database: library, schedules, watch progress. It does not hold your"
+    say "  accounts, API keys or settings: see docs/install-master.md, \"Back up the whole install\"."
+    say "  To restore one: portal, Server, tab Backups."
+}
+
+# verify — check a release without installing anything: the manifest's
+# signature (when a key is set) and every file against its checksum.
+cmd_verify() {
+    local from="" file="" name arch
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --from) from="${2:-}"; shift ;;
+            --from=*) from="${1#*=}" ;;
+            --insecure-unsigned) INSECURE_UNSIGNED=1 ;;
+            *) die "verify: unknown option $1" "Usage:  $SCRIPT_NAME verify --from <release folder or address>" ;;
+        esac
+        shift
+    done
+    require_linux
+    [ -n "$from" ] || from="$(configured_release_base)"
+    [ -n "$from" ] || die "Say which release:  $SCRIPT_NAME verify --from <release folder or address>"
+    [ -z "$(configured_release_base)" ] || [ "$from" != "$(configured_release_base)" ] || from="$from/latest"
+    state_dir
+    say "${C_BOLD}Krevon server — checking a release${C_OFF}"
+    open_release "$from"
+    say "  Krevon $(manifest version), build $(manifest build), released $(manifest released)"
+    arch="$(release_arch)"
+    # Every file the manifest names, the optional starter pack too (it was
+    # left out until 2026-12-03: a changed starter pack passed the check).
+    for name in "image_${arch}" kit source starter_pack; do
+        file="$(manifest "${name}_file")"
+        if [ -z "$file" ]; then
+            [ "$name" = starter_pack ] && continue    # releases from before it had one
+            note "This release has no ${name%_*} file$([ "$name" = "image_${arch}" ] && echo " for this machine's processor type")."
+            continue
+        fi
+        fetch_verified "$file" "$(manifest "${name}_size")" "$(manifest "${name}_sha256")"
+    done
+    give_back "$STATE_DIR"
+    say ""
+    say "${C_GREEN}This release is complete and matches its manifest.${C_OFF}"
+    is_url "$RELEASE_SOURCE" && say "(The files that were downloaded for this check are in $STATE_DIR/downloads.)"
+    return 0
+}
+
+cmd_compose() {
+    require_linux
+    [ -f "$ENV_FILE" ] || die "Krevon is not installed from this folder yet (no .env)." "Run:  $SCRIPT_NAME install"
+    load_settings
+    only_ours
+    BUILD_LABEL="$(code_label)"
+    compose "$@"
+}
+
+# ---------------------------------------------------------------------------
+# update and rollback
+# ---------------------------------------------------------------------------
+
+UPDATE_STATE=""          # the notes of the update in progress (key=value)
+ustate() { env_get "$1" "$UPDATE_STATE" || true; }
+ustate_set() { printf '%s=%s\n' "$1" "$(env_quote "$2")" >> "$UPDATE_STATE"; }
+
+# The lines of NEW that OLD does not have: what a changelog gained.
+new_lines() { [ -f "$1" ] && [ -f "$2" ] && grep -Fxv -f "$1" "$2" | grep -v '^[[:space:]]*$' || true; }
+
+wait_not_busy() {   # the server's own "am I in the middle of something" (GET /system/busy)
+    local limit="$1" waited=0 out
+    while :; do
+        out="$(docker exec -i "$CID" python3 - probe --timeout 5 < "$HELPER" 2>/dev/null || true)"
+        [ "$(kv busy "$out")" = 1 ] || return 0
+        if [ "$waited" = 0 ]; then
+            say "  Krevon is in the middle of a job that a restart would kill ($(kv busy_detail "$out"))."
+            say "  Waiting for it to finish, up to $((limit / 60)) minutes…"
+        fi
+        [ "$waited" -ge "$limit" ] && return 1
+        sleep 10
+        waited=$((waited + 10))
+    done
+}
+
+# --- the code, with git ---
+
+git_fetch_target() {     # sets NEW_COMMIT and how to get there; changes nothing in the folder
+    local target="$1" upstream remote
+    if [ -z "$target" ]; then
+        upstream="$(git_here rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null)" || \
+            die "This folder is on a fixed version, not following a branch, so \"the newest\" is not defined." \
+                "Say which version you want:  $SCRIPT_NAME update v1.2.0" \
+                "or follow the newest again:  $SCRIPT_NAME update main" \
+                "Nothing was changed."
+        remote="${upstream%%/*}"
+        git_here fetch --tags --quiet "$remote" 2>"$STATE_DIR/git.log" || die_fetch
+        NEW_COMMIT="$(git_here rev-parse "$upstream")"
+        if ! git_here merge-base --is-ancestor HEAD "$upstream"; then
+            if git_here merge-base --is-ancestor "$upstream" HEAD; then
+                NEW_COMMIT="$(git_here rev-parse HEAD)"     # this folder is ahead: nothing to fetch
+            else
+                die "This folder's code and the published code have gone separate ways." \
+                    "There are commits here that the published code does not have, so the update can't" \
+                    "simply move forward. If you did not mean to change Krevon's code:" \
+                    "  git -C \"$HOME_DIR\" status" \
+                    "Nothing was changed; the server keeps running."
+            fi
+        fi
+        GIT_MOVE="merge:$upstream"
+    else
+        git_here fetch --tags --quiet 2>"$STATE_DIR/git.log" || die_fetch
+        if git_here show-ref --verify --quiet "refs/remotes/origin/$target"; then
+            NEW_COMMIT="$(git_here rev-parse "refs/remotes/origin/$target")"
+            GIT_MOVE="branch:$target"
+        elif NEW_COMMIT="$(git_here rev-parse --verify --quiet "$target^{commit}")"; then
+            GIT_MOVE="detach:$NEW_COMMIT"
+        else
+            die "There is no version called '$target'." \
+                "Versions that exist:  git -C \"$HOME_DIR\" tag --list" \
+                "Nothing was changed."
+        fi
+    fi
+}
+
+die_fetch() {
+    die "Could not fetch the new code." \
+        "git said: $(tail -n 2 "$STATE_DIR/git.log" | tr '\n' ' ')" \
+        "Check this machine's internet connection and try again. Nothing was changed; the server keeps running."
+}
+
+git_move() {             # put the new code in the folder
+    case "$GIT_MOVE" in
+        merge:*)  git_here merge --ff-only --quiet "${GIT_MOVE#merge:}" ;;
+        branch:*)
+            local branch="${GIT_MOVE#branch:}"
+            if git_here show-ref --verify --quiet "refs/heads/$branch"; then
+                git_here checkout --quiet "$branch" && git_here merge --ff-only --quiet "origin/$branch"
+            else
+                git_here checkout --quiet --track "origin/$branch"
+            fi ;;
+        detach:*) git_here checkout --quiet --detach "${GIT_MOVE#detach:}" ;;
+    esac
+}
+
+git_back() {             # the folder as it was before the update
+    local branch commit
+    branch="$(ustate before_branch)"; commit="$(ustate before_commit)"
+    if [ -n "$branch" ]; then
+        git_here checkout --quiet "$branch" && git_here reset --quiet --hard "$commit"
+    else
+        git_here checkout --quiet --detach "$commit"
+    fi
+}
+
+# --- the code, from a release archive (no git) ---
+
+# The files a release archive holds are Krevon's code; everything else
+# in the folder (.env, the data folders' contents, your override file)
+# is yours and is not in any archive. So "the old code" is: every file
+# the new archive is about to replace, plus every file the last archive
+# brought that the new one no longer has.
+archive_unpack() {       # archive_unpack FILE source|kit → the unpacked files are in $INCOMING
+    local file="$1" kind="${2:-source}" top
+    INCOMING="$STATE_DIR/incoming"
+    rm -rf "$INCOMING"; mkdir -p "$INCOMING" || die "Can't write in $STATE_DIR."
+    case "$file" in
+        *.tar.gz|*.tgz) tar -xzf "$file" -C "$INCOMING" 2>"$STATE_DIR/archive.log" ;;
+        *.tar)          tar -xf "$file" -C "$INCOMING" 2>"$STATE_DIR/archive.log" ;;
+        *.zip)
+            command -v unzip >/dev/null 2>&1 || die "This is a .zip and \`unzip\` is not installed." \
+                "Download the .tar.gz of the release instead, or install unzip. Nothing was changed."
+            unzip -q "$file" -d "$INCOMING" 2>"$STATE_DIR/archive.log" ;;
+        *) die "'$file' is not a .tar.gz or .zip release archive." "Nothing was changed." ;;
+    esac || die "Could not unpack $file." "$(tail -n 2 "$STATE_DIR/archive.log")" "Nothing was changed."
+    # Release archives hold one folder with everything in it.
+    if [ ! -f "$INCOMING/krevon-server" ]; then
+        top="$(find "$INCOMING" -mindepth 1 -maxdepth 1 -type d | head -n 2)"
+        if [ "$(printf '%s\n' "$top" | wc -l | tr -d ' ')" = 1 ] && [ -f "$top/krevon-server" ]; then
+            INCOMING="$top"
+        fi
+    fi
+    if [ "$kind" = kit ]; then
+        [ -f "$INCOMING/krevon-server" ] && [ -f "$INCOMING/docker-compose.yml" ] \
+            || die "'$file' is not a Krevon installer kit (no krevon-server or docker-compose.yml in it)." "Nothing was changed."
+    else
+        [ -f "$INCOMING/krevon-server" ] && [ -f "$INCOMING/Dockerfile" ] && [ -f "$INCOMING/krevon/__init__.py" ] \
+            || die "'$file' does not look like Krevon's source." \
+                   "It has no krevon-server, Dockerfile or krevon/ folder at its top. Nothing was changed."
+    fi
+}
+
+archive_move() {         # replace the code with $INCOMING, keeping the old code in a tar
+    local list="$STATE_DIR/new-manifest" old="$STATE_DIR/manifest"
+    ( cd "$INCOMING" && find . -type f | sed 's|^\./||' | sort ) > "$list"
+    # What to keep for going back: files about to be replaced or removed.
+    { cat "$list"; [ -f "$old" ] && cat "$old"; } | sort -u | while IFS= read -r f; do
+        [ -f "$HOME_DIR/$f" ] && printf '%s\n' "$f"
+    done > "$STATE_DIR/previous-files"
+    tar -czf "$STATE_DIR/previous-code.tar.gz" -C "$HOME_DIR" -T "$STATE_DIR/previous-files" || return 1
+    # Files the new version adds (to remove again when going back).
+    while IFS= read -r f; do
+        [ -e "$HOME_DIR/$f" ] || printf '%s\n' "$f"
+    done < "$list" > "$STATE_DIR/added-files"
+    # Files the old version had and the new one drops.
+    if [ -f "$old" ]; then
+        grep -Fxv -f "$list" "$old" | while IFS= read -r f; do
+            [ -n "$f" ] && rm -f "$HOME_DIR/$f"
+        done
+        cp "$old" "$STATE_DIR/previous-manifest"
+    else
+        rm -f "$STATE_DIR/previous-manifest"
+    fi
+    ( cd "$INCOMING" && tar -cf - . ) | ( cd "$HOME_DIR" && tar -xf - ) || return 1
+    cp "$list" "$old"
+    cp "$STATE_DIR/build-label" "$STATE_DIR/previous-build-label" 2>/dev/null || rm -f "$STATE_DIR/previous-build-label"
+    printf '%s\n' "$NEW_LABEL" > "$STATE_DIR/build-label"
+    give_back "$HOME_DIR/krevon" "$HOME_DIR/install" "$STATE_DIR"
+}
+
+archive_back() {
+    local f
+    if [ -f "$STATE_DIR/added-files" ]; then
+        while IFS= read -r f; do
+            [ -n "$f" ] && rm -f "$HOME_DIR/$f"
+        done < "$STATE_DIR/added-files"
+    fi
+    tar -xzf "$STATE_DIR/previous-code.tar.gz" -C "$HOME_DIR" || return 1
+    if [ -f "$STATE_DIR/previous-manifest" ]; then
+        cp "$STATE_DIR/previous-manifest" "$STATE_DIR/manifest"
+    else
+        rm -f "$STATE_DIR/manifest"
+    fi
+    if [ -f "$STATE_DIR/previous-build-label" ]; then
+        cp "$STATE_DIR/previous-build-label" "$STATE_DIR/build-label"
+    else
+        rm -f "$STATE_DIR/build-label"
+    fi
+    give_back "$HOME_DIR/krevon" "$HOME_DIR/install" "$STATE_DIR"
+}
+
+code_back() {
+    case "$(ustate code)" in
+        git) git_back ;;
+        archive|kit) archive_back ;;
+        *) return 0 ;;
+    esac
+}
+
+# Put the previous version back: the image, the files in this folder
+# that came with the new version and — when the new version changed the
+# database so that the old code refuses it — the database from before
+# the update. The server ends up running the old version.
+#
+# Why the database: a new version takes a "preUpgrade" snapshot at its
+# first start and may then raise the schema number stamped in the
+# database file. Older code does not open a database with a higher
+# number (krevon/db_schema.py), so the old image with the new database
+# would only show "Krevon has not started".
+go_back() {
+    local attempt="$1" reason="$2" cid before_build rc=0 out action
+    before_build="$(ustate before_build)"
+    step "Going back to the previous version (build $before_build)"
+    say "  Why: $reason"
+    cid="$(container_id)"
+    if [ -n "$cid" ]; then
+        docker logs "$cid" > "$attempt/new-version-container.log" 2>&1 || true
+    fi
+    only_ours
+    compose down >>"$attempt/steps.log" 2>&1 || true
+    good "Stopped the new version."
+
+    if [ "$(ustate code)" != none ] && [ -n "$(ustate code)" ]; then
+        if code_back >>"$attempt/steps.log" 2>&1; then
+            good "The files in this folder are the previous version's again."
+        else
+            bad "Could not put the previous files back in this folder (details: $attempt/steps.log)."
+            fix "The previous image is still there and is started below."
+        fi
+    fi
+    if [ -f "$STATE_DIR/previous-release.json" ]; then
+        cp "$STATE_DIR/previous-release.json" "$STATE_DIR/installed-release.json"
+    elif [ "$(ustate had_release)" = 0 ]; then
+        rm -f "$STATE_DIR/installed-release.json"
+    fi
+    rm -f "$STATE_DIR/pending-release.json"
+
+    # The image: what failed gets its own name for a moment so that it
+    # can be removed by name; "latest" goes back to the kept one.
+    if [ -n "$(image_id "$IMAGE:previous")" ]; then
+        docker tag "$IMAGE:latest" "$IMAGE:failed" >>"$attempt/steps.log" 2>&1 || true
+        if docker tag "$IMAGE:previous" "$IMAGE:latest" >>"$attempt/steps.log" 2>&1; then
+            good "The previous image is in place again."
+        else
+            bad "Could not put the previous image back (details: $attempt/steps.log)."
+        fi
+        docker rmi "$IMAGE:failed" >>"$attempt/steps.log" 2>&1 || true
+    elif [ -f "$HOME_DIR/Dockerfile" ]; then
+        bad "The previous image ($IMAGE:previous) is gone; rebuilding it from the previous code."
+        BUILD_LABEL="$before_build"
+        build "$attempt/rebuild-previous.log" || bad "That build failed too: $attempt/rebuild-previous.log"
+    else
+        bad "The previous image ($IMAGE:previous) is gone, and there is no source here to rebuild it from."
+    fi
+
+    # The database. Decided by the OLD code, in a throw-away container
+    # made from the old image, with the server stopped.
+    local extra=()
+    [ "${ALLOW_OLDER_SNAPSHOT:-0}" = 1 ] && extra=(--allow-older)
+    out="$(helper_offline restore --started "$(ustate started)" --old-version "$(ustate before_version)" ${extra[@]+"${extra[@]}"})" || rc=$?
+    printf '%s\n' "$out" >> "$attempt/steps.log"
+    action="$(kv action "$out")"
+    DB_NOTE=""
+    case "$action" in
+        not-needed)
+            good "The database needs nothing: the new version did not change its format. Nothing is lost."
+            DB_NOTE="The database was not touched." ;;
+        restored)
+            good "The database is the one from before the update again ($(kv snapshot "$out"), taken $(kv snapshot_time "$out"))."
+            DB_NOTE="The database was put back from the snapshot $(kv snapshot "$out"). The database the new version had started to use is kept in $RUNTIME_DIR/$(basename "$(kv aside "$out")")/ — delete that folder once you are sure you don't need it." ;;
+        no-snapshot)
+            bad "The new version changed the database, and there is no snapshot from before the update to go back to."
+            fix "The previous version will say \"Krevon has not started\" until this is solved. Either" \
+                "  install the newer version again (nothing is lost):  $SCRIPT_NAME update" \
+                "or go back to an older snapshot and lose what changed since it was taken:" \
+                "  $SCRIPT_NAME rollback --use-older-snapshot   (newest usable: $(kv older_snapshot "$out"))"
+            DB_NOTE="The database was NOT put back: no snapshot from before the update exists." ;;
+        *)
+            bad "Could not check the database: $(kv error "$out") (details: $attempt/steps.log)."
+            DB_NOTE="The database could not be checked." ;;
+    esac
+
+    BUILD_LABEL="$before_build"
+    if ! compose up -d --no-build >>"$attempt/steps.log" 2>&1; then
+        bad "Docker could not start the previous version (details: $attempt/steps.log)."
+        ustate_set result rollback-unhealthy
+        return 1
+    fi
+    rc=0
+    wait_healthy "${KREVON_HEALTH_TIMEOUT:-240}" "$before_build" || rc=$?
+    if [ "$rc" = 0 ]; then
+        good "The previous version (build $before_build) is running and healthy."
+        ustate_set result rolled-back
+        return 0
+    fi
+    bad "The previous version was started but is not healthy: ${WAIT_REASON:-no answer}."
+    cid="$(container_id)"
+    [ -n "$cid" ] && show_log_tail "$cid"
+    ustate_set result rollback-unhealthy
+    return 1
+}
+
+# Is NEW older than what is installed? Sets DOWNGRADE_WHY.
+is_downgrade() {
+    local new_version="$1" new_schema="$2" new_released="$3" now_version="$4" now_schema="$5" now_released="$6" first
+    DOWNGRADE_WHY=""
+    case "$new_schema$now_schema" in *[!0-9]*) ;; *)
+        if [ -n "$new_schema" ] && [ -n "$now_schema" ] && [ "$new_schema" -lt "$now_schema" ]; then
+            DOWNGRADE_WHY="it understands database format $new_schema, and the database here is already in format $now_schema"
+            return 0
+        fi ;;
+    esac
+    if [ -n "$new_version" ] && [ -n "$now_version" ] && [ "$new_version" != "$now_version" ]; then
+        first="$(printf '%s\n%s\n' "$new_version" "$now_version" | sort -V 2>/dev/null | head -n 1)"
+        if [ "$first" = "$new_version" ]; then
+            DOWNGRADE_WHY="version $new_version is older than the installed $now_version"
+            return 0
+        fi
+        return 1
+    fi
+    if [ -n "$new_released" ] && [ -n "$now_released" ] && [ "$new_released" \< "$now_released" ]; then
+        DOWNGRADE_WHY="it was released $new_released, before the installed one ($now_released)"
+        return 0
+    fi
+    return 1
+}
+
+show_whats_new() {
+    local text
+    text="$(manifest whats_new "$1")"
+    [ -n "$text" ] || return 0
+    say "  What is new:"
+    printf '%s\n' "$text" | sed -e 's/\\n/\
+/g' -e 's/\\"/"/g' -e 's/\\\\/\\/g' | cut -c 1-200 | sed 's/^/    /'
+}
+
+cmd_update() {
+    local target="" archive="" timeout="${KREVON_HEALTH_TIMEOUT:-300}" even_if_busy=0
+    local opt_from="" opt_file="" opt_build=0 check_only=0 allow_downgrade=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --from) opt_from="${2:-}"; shift ;;
+            --from=*) opt_from="${1#*=}" ;;
+            --image) opt_file="${2:-}"; shift ;;
+            --image=*) opt_file="${1#*=}" ;;
+            --build) opt_build=1 ;;
+            --archive) archive="${2:-}"; opt_build=1; shift ;;
+            --archive=*) archive="${1#*=}"; opt_build=1 ;;
+            --check) check_only=1 ;;
+            --allow-downgrade) allow_downgrade=1 ;;
+            --insecure-unsigned) INSECURE_UNSIGNED=1 ;;
+            --timeout) timeout="${2:-}"; shift ;;
+            --timeout=*) timeout="${1#*=}" ;;
+            --even-if-busy) even_if_busy=1 ;;
+            --yes|-y) ASSUME_YES=1 ;;
+            -*) die "update: unknown option $1" "See: $SCRIPT_NAME help" ;;
+            *) target="$1" ;;
+        esac
+        shift
+    done
+    say "${C_BOLD}Krevon server — update${C_OFF}  ($HOME_DIR)"
+    need_install
+    lock
+    pick_source "$opt_from" "$opt_file" "$opt_build" "$target"
+
+    # ---- what is running now --------------------------------------------
+    local cid before_build="" before_commit="" before_branch="" info was_running=0 code=none
+    cid="$(container_id)"
+    if [ -z "$cid" ] && [ -z "$(image_id "$IMAGE:latest")" ]; then
+        die "Krevon is not installed yet." "Run:  $SCRIPT_NAME install"
+    fi
+    if [ -n "$cid" ]; then
+        before_build="$(container_build "$cid")"
+        [ "$(inspect "$cid" '{{.State.Status}}')" = running ] && was_running=1
+    fi
+    CID="$cid"
+    info="$(helper info --no-media 2>>"$STATE_DIR/helper.log" || true)"
+    [ -n "$(kv version "$info")" ] || die "Could not look inside the server's container." \
+        "Details: $STATE_DIR/helper.log. Run:  $SCRIPT_NAME doctor . Nothing was changed."
+    [ -n "$before_build" ] || before_build="$(kv build "$info")"
+
+    # ---- what the new version is (nothing is changed yet) ----------------
+    local new_version="" installed="$STATE_DIR/installed-release.json"
+    case "$HOW" in
+    release)
+        say "  Looking at the release in $SOURCE_ARG …"
+        open_release "$SOURCE_ARG"
+        NEW_LABEL="$(manifest build)"; new_version="$(manifest version)"
+        say "  Installed:  Krevon $(kv version "$info") (build ${before_build:-unknown})"
+        say "  Release:    Krevon $new_version (build $NEW_LABEL), released $(manifest released)"
+        if same_build "$before_build" "$NEW_LABEL"; then
+            if [ "$was_running" = 1 ] || [ "$check_only" = 1 ]; then
+                good "Already up to date. Nothing to do."
+                return 0
+            fi
+        fi
+        show_whats_new "$MANIFEST"
+        if is_downgrade "$new_version" "$(manifest schema)" "$(manifest released)" \
+                "$(kv version "$info")" "$(kv db_schema "$info")" "$(manifest released "$installed")"; then
+            if [ "$allow_downgrade" != 1 ]; then
+                die "That release is OLDER than what is installed: $DOWNGRADE_WHY." \
+                    "Krevon does not go backwards by itself. A newer version may have changed the database," \
+                    "and older code does not open a database that newer code has used: it would only show" \
+                    "\"Krevon has not started\". Going back means going back to the database from before the" \
+                    "upgrade as well (docs/install-master.md, \"Going back to an older version\")." \
+                    "To undo the last update:  $SCRIPT_NAME rollback" \
+                    "To install this older release anyway:  add --allow-downgrade" \
+                    "Nothing was changed."
+            fi
+            caution "Installing an OLDER release because you asked (--allow-downgrade): $DOWNGRADE_WHY."
+        fi
+        if [ "$check_only" = 1 ]; then
+            say ""
+            say "  An update is available. To install it:  $SCRIPT_NAME update"
+            return 0
+        fi
+        if [ "$RELEASE_NEEDS_SCRIPT" -gt "$SCRIPT_VERSION" ] && is_git; then
+            die "This release needs a newer copy of the script than the one in this folder." \
+                "This folder is a git checkout: get the newer code first (git pull), then run the update again." \
+                "Nothing was changed."
+        fi
+        ;;
+    imagefile)
+        [ "$check_only" = 1 ] && die "--check needs a release folder (a manifest); a bare image file says nothing about itself."
+        key_configured && [ "$INSECURE_UNSIGNED" != 1 ] && die "An image file on its own can't be checked: it has no manifest and no signature." \
+            "Use the whole release folder (--from), or, if you built this file yourself:  --insecure-unsigned" \
+            "Nothing was changed."
+        NEW_LABEL=""
+        say "  Installed:  Krevon $(kv version "$info") (build ${before_build:-unknown})"
+        say "  New:        the image in $(basename "$IMAGE_FILE") (not checked: it has no manifest beside it)"
+        ;;
+    build)
+        [ "$check_only" = 1 ] && die "--check works with releases. For a build from source, look at what git would fetch:" \
+            "  git -C \"$HOME_DIR\" fetch && git -C \"$HOME_DIR\" log --oneline HEAD..@{u}"
+        if [ -n "$archive" ]; then
+            code=archive
+            case "$archive" in /*) ;; *) archive="$PWD/$archive" ;; esac
+            [ -f "$archive" ] || die "There is no file $archive." "Nothing was changed."
+            archive_unpack "$archive" source
+            NEW_LABEL="$(sed -n 's/^__version__[[:space:]]*=[[:space:]]*"\(.*\)".*/\1/p' "$INCOMING/krevon/__init__.py" | head -n 1)+$(sha256sum "$archive" | cut -c 1-8)"
+            # Exactly this archive, not "a label that starts the same":
+            # a first install from source is labelled with the bare version.
+            if [ "$before_build" = "$NEW_LABEL" ] && [ "$was_running" = 1 ]; then
+                rm -rf "$STATE_DIR/incoming"
+                good "Already running the version in this archive (build $NEW_LABEL). Nothing to do."
+                return 0
+            fi
+            say "  Now:  build ${before_build:-unknown}"
+            say "  New:  $NEW_LABEL (from $(basename "$archive"))"
+        elif ! [ -d "$HOME_DIR/.git" ]; then
+            die "This folder was not made with git, so it can't fetch new source by itself." \
+                "Give the script the new version's source archive:" \
+                "  $SCRIPT_NAME update --build --archive /path/to/krevon-source.tar.gz" \
+                "Nothing was changed."
+        elif ! command -v git >/dev/null 2>&1; then
+            die "git is not installed." \
+                "Install it (Debian, Ubuntu:  sudo apt install git) and run this again." \
+                "Nothing was changed."
+        else
+            code=git
+            local changed
+            changed="$(git_here status --porcelain --untracked-files=no 2>/dev/null)"
+            if [ -n "$changed" ]; then
+                die "Files of Krevon itself were changed in this folder, and an update would overwrite them:" \
+                    "$(printf '%s\n' "$changed" | head -n 15 | sed 's/^/    /')" \
+                    "If you did not mean to change them, put them back:  git -C \"$HOME_DIR\" checkout -- ." \
+                    "If you did, commit them first. Then run this again." \
+                    "Nothing was changed; the server keeps running."
+            fi
+            before_commit="$(git_here rev-parse HEAD)" || die "Can't read this folder's git state." "Run:  git -C \"$HOME_DIR\" status"
+            before_branch="$(git_here symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+            say "  Now:  build ${before_build:-unknown}, code at $(git_here describe --tags --always 2>/dev/null)"
+            say "  Fetching the new code…"
+            git_fetch_target "$target"
+            NEW_LABEL="$(git_here rev-parse --short "$NEW_COMMIT")"
+            if [ "$NEW_COMMIT" = "$before_commit" ] && same_build "$before_build" "$NEW_LABEL" && [ "$was_running" = 1 ]; then
+                good "Already up to date (build $NEW_LABEL). Nothing to do."
+                return 0
+            fi
+            if [ "$NEW_COMMIT" = "$before_commit" ]; then
+                say "  The code is already the newest ($NEW_LABEL), but the server is not running it"
+                say "  (it runs build ${before_build:-unknown}). Building it now."
+            else
+                say "  New:  $(git_here describe --tags --always "$NEW_COMMIT" 2>/dev/null)"
+            fi
+        fi
+        check_disk "$IMAGE_GB" >/dev/null || { check_disk "$IMAGE_GB"; die "Free up disk space, then run this again. Nothing was changed."; }
+        ;;
+    esac
+
+    # ---- notes for going back, and a snapshot of the database ------------
+    local attempt
+    attempt="$STATE_DIR/logs/update-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$attempt" || die "Can't write in $STATE_DIR."
+    UPDATE_STATE="$STATE_DIR/last-update"
+    : > "$UPDATE_STATE"
+    ustate_set how "$HOW"
+    ustate_set code none
+    ustate_set started "$(date +%s)"
+    ustate_set attempt "$attempt"
+    ustate_set before_build "$before_build"
+    ustate_set before_commit "$before_commit"
+    ustate_set before_branch "$before_branch"
+    ustate_set before_version "$(kv version "$info")"
+    ustate_set before_schema "$(kv code_schema "$info")"
+    if [ -f "$installed" ]; then
+        cp "$installed" "$STATE_DIR/previous-release.json"
+        ustate_set had_release 1
+    else
+        rm -f "$STATE_DIR/previous-release.json"
+        ustate_set had_release 0
+    fi
+
+    step "1. A snapshot of the database, before anything changes"
+    local out rc=0
+    if [ "$(kv db_exists "$info")" = 1 ]; then
+        out="$(helper backup --label preUpdate --auto 2>>"$attempt/steps.log")" || rc=$?
+        if [ "$rc" != 0 ] || [ -z "$(kv backup "$out")" ]; then
+            bad "The snapshot failed: $(kv error "$out")"
+            die "Without it there would be no way back, so the update was not started." \
+                "Usual cause: the disk with $RUNTIME_DIR is full. Run:  $SCRIPT_NAME doctor" \
+                "Nothing was changed; the server keeps running."
+        fi
+        ustate_set snapshot "$(kv backup "$out")"
+        good "Saved as $(kv backup "$out")."
+    else
+        note "There is no database yet; nothing to save."
+    fi
+
+    # Keep the image that runs now. "previous" is what going back uses.
+    local keep
+    keep="$(image_id "$IMAGE:latest")"
+    [ -n "$cid" ] && keep="$(inspect "$cid" '{{.Image}}')"
+    if [ -n "$keep" ]; then
+        # The image kept from the update before this one has done its
+        # job. It is let go by name, so Docker deletes it only if nothing
+        # else still uses it.
+        if [ -n "$(image_id "$IMAGE:previous")" ]; then
+            docker tag "$IMAGE:previous" "$IMAGE:retired" >>"$attempt/steps.log" 2>&1 || true
+        fi
+        docker tag "$keep" "$IMAGE:previous" >>"$attempt/steps.log" 2>&1 \
+            || die "Could not keep the current image as $IMAGE:previous." "Details: $attempt/steps.log. Nothing was changed."
+        docker rmi "$IMAGE:retired" >>"$attempt/steps.log" 2>&1 || true
+    fi
+    cp "$HOME_DIR/CHANGELOG.md" "$attempt/CHANGELOG.before" 2>/dev/null || true
+
+    # ---- get the new version ready (the server keeps running) ------------
+    local began
+    began="$(date +%s)"
+    case "$HOW" in
+    release|imagefile)
+        step "2. Getting the new version (the server keeps running meanwhile)"
+        # Anything that fails in here ends the script: put "latest" back
+        # on the image that is running, so the folder and Docker agree.
+        ( if [ "$HOW" = release ]; then load_release_image; else load_image_file "$IMAGE_FILE"; fi ) || {
+            [ -n "$keep" ] && docker tag "$IMAGE:previous" "$IMAGE:latest" >>"$attempt/steps.log" 2>&1
+            ustate_set result load-failed
+            give_back "$STATE_DIR"
+            die "Nothing was stopped: the server kept running the previous version the whole time."
+        }
+        NEW_LABEL="$(image_build_label "$IMAGE:latest")"
+        if [ "$HOW" = release ]; then
+            cp "$MANIFEST" "$STATE_DIR/pending-release.json"
+            # The files beside the image (this script, the Compose file,
+            # the docs) come from the same release. A git checkout keeps
+            # its own.
+            local kit
+            kit="$(manifest kit_file)"
+            if [ -n "$kit" ] && ! [ -d "$HOME_DIR/.git" ]; then
+                ( fetch_verified "$kit" "$(manifest kit_size)" "$(manifest kit_sha256)" \
+                    && archive_unpack "$FETCHED" kit && archive_move ) >>"$attempt/steps.log" 2>&1 || {
+                    archive_back >>"$attempt/steps.log" 2>&1
+                    [ -n "$keep" ] && docker tag "$IMAGE:previous" "$IMAGE:latest" >>"$attempt/steps.log" 2>&1
+                    ustate_set result load-failed
+                    die "Could not put the release's installer files in this folder (details: $attempt/steps.log)." \
+                        "Nothing was stopped: the server kept running the previous version the whole time."
+                }
+                ustate_set code kit
+                good "The script and its files in this folder are the new release's."
+            fi
+        fi
+        ;;
+    build)
+        step "2. Building the new version (the server keeps running meanwhile)"
+        say "  This downloads from Docker Hub, Debian and the Python package index."
+        ustate_set code "$code"
+        if [ "$code" = git ]; then
+            if [ "$NEW_COMMIT" != "$before_commit" ] && ! git_move 2>"$STATE_DIR/git.log"; then
+                git_back >>"$attempt/steps.log" 2>&1
+                die "Could not put the new code in this folder." \
+                    "git said: $(tail -n 3 "$STATE_DIR/git.log" | tr '\n' ' ')" \
+                    "Nothing was changed; the server keeps running."
+            fi
+        else
+            archive_move >>"$attempt/steps.log" 2>&1 || {
+                archive_back >>"$attempt/steps.log" 2>&1
+                die "Could not unpack the new code into this folder (details: $attempt/steps.log)." \
+                    "The previous code was put back. Nothing was stopped; the server keeps running."
+            }
+        fi
+        BUILD_LABEL="$NEW_LABEL"
+        if ! build "$attempt/build.log"; then
+            bad "The build of the new version failed."
+            tail -n 20 "$attempt/build.log" | cut -c 1-300 | sed 's/^/    /'
+            build_failure_hint "$attempt/build.log"
+            code_back >>"$attempt/steps.log" 2>&1 \
+                && good "The code in this folder is the previous version again." \
+                || bad "Could not put the previous code back (details: $attempt/steps.log)."
+            ustate_set result build-failed
+            give_back "$STATE_DIR"
+            die "Nothing was stopped: the server kept running the previous version the whole time." \
+                "Build log: $attempt/build.log" \
+                "If this was a download problem, try again later:  $SCRIPT_NAME update --build"
+        fi
+        good "Built in $(( $(date +%s) - began )) s."
+        built_as > "$STATE_DIR/built"
+        rm -f "$STATE_DIR/pending-release.json"
+        ;;
+    esac
+    ustate_set new_build "$NEW_LABEL"
+
+    # ---- switch over ------------------------------------------------------
+    step "3. Restarting on the new version"
+    if [ "$was_running" = 1 ] && [ "$even_if_busy" != 1 ]; then
+        if ! wait_not_busy 600; then
+            code_back >>"$attempt/steps.log" 2>&1
+            docker tag "$IMAGE:previous" "$IMAGE:latest" >>"$attempt/steps.log" 2>&1
+            ustate_set result busy
+            die "Krevon is still busy, so it was not restarted. The previous version keeps running" \
+                "and this folder is as it was." \
+                "Try again when the job has finished (portal, Dashboard), or:  $SCRIPT_NAME update --even-if-busy"
+        fi
+    fi
+    only_ours
+    BUILD_LABEL="$NEW_LABEL"
+    if ! compose up -d --no-build >>"$attempt/steps.log" 2>&1; then
+        go_back "$attempt" "Docker could not start the new version." || true
+        update_failed "$attempt"
+    fi
+    rc=0
+    wait_healthy "$timeout" "$NEW_LABEL" || rc=$?
+    if [ "$rc" != 0 ]; then
+        bad "The new version did not come up healthy within $timeout s: ${WAIT_REASON:-no answer}."
+        cid="$(container_id)"
+        [ -n "$cid" ] && show_log_tail "$cid"
+        go_back "$attempt" "${WAIT_REASON:-the new version did not answer its health check}" || true
+        update_failed "$attempt"
+    fi
+    good "The new version is up and healthy (build $NEW_LABEL)."
+    ustate_set result ok
+    if [ -f "$STATE_DIR/pending-release.json" ]; then
+        mv "$STATE_DIR/pending-release.json" "$installed"
+    else
+        rm -f "$installed"
+    fi
+    give_back "$STATE_DIR"
+
+    step "Updated"
+    if [ "$HOW" = build ]; then
+        local news
+        news="$(new_lines "$attempt/CHANGELOG.before" "$HOME_DIR/CHANGELOG.md" | head -n 40)"
+        if [ -n "$news" ]; then
+            say "  What is new (from CHANGELOG.md):"
+            printf '%s\n' "$news" | cut -c 1-200 | sed 's/^/    /'
+        else
+            say "  CHANGELOG.md has no new entries for this update."
+        fi
+    elif [ "$HOW" = release ]; then
+        say "  Krevon $new_version is running."
+        show_whats_new "$installed"
+    fi
+    say ""
+    say "  The previous version is kept. If something is wrong with the new one:"
+    say "    $SCRIPT_NAME rollback"
+    say "  The TVs update themselves to this version overnight, or now from their"
+    say "  Settings, Software Update (docs/install-player.md). Until then they keep working."
+}
+
+update_failed() {
+    local attempt="$1" result
+    result="$(ustate result)"
+    give_back "$STATE_DIR"
+    say ""
+    if [ "$result" = rolled-back ]; then
+        say "${C_YELLOW}The update did not work, and everything was put back.${C_OFF}"
+        say "  Krevon is running the previous version (build $(ustate before_build)), as before."
+        say "  $DB_NOTE"
+    else
+        say "${C_RED}The update did not work, and going back did not fully work either.${C_OFF}"
+        say "  $DB_NOTE"
+        say "  Run:  $SCRIPT_NAME doctor"
+    fi
+    say "  What the new version said before it was stopped, and every step taken:"
+    say "    $attempt/new-version-container.log"
+    [ -f "$attempt/build.log" ] && say "    $attempt/build.log"
+    say "    $attempt/steps.log"
+    say "  If you report this, attach those files."
+    exit 1
+}
+
+cmd_rollback() {
+    local allow_older=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --use-older-snapshot) allow_older=1 ;;
+            --yes|-y) ASSUME_YES=1 ;;
+            *) die "rollback: unknown option $1" ;;
+        esac
+        shift
+    done
+    say "${C_BOLD}Krevon server — back to the previous version${C_OFF}  ($HOME_DIR)"
+    need_install
+    lock
+    UPDATE_STATE="$STATE_DIR/last-update"
+    [ -f "$UPDATE_STATE" ] && [ -n "$(ustate before_build)" ] \
+        || die "There is no earlier update to go back from (the script keeps notes of the last one only)."
+    case "$(ustate result)" in
+        rolled-back)
+            [ "$allow_older" = 1 ] || die "The last update was already undone: Krevon runs build $(ustate before_build)." ;;
+        build-failed|load-failed|busy)
+            die "The last update never replaced the running server; there is nothing to go back from." ;;
+    esac
+    [ -n "$(image_id "$IMAGE:previous")" ] || die "The previous image ($IMAGE:previous) is no longer there." \
+        "Going back needs it. To build an older version instead:  $SCRIPT_NAME update <version>" \
+        "(read docs/install-master.md, \"Going back to an older version\", first)."
+    say "  This puts back build $(ustate before_build) (the server now runs $(ustate new_build))."
+    say "  If the newer version changed the database's format, the database from just before"
+    say "  the update is put back too. Everything that changed since then would be lost:"
+    say "  watch progress, schedule edits, credits. (The newer database is kept in a folder"
+    say "  beside it, not deleted.)"
+    confirm "  Go back?" n || die "Nothing was changed."
+    local attempt
+    attempt="$STATE_DIR/logs/rollback-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$attempt"
+    ALLOW_OLDER_SNAPSHOT="$allow_older"
+    if go_back "$attempt" "you asked for it"; then
+        give_back "$STATE_DIR"
+        say ""
+        say "  $DB_NOTE"
+        say "  Steps taken: $attempt/steps.log"
+        return 0
+    fi
+    give_back "$STATE_DIR"
+    die "Going back did not fully work." "$DB_NOTE" "Steps taken: $attempt/steps.log" "Run:  $SCRIPT_NAME doctor"
+}
+
+# ---------------------------------------------------------------------------
+# uninstall
+# ---------------------------------------------------------------------------
+
+# The default data folders sit inside the code folder and hold a few
+# files that ship with Krevon (the off-air pictures and clips). Those
+# stay; everything the server wrote goes.
+empty_data_folder() {
+    local folder="$1" entry
+    case "$folder" in
+        "$HOME_DIR"/*)
+            if is_git; then
+                # Everything git does not track here is what the server wrote.
+                git_here clean -fdxq -- "${folder#"$HOME_DIR"/}" 2>/dev/null \
+                    || find "$folder" -mindepth 1 -maxdepth 1 ! -name .gitkeep -exec rm -rf {} +
+            else
+                for entry in "$folder"/* "$folder"/.[!.]*; do
+                    [ -e "$entry" ] || [ -L "$entry" ] || continue
+                    case "${entry##*/}" in
+                        .gitkeep|brb.png|standby.png|static.mp4|signoff.mp4|off_air_pattern.mp4|igdb_abbreviations.json|guide_audio) ;;
+                        *) rm -rf "$entry" ;;
+                    esac
+                done
+            fi ;;
+        *) rm -rf "$folder" ;;
+    esac
+}
+
+cmd_uninstall() {
+    local delete_data=0 typed=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --delete-data) delete_data=1 ;;
+            --confirm-delete-data=*) typed="${1#*=}" ;;
+            --confirm-delete-data) typed="${2:-}"; shift ;;
+            --yes|-y) ASSUME_YES=1 ;;
+            *) die "uninstall: unknown option $1" "See: $SCRIPT_NAME help" ;;
+        esac
+        shift
+    done
+    say "${C_BOLD}Krevon server — uninstall${C_OFF}  ($HOME_DIR)"
+    require_linux
+    command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 \
+        || die "Docker does not answer, so the container can't be removed." "Run:  $SCRIPT_NAME doctor"
+    load_settings
+    only_ours
+    state_dir
+    lock
+
+    local cid folder media_real=""
+    cid="$(container_id)"
+    [ -n "$MEDIA_DIR" ] && media_real="$(physical "$MEDIA_DIR")"
+    say "  This stops Krevon and removes its container and its image."
+    say "  Your media (${MEDIA_DIR:-not set}) is not touched."
+    if [ "$delete_data" = 1 ]; then
+        # Never anywhere near the media, whatever .env says.
+        for folder in "$CONFS_DIR" "$LOGOS_DIR" "$RUNTIME_DIR"; do
+            folder="$(physical "$folder")"
+            case "$folder" in ""|/|/home|/root|/usr|/var|/etc|"$HOME"|"$HOME_DIR") \
+                die "Refusing to delete '$folder': that is not a Krevon data folder." "Nothing was changed." ;; esac
+            if [ -n "$media_real" ]; then
+                case "$media_real/" in "$folder"/*) die "Refusing: the media folder is inside the data folder $folder." \
+                    "Deleting Krevon's data would delete your media. Nothing was changed." ;; esac
+                case "$folder/" in "$media_real"/*) die "Refusing: the data folder $folder is inside the media folder." \
+                    "This script deletes nothing in the media folder. Nothing was changed." ;; esac
+            fi
+        done
+        say ""
+        say "  ${C_RED}--delete-data: Krevon's own data will be deleted for good:${C_OFF}"
+        say "    $RUNTIME_DIR   the database, its backups, accounts, API keys, paired TVs"
+        say "    $CONFS_DIR     settings and every station"
+        say "    $LOGOS_DIR     logo images"
+        say "    $ENV_FILE and $STATE_DIR"
+        say "  There is no way back from this."
+        if [ -z "$typed" ]; then
+            [ "$ASSUME_YES" = 1 ] && die "--delete-data is not covered by --yes." \
+                "Confirm it by naming the database folder:  --confirm-delete-data=\"$RUNTIME_DIR\"" \
+                "Nothing was changed."
+            STDIN_DONE=0
+            local keep_yes="$ASSUME_YES"
+            ASSUME_YES=0
+            ask "  To confirm, type the database folder exactly ($RUNTIME_DIR)" ""
+            ASSUME_YES="$keep_yes"
+            typed="$REPLY_TEXT"
+        fi
+        [ "${typed%/}" = "$RUNTIME_DIR" ] || die "That is not the folder ($RUNTIME_DIR). Nothing was changed."
+    else
+        say "  Krevon's data stays where it is:"
+        say "    $RUNTIME_DIR, $CONFS_DIR, $LOGOS_DIR"
+        say "  so installing again brings everything back. (--delete-data removes it too.)"
+        confirm "  Uninstall?" n || die "Nothing was changed."
+    fi
+
+    if [ -n "$cid" ]; then
+        [ -f "$ENV_FILE" ] && compose down >>"$STATE_DIR/helper.log" 2>&1
+        # Without a usable .env Compose can't work out the project; the
+        # container found by its labels is removed directly.
+        cid="$(container_id)"
+        [ -n "$cid" ] && docker rm -f "$cid" >>"$STATE_DIR/helper.log" 2>&1
+        [ -z "$(container_id)" ] && good "Container removed." || problem "The container could not be removed." "See $STATE_DIR/helper.log"
+    else
+        note "There was no container."
+    fi
+    local tag removed=0
+    for tag in latest previous failed retired; do
+        if docker image inspect "$IMAGE:$tag" >/dev/null 2>&1; then
+            docker rmi "$IMAGE:$tag" >>"$STATE_DIR/helper.log" 2>&1 && removed=1
+        fi
+    done
+    [ "$removed" = 1 ] && good "Image removed ($IMAGE)." || note "There was no image."
+
+    if [ "$delete_data" = 1 ]; then
+        local failed=0
+        for folder in "$RUNTIME_DIR" "$CONFS_DIR" "$LOGOS_DIR"; do
+            [ -d "$folder" ] || continue
+            empty_data_folder "$folder" 2>>"$STATE_DIR/helper.log" || failed=1
+            case "$folder" in
+                "$HOME_DIR"/*) [ -z "$(find "$folder" -mindepth 1 ! -name .gitkeep -newer "$ENV_FILE" 2>/dev/null | head -n 1)" ] || true ;;
+                *) [ -e "$folder" ] && failed=1 ;;
+            esac
+        done
+        if [ "$failed" = 1 ] || [ -f "$RUNTIME_DIR/krevon_fluid.db" ]; then
+            problem "Some of Krevon's data could not be deleted (it belongs to root)." \
+                "Run the same command with sudo:  sudo $SCRIPT_NAME uninstall --delete-data"
+        else
+            LOCKED=0
+            rm -rf "$STATE_DIR" "$ENV_FILE"
+            good "Krevon's data, .env and the script's notes are deleted."
+        fi
+    fi
+    say ""
+    if [ "$PROBLEMS" = 0 ]; then
+        say "Krevon is uninstalled. This folder ($HOME_DIR) is still here; delete it yourself"
+        say "if you no longer want it."
+    else
+        exit 1
+    fi
+}
+
+# ---------------------------------------------------------------------------
+
+main() {
+    COMMAND="${1:-help}"
+    [ $# -gt 0 ] && shift
+    case "$COMMAND" in
+        help|-h|--help) cmd_help ;;
+        version|--version) say "Krevon $(code_version) ($(code_label 2>/dev/null || echo unknown))" ;;
+        install)   cmd_install "$@" ;;
+        update)    run_from_copy update "$@"; cmd_update "$@" ;;
+        rollback)  run_from_copy rollback "$@"; cmd_rollback "$@" ;;
+        status)    cmd_status "$@" ;;
+        doctor)    cmd_doctor "$@" ;;
+        logs)      cmd_logs "$@" ;;
+        start)     cmd_start "$@" ;;
+        stop)      cmd_stop "$@" ;;
+        restart)   cmd_restart "$@" ;;
+        backup)    cmd_backup "$@" ;;
+        uninstall) cmd_uninstall "$@" ;;
+        compose)   cmd_compose "$@" ;;
+        verify)    cmd_verify "$@" ;;
+        *) die "Unknown command: $COMMAND" "See: $SCRIPT_NAME help" ;;
+    esac
+}
+
+# Tests load the functions without running anything.
+if [ "${KREVON_SERVER_SOURCE_ONLY:-0}" != 1 ]; then
+    main "$@"
+fi

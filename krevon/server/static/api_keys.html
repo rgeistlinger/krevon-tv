@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<!--
+  API Keys — combined TMDB + IGDB credential management page
+  (design decision 2026-04-25 — folded the two single-key pages into
+  one). Both stay backed by the same /system/secrets/{tmdb,igdb}
+  endpoints; the standalone tmdb_settings.html and igdb_settings.html
+  pages now redirect here.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API Keys - Krevon</title>
+    <script>window.Krevon_NAV = 'api-keys';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .ak-card {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 1.25em 1.4em; margin-bottom: 1.1em;
+            max-width: 820px;
+        }
+        .ak-card h2 { margin-top: 0; margin-bottom: 0.6em; font-size: 1.15em; }
+        .ak-card h3.ak-subhead {
+            margin: 1.4em 0 0.4em; padding-top: 1em; font-size: 1em;
+            border-top: 1px solid var(--p-border);
+        }
+        .ak-card p { color: var(--p-text); font-size: 0.92em; line-height: 1.45; }
+        .ak-status-row {
+            background: var(--p-bg); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.6em 0.8em; margin: 0.7em 0;
+            display: flex; align-items: center; gap: 0.6em; flex-wrap: wrap;
+            font-size: 0.92em;
+        }
+        .ak-status-row strong { color: var(--p-text-muted); font-weight: 600; }
+        .ak-status-row .key-current {
+            font-family: ui-monospace, monospace; color: var(--p-text);
+            background: var(--p-border); border-radius: 3px; padding: 1px 8px;
+        }
+        .ak-status-row .key-source { color: var(--p-text-muted); font-size: 0.85em; }
+        .ak-form-row {
+            display: flex; gap: 0.5em; margin-top: 0.6em; flex-wrap: wrap;
+            align-items: center;
+        }
+        .ak-form-row label {
+            min-width: 8em; color: var(--p-text-muted); font-size: 0.9em;
+        }
+        .ak-form-row input[type="password"],
+        .ak-form-row input[type="text"] {
+            flex: 1 1 22em; min-width: 16em;
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.5em 0.7em; font-size: 0.95em;
+            font-family: ui-monospace, monospace;
+        }
+        .ak-actions {
+            display: flex; gap: 0.5em; margin-top: 0.7em; flex-wrap: wrap;
+        }
+        .ak-feedback {
+            font-size: 0.88em; margin-top: 0.6em; min-height: 1.2em;
+            color: var(--p-text-muted);
+        }
+        .ak-feedback.ok  { color: #6fdb6f; }
+        .ak-feedback.err { color: var(--p-danger); }
+        .ak-warning {
+            background: rgba(255,147,87, 0.1);
+            border: 1px solid rgba(255,147,87, 0.4);
+            border-radius: 4px; padding: 0.7em 0.9em;
+            color: #ff9357; font-size: 0.88em; margin: 0.6em 0;
+        }
+        .ak-warning code {
+            background: rgba(0, 0, 0, 0.3); padding: 1px 5px; border-radius: 3px;
+        }
+        .help a { color: var(--p-accent); }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+        const content = `
+            <nav class="p-subnav" aria-label="Server sections">
+            <a href="/static/clients.html" data-cap="system.clients" class="p-subnav-link">Health</a>
+            <a href="/static/users.html" class="p-subnav-link krevon-admin-only" style="display:none">Users</a>
+            <a href="/static/features.html" data-cap="system.features" class="p-subnav-link">Features</a>
+            <a href="/static/api_keys.html" data-cap="system.features" class="p-subnav-link active">API Keys</a>
+            <a href="/static/backups.html" data-cap="system.backups" class="p-subnav-link">Backups</a>
+            <a href="/static/logs.html" data-cap="system.logs" class="p-subnav-link">Logs</a>
+            </nav>
+            <div class="p-page-title">
+                <div>
+                    <h1>API Keys</h1>
+                    <p class="desc">Third-party API credentials for library enrichment and metadata.</p>
+                </div>
+            </div>
+
+
+            <!-- ============ TMDB ============ -->
+            <div class="ak-card">
+                <h2>TMDB</h2>
+                <p>
+                    The TMDB API key powers movie / TV show / episode lookups
+                    used by the library scanner, library enrichment, the
+                    metadata editor, PPV, and the legacy catalog metadata page —
+                    anywhere Krevon looks up content from
+                    <a href="https://www.themoviedb.org/" target="_blank" rel="noopener">themoviedb.org</a>.
+                    Stored at <code>runtime/secrets.json</code> with permissions
+                    <code>0600</code>. The full key is never shown — only the
+                    last few characters.
+                </p>
+
+                <div id="tmdb-warn-main-config" class="ak-warning" style="display:none;">
+                    <strong>Heads up:</strong> a TMDB key is also present in
+                    <code>confs/main_config.json</code>. The UI-managed key
+                    (below) takes precedence, but you should remove the one
+                    from <code>main_config.json</code> to avoid confusion.
+                </div>
+                <div id="tmdb-warn-env" class="ak-warning" style="display:none;">
+                    The <code>KREVON_TMDB_API_KEY</code> environment variable is
+                    set and overrides any key saved here. Unset the env var if
+                    you want to manage the key from this page.
+                </div>
+
+                <div class="ak-status-row">
+                    <strong>Current:</strong>
+                    <span class="key-current" id="tmdb-key-current">–</span>
+                    <span class="key-source" id="tmdb-key-source"></span>
+                </div>
+
+                <p class="help">
+                    Need a key? Sign up at
+                    <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">
+                        themoviedb.org/settings/api</a>
+                    — copy the <strong>API Key</strong> (the short one),
+                    not the much longer API Read Access Token.
+                    The key is yours, and so is the agreement with TMDB:
+                    their free API is for non-commercial use.
+                    This product uses TMDB and the TMDB APIs but is not
+                    endorsed, certified, or otherwise approved by TMDB.
+                </p>
+
+                <div class="ak-form-row">
+                    <label for="tmdb-input">API Key</label>
+                    <input type="password" id="tmdb-input"
+                           placeholder="Paste new API key to replace…"
+                           autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false">
+                </div>
+                <div class="ak-actions">
+                    <button type="button" id="tmdb-btn-save"
+                            class="p-btn p-btn-primary"
+                            onclick="window.akTmdb.save()">Save</button>
+                    <button type="button" id="tmdb-btn-clear"
+                            class="p-btn p-btn-danger"
+                            onclick="window.akTmdb.clear()">Clear</button>
+                </div>
+                <div id="tmdb-feedback" class="ak-feedback"></div>
+
+                <h3 class="ak-subhead">Details and artwork from TMDB</h3>
+                <p>
+                    TMDB's terms allow an app to keep what it fetched for
+                    six months. While a key is set, Krevon fetches titles,
+                    descriptions and artwork again before they are that
+                    old, a few at a time. If you remove the key, what was
+                    fetched stays until you remove it here.
+                </p>
+                <div class="ak-status-row">
+                    <strong>Kept:</strong>
+                    <span id="tmdb-data-summary">–</span>
+                </div>
+                <div class="ak-actions">
+                    <button type="button" id="tmdb-btn-clear-data"
+                            class="p-btn p-btn-danger"
+                            onclick="window.akTmdb.clearData()">Remove TMDB details…</button>
+                </div>
+                <div id="tmdb-data-feedback" class="ak-feedback"></div>
+            </div>
+
+            <!-- ============ IMVDb ============ -->
+            <div class="ak-card">
+                <h2>IMVDb</h2>
+                <p>
+                    The
+                    <a href="https://imvdb.com/developers/api" target="_blank" rel="noopener">IMVDb API</a>
+                    (Internet Music Video Database) powers the on-screen
+                    music-video info strap — director, year, and canonical
+                    artist / song title. Combined with MusicBrainz (record
+                    label + release year) on stations with the
+                    <em>Music video info strap</em> toggle on. Stored at
+                    <code>runtime/secrets.json</code> with permissions
+                    <code>0600</code>. The full key is never shown.
+                </p>
+
+                <div id="imvdb-warn-main-config" class="ak-warning" style="display:none;">
+                    <strong>Heads up:</strong> an IMVDb key is also present in
+                    <code>confs/main_config.json</code>. The UI-managed key
+                    (below) takes precedence — remove the one in
+                    <code>main_config.json</code> to avoid confusion.
+                </div>
+                <div id="imvdb-warn-env" class="ak-warning" style="display:none;">
+                    The <code>KREVON_IMVDB_API_KEY</code> environment variable
+                    is set and overrides any key saved here.
+                </div>
+
+                <div class="ak-status-row">
+                    <strong>Current:</strong>
+                    <span class="key-current" id="imvdb-key-current">–</span>
+                    <span class="key-source" id="imvdb-key-source"></span>
+                </div>
+
+                <p class="help">
+                    Need a key? Register a free app at
+                    <a href="https://imvdb.com/developers/api" target="_blank" rel="noopener">
+                        imvdb.com/developers/api</a>
+                    and paste the app key here.
+                </p>
+
+                <div class="ak-form-row">
+                    <label for="imvdb-input">App Key</label>
+                    <input type="password" id="imvdb-input"
+                           placeholder="Paste new app key to replace…"
+                           autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false">
+                </div>
+                <div class="ak-actions">
+                    <button type="button" id="imvdb-btn-save"
+                            class="p-btn p-btn-primary"
+                            onclick="window.akImvdb.save()">Save</button>
+                    <button type="button" id="imvdb-btn-clear"
+                            class="p-btn p-btn-danger"
+                            onclick="window.akImvdb.clear()">Clear</button>
+                </div>
+                <div id="imvdb-feedback" class="ak-feedback"></div>
+            </div>
+
+            <!-- ============ TheTVDB ============ -->
+            <div class="ak-card">
+                <h2>TheTVDB</h2>
+                <p>
+                    A
+                    <a href="https://thetvdb.com/api-information" target="_blank" rel="noopener">TheTVDB v4 API</a>
+                    key gives episode title matching a third opinion:
+                    when a filename's episode title isn't in TMDB or
+                    TVmaze (most rippers name files from TVDB), TVDB
+                    resolves it to the right season / episode and the
+                    canonical TMDB metadata follows. Used by the
+                    <em>Match episodes by title</em> flow and the
+                    ep-titles audit on the Manage Shows page. Stored at
+                    <code>runtime/secrets.json</code> with permissions
+                    <code>0600</code>. The full key is never shown.
+                </p>
+
+                <div id="tvdb-warn-main-config" class="ak-warning" style="display:none;">
+                    <strong>Heads up:</strong> a TVDB key is also present in
+                    <code>confs/main_config.json</code>. The UI-managed key
+                    (below) takes precedence — remove the one in
+                    <code>main_config.json</code> to avoid confusion.
+                </div>
+                <div id="tvdb-warn-env" class="ak-warning" style="display:none;">
+                    The <code>KREVON_TVDB_API_KEY</code> environment variable
+                    is set and overrides any key saved here.
+                </div>
+
+                <div class="ak-status-row">
+                    <strong>Current:</strong>
+                    <span class="key-current" id="tvdb-key-current">–</span>
+                    <span class="key-source" id="tvdb-key-source"></span>
+                </div>
+
+                <p class="help">
+                    Need a key? Subscribe at
+                    <a href="https://thetvdb.com/api-information" target="_blank" rel="noopener">
+                        thetvdb.com/api-information</a>
+                    and paste the v4 API key here.
+                </p>
+
+                <div class="ak-form-row">
+                    <label for="tvdb-input">API Key</label>
+                    <input type="password" id="tvdb-input"
+                           placeholder="Paste new API key to replace…"
+                           autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false">
+                </div>
+                <div class="ak-actions">
+                    <button type="button" id="tvdb-btn-save"
+                            class="p-btn p-btn-primary"
+                            onclick="window.akTvdb.save()">Save</button>
+                    <button type="button" id="tvdb-btn-clear"
+                            class="p-btn p-btn-danger"
+                            onclick="window.akTvdb.clear()">Clear</button>
+                </div>
+                <div id="tvdb-feedback" class="ak-feedback"></div>
+            </div>
+
+            <!-- ============ Discogs ============ -->
+            <div class="ak-card">
+                <h2>Discogs</h2>
+                <p>
+                    The
+                    <a href="https://www.discogs.com/developers" target="_blank" rel="noopener">Discogs API</a>
+                    is the <strong>primary</strong> source for the music-video
+                    strap's <em>album</em> and <em>record label</em> — it has far
+                    better coverage of commercial releases than MusicBrainz
+                    (which stays on as a fallback). Used on stations with the
+                    <em>Music video info strap</em> toggle on. Stored at
+                    <code>runtime/secrets.json</code> with permissions
+                    <code>0600</code>. The full token is never shown.
+                </p>
+
+                <div id="discogs-warn-main-config" class="ak-warning" style="display:none;">
+                    <strong>Heads up:</strong> a Discogs token is also present in
+                    <code>confs/main_config.json</code>. The UI-managed token
+                    (below) takes precedence — remove the one in
+                    <code>main_config.json</code> to avoid confusion.
+                </div>
+                <div id="discogs-warn-env" class="ak-warning" style="display:none;">
+                    The <code>KREVON_DISCOGS_TOKEN</code> environment variable
+                    is set and overrides any token saved here.
+                </div>
+
+                <div class="ak-status-row">
+                    <strong>Current:</strong>
+                    <span class="key-current" id="discogs-key-current">–</span>
+                    <span class="key-source" id="discogs-key-source"></span>
+                </div>
+
+                <p class="help">
+                    Need a token? Sign in at
+                    <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">
+                        discogs.com/settings/developers</a>
+                    and click <em>Generate new token</em> — paste the personal
+                    access token here. (Free; 60 requests/minute.)
+                </p>
+
+                <div class="ak-form-row">
+                    <label for="discogs-input">Token</label>
+                    <input type="password" id="discogs-input"
+                           placeholder="Paste new personal access token…"
+                           autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false">
+                </div>
+                <div class="ak-actions">
+                    <button type="button" id="discogs-btn-save"
+                            class="p-btn p-btn-primary"
+                            onclick="window.akDiscogs.save()">Save</button>
+                    <button type="button" id="discogs-btn-clear"
+                            class="p-btn p-btn-danger"
+                            onclick="window.akDiscogs.clear()">Clear</button>
+                </div>
+                <div id="discogs-feedback" class="ak-feedback"></div>
+            </div>
+
+            <!-- ============ IGDB ============ -->
+            <div class="ak-card">
+                <h2>IGDB</h2>
+                <p>
+                    The
+                    <a href="https://api-docs.igdb.com/" target="_blank" rel="noopener">IGDB API</a>
+                    (operated by Twitch) provides cover art, titles,
+                    descriptions, and release years for the games library.
+                    Both the Client ID and Client Secret come from a Twitch dev
+                    application. Stored at <code>runtime/secrets.json</code>
+                    with permissions <code>0600</code>. Saving here also wipes
+                    the cached OAuth token so the next call re-mints with the
+                    new secret immediately — no restart needed.
+                </p>
+
+                <div class="ak-status-row">
+                    <strong>Client ID:</strong>
+                    <span class="key-current" id="igdb-cid-current">–</span>
+                </div>
+                <div class="ak-status-row">
+                    <strong>Client Secret:</strong>
+                    <span class="key-current" id="igdb-sec-current">–</span>
+                </div>
+
+                <p class="help">
+                    Need credentials? Sign in at
+                    <a href="https://dev.twitch.tv/console/apps" target="_blank" rel="noopener">dev.twitch.tv/console/apps</a>,
+                    register a new application (any OAuth redirect URL works,
+                    e.g. <code>http://localhost</code>; category "Application Integration"),
+                    then copy the Client ID and a generated Client Secret here.
+                </p>
+
+                <div class="ak-form-row">
+                    <label for="igdb-cid-input">Client ID</label>
+                    <input type="text" id="igdb-cid-input"
+                           placeholder="Paste Client ID…"
+                           autocomplete="off" spellcheck="false">
+                </div>
+                <div class="ak-form-row">
+                    <label for="igdb-sec-input">Client Secret</label>
+                    <input type="password" id="igdb-sec-input"
+                           placeholder="Paste Client Secret…"
+                           autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false">
+                </div>
+                <div class="ak-actions">
+                    <button type="button" id="igdb-btn-save"
+                            class="p-btn p-btn-primary"
+                            onclick="window.akIgdb.save()">Save</button>
+                    <button type="button" id="igdb-btn-clear"
+                            class="p-btn p-btn-danger"
+                            onclick="window.akIgdb.clear()">Clear</button>
+                </div>
+                <div id="igdb-feedback" class="ak-feedback"></div>
+            </div>
+
+            <!-- ============ OpenSubtitles ============ -->
+            <div class="ak-card">
+                <h2>OpenSubtitles</h2>
+                <p>
+                    Fetch subtitles from
+                    <a href="https://www.opensubtitles.com/" target="_blank" rel="noopener">OpenSubtitles</a>
+                    for movies / episodes that have none (no sidecar, no
+                    embedded track). Sign in with your own OpenSubtitles
+                    account: a free account works, and its tier sets how
+                    many subtitles a day it can download.
+                    Subtitles save as a sidecar named to match the video so
+                    they always line up.
+                </p>
+
+                <div class="ak-form-row">
+                    <label for="sub-enabled">Enable fetching</label>
+                    <label class="toggle-switch" style="display:inline-block;min-width:0;margin:0;"><input type="checkbox" id="sub-enabled"><span class="toggle-slider"></span></label>
+                </div>
+                <div class="ak-form-row">
+                    <label for="sub-langs">Languages</label>
+                    <input type="text" id="sub-langs"
+                           placeholder="en, es, pt-BR" autocomplete="off"
+                           spellcheck="false">
+                </div>
+                <div class="ak-form-row">
+                    <label for="sub-user">Username</label>
+                    <input type="text" id="sub-user"
+                           placeholder="OpenSubtitles username"
+                           autocomplete="off" spellcheck="false">
+                </div>
+                <div class="ak-form-row">
+                    <label for="sub-key"><span id="sub-key-label">API key</span>
+                        <span id="sub-key-set" class="key-source"></span></label>
+                    <input type="password" id="sub-key"
+                           placeholder="leave blank to keep current"
+                           autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false">
+                </div>
+                <div class="ak-form-row">
+                    <label for="sub-pass">Password
+                        <span id="sub-pass-set" class="key-source"></span></label>
+                    <input type="password" id="sub-pass"
+                           placeholder="leave blank to keep current"
+                           autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore spellcheck="false">
+                </div>
+
+                <p class="help" id="sub-key-help">
+                    Need an account? Sign up free at
+                    <a href="https://www.opensubtitles.com/" target="_blank" rel="noopener">opensubtitles.com</a>.
+                </p>
+                <p class="help">Subtitles provided by <a href="https://opensubtitles.com" target="_blank" rel="noopener">OpenSubtitles.com</a></p>
+
+                <div class="ak-actions">
+                    <button type="button" id="sub-btn-save"
+                            class="p-btn p-btn-primary"
+                            onclick="window.akSubs.save()">Save</button>
+                </div>
+                <div id="sub-feedback" class="ak-feedback"></div>
+                <div id="sub-problem" class="ak-feedback" style="display:none; color:var(--p-warning,#ff9357);"></div>
+            </div>
+        `;
+        if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('API Keys', content);
+        } else {
+            document.body.innerHTML = content;
+        }
+        await Promise.all([window.akTmdb.loadStatus(), window.akImvdb.loadStatus(), window.akTvdb.loadStatus(), window.akDiscogs.loadStatus(), window.akIgdb.loadStatus(), window.akSubs.loadStatus()]);
+
+        document.getElementById('tmdb-input').addEventListener('keydown', e => {
+            if (e.key === 'Enter') window.akTmdb.save();
+        });
+        document.getElementById('imvdb-input').addEventListener('keydown', e => {
+            if (e.key === 'Enter') window.akImvdb.save();
+        });
+        document.getElementById('discogs-input').addEventListener('keydown', e => {
+            if (e.key === 'Enter') window.akDiscogs.save();
+        });
+        document.getElementById('tvdb-input').addEventListener('keydown', e => {
+            if (e.key === 'Enter') window.akTvdb.save();
+        });
+        ['igdb-cid-input', 'igdb-sec-input'].forEach(id => {
+            document.getElementById(id).addEventListener('keydown', e => {
+                if (e.key === 'Enter') window.akIgdb.save();
+            });
+        });
+    });
+
+    // Shared helper — both akTmdb and akIgdb have a feedback row
+    // with the same fade-on-success behavior. One implementation
+    // keyed by element id beats two near-identical copies.
+    function akSetFeedback(elId, kind, msg) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        el.className = 'ak-feedback ' + (kind || '');
+        el.textContent = msg || '';
+        if (kind === 'ok') {
+            setTimeout(() => {
+                if (el.textContent === msg) { el.className = 'ak-feedback'; el.textContent = ''; }
+            }, 4000);
+        }
+    }
+
+    // ---------------- TMDB ----------------
+    window.akTmdb = (() => {
+        const setFeedback = (kind, msg) => akSetFeedback('tmdb-feedback', kind, msg);
+        function sourceLabel(source) {
+            switch (source) {
+                case 'env':           return 'from KREVON_TMDB_API_KEY env var';
+                case 'secrets_file':  return 'from runtime/secrets.json';
+                case 'main_config':   return 'from confs/main_config.json (legacy)';
+                default:              return source ? `from ${source}` : '';
+            }
+        }
+        function renderStatus(status) {
+            const cur = document.getElementById('tmdb-key-current');
+            const src = document.getElementById('tmdb-key-source');
+            const wMain = document.getElementById('tmdb-warn-main-config');
+            const wEnv = document.getElementById('tmdb-warn-env');
+            if (!status || !status.set) {
+                cur.textContent = 'not set'; cur.style.color = '#8b949e'; src.textContent = '';
+            } else {
+                cur.textContent = status.masked || '(set)'; cur.style.color = '';
+                src.textContent = sourceLabel(status.source);
+            }
+            wMain.style.display = status && status.also_in_main_config ? '' : 'none';
+            wEnv.style.display = status && status.env_override_active ? '' : 'none';
+        }
+        async function loadStatus() {
+            try {
+                renderStatus(await window.krevonApi.get('system/secrets/tmdb'));
+            } catch (e) { setFeedback('err', 'Status load failed: ' + (e.detail || e.message || e)); }
+            loadData();
+        }
+        // What is kept from TMDB and how old the oldest of it is.
+        function renderData(d) {
+            const el = document.getElementById('tmdb-data-summary');
+            if (!d) { el.textContent = '–'; return; }
+            const n = (d.items || 0) + (d.images || 0);
+            if (!n) { el.textContent = 'nothing from TMDB'; return; }
+            const parts = [`${d.items} show, season and movie record(s), ${d.images} image(s)`];
+            if (d.oldest_days != null) parts.push(`oldest fetched ${d.oldest_days} day(s) ago`);
+            if (d.due) {
+                parts.push(d.key_set
+                    ? `${d.due} older than ${d.max_age_days} days, being fetched again`
+                    : `${d.due} older than ${d.max_age_days} days, not refreshed without a key`);
+            }
+            if (d.waiting_why) parts.push(`paused: ${d.waiting_why}`);
+            el.textContent = parts.join(' · ');
+        }
+        async function loadData() {
+            try { renderData(await window.krevonApi.get('system/secrets/tmdb/data')); }
+            catch (e) { renderData(null); }
+        }
+        async function clearData() {
+            if (!confirm('Remove the details and artwork Krevon got from TMDB?\n\n'
+                + 'Removed: episode titles, descriptions, air dates, posters and stills that came from TMDB.\n'
+                + 'Kept: your media files, anything you typed or uploaded yourself, and all schedules.\n\n'
+                + 'If a TMDB key is still set, Krevon fetches the details again on later library scans. '
+                + 'Remove the key first to keep them gone. This cannot be undone.')) return;
+            const btn = document.getElementById('tmdb-btn-clear-data');
+            const fb = (kind, msg) => akSetFeedback('tmdb-data-feedback', kind, msg);
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Removing…';
+            try {
+                const r = await window.krevonApi.delete('system/secrets/tmdb/data');
+                renderData(r);
+                const x = r.removed || {};
+                fb('ok', `Removed: details on ${x.rows || 0} library entr${x.rows === 1 ? 'y' : 'ies'}, `
+                    + `${x.files || 0} saved lookup(s), ${x.images || 0} image(s).`);
+            } catch (e) {
+                fb('err', 'Remove failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        async function save() {
+            const input = document.getElementById('tmdb-input');
+            const value = (input.value || '').trim();
+            if (!value) { setFeedback('err', 'Enter a key first, or click Clear to remove the stored key.'); return; }
+            const btn = document.getElementById('tmdb-btn-save');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Saving…';
+            try {
+                renderStatus(await window.krevonApi.post('system/secrets/tmdb', { api_key: value }));
+                input.value = '';
+                setFeedback('ok', 'Saved. New key is live immediately — no restart needed.');
+            } catch (e) {
+                setFeedback('err', 'Save failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        async function clear() {
+            if (!confirm('Remove the saved TMDB API key? TMDB enrichment will be disabled until a new key is set.')) return;
+            const btn = document.getElementById('tmdb-btn-clear');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Clearing…';
+            try {
+                renderStatus(await window.krevonApi.delete('system/secrets/tmdb'));
+                setFeedback('ok', 'Cleared.');
+            } catch (e) {
+                setFeedback('err', 'Clear failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        return { loadStatus, save, clear, clearData };
+    })();
+
+    // ---------------- IMVDb ----------------
+    window.akImvdb = (() => {
+        const setFeedback = (kind, msg) => akSetFeedback('imvdb-feedback', kind, msg);
+        function sourceLabel(source) {
+            switch (source) {
+                case 'env':           return 'from KREVON_IMVDB_API_KEY env var';
+                case 'secrets_file':  return 'from runtime/secrets.json';
+                case 'main_config':   return 'from confs/main_config.json (legacy)';
+                default:              return source ? `from ${source}` : '';
+            }
+        }
+        function renderStatus(status) {
+            const cur = document.getElementById('imvdb-key-current');
+            const src = document.getElementById('imvdb-key-source');
+            const wMain = document.getElementById('imvdb-warn-main-config');
+            const wEnv = document.getElementById('imvdb-warn-env');
+            if (!status || !status.set) {
+                cur.textContent = 'not set'; cur.style.color = '#8b949e'; src.textContent = '';
+            } else {
+                cur.textContent = status.masked || '(set)'; cur.style.color = '';
+                src.textContent = sourceLabel(status.source);
+            }
+            wMain.style.display = status && status.also_in_main_config ? '' : 'none';
+            wEnv.style.display = status && status.env_override_active ? '' : 'none';
+        }
+        async function loadStatus() {
+            try {
+                renderStatus(await window.krevonApi.get('system/secrets/imvdb'));
+            } catch (e) { setFeedback('err', 'Status load failed: ' + (e.detail || e.message || e)); }
+        }
+        async function save() {
+            const input = document.getElementById('imvdb-input');
+            const value = (input.value || '').trim();
+            if (!value) { setFeedback('err', 'Enter a key first, or click Clear to remove the stored key.'); return; }
+            const btn = document.getElementById('imvdb-btn-save');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Saving…';
+            try {
+                renderStatus(await window.krevonApi.post('system/secrets/imvdb', { api_key: value }));
+                input.value = '';
+                setFeedback('ok', 'Saved. New key is live immediately — no restart needed.');
+            } catch (e) {
+                setFeedback('err', 'Save failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        async function clear() {
+            if (!confirm('Remove the saved IMVDb app key? Music-video director/year lookups will fall back to MusicBrainz-only until a new key is set.')) return;
+            const btn = document.getElementById('imvdb-btn-clear');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Clearing…';
+            try {
+                renderStatus(await window.krevonApi.delete('system/secrets/imvdb'));
+                setFeedback('ok', 'Cleared.');
+            } catch (e) {
+                setFeedback('err', 'Clear failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        return { loadStatus, save, clear };
+    })();
+
+    // ---------------- TheTVDB ----------------
+    window.akTvdb = (() => {
+        const setFeedback = (kind, msg) => akSetFeedback('tvdb-feedback', kind, msg);
+        function sourceLabel(source) {
+            switch (source) {
+                case 'env':           return 'from KREVON_TVDB_API_KEY env var';
+                case 'secrets_file':  return 'from runtime/secrets.json';
+                case 'main_config':   return 'from confs/main_config.json (legacy)';
+                default:              return source ? `from ${source}` : '';
+            }
+        }
+        function renderStatus(status) {
+            const cur = document.getElementById('tvdb-key-current');
+            const src = document.getElementById('tvdb-key-source');
+            const wMain = document.getElementById('tvdb-warn-main-config');
+            const wEnv = document.getElementById('tvdb-warn-env');
+            if (!status || !status.set) {
+                cur.textContent = 'not set'; cur.style.color = '#8b949e'; src.textContent = '';
+            } else {
+                cur.textContent = status.masked || '(set)'; cur.style.color = '';
+                src.textContent = sourceLabel(status.source);
+            }
+            wMain.style.display = status && status.also_in_main_config ? '' : 'none';
+            wEnv.style.display = status && status.env_override_active ? '' : 'none';
+        }
+        async function loadStatus() {
+            try {
+                renderStatus(await window.krevonApi.get('system/secrets/tvdb'));
+            } catch (e) { setFeedback('err', 'Status load failed: ' + (e.detail || e.message || e)); }
+        }
+        async function save() {
+            const input = document.getElementById('tvdb-input');
+            const value = (input.value || '').trim();
+            if (!value) { setFeedback('err', 'Enter a key first, or click Clear to remove the stored key.'); return; }
+            const btn = document.getElementById('tvdb-btn-save');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Saving…';
+            try {
+                renderStatus(await window.krevonApi.post('system/secrets/tvdb', { api_key: value }));
+                input.value = '';
+                setFeedback('ok', 'Saved. New key is live immediately — no restart needed.');
+            } catch (e) {
+                setFeedback('err', 'Save failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        async function clear() {
+            if (!confirm('Remove the saved TVDB API key? Title matching falls back to TMDB + TVmaze only.')) return;
+            const btn = document.getElementById('tvdb-btn-clear');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Clearing…';
+            try {
+                renderStatus(await window.krevonApi.delete('system/secrets/tvdb'));
+                setFeedback('ok', 'Cleared.');
+            } catch (e) {
+                setFeedback('err', 'Clear failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        return { loadStatus, save, clear };
+    })();
+
+    // ---------------- Discogs ----------------
+    window.akDiscogs = (() => {
+        const setFeedback = (kind, msg) => akSetFeedback('discogs-feedback', kind, msg);
+        function sourceLabel(source) {
+            switch (source) {
+                case 'env':           return 'from KREVON_DISCOGS_TOKEN env var';
+                case 'secrets_file':  return 'from runtime/secrets.json';
+                case 'main_config':   return 'from confs/main_config.json (legacy)';
+                default:              return source ? `from ${source}` : '';
+            }
+        }
+        function renderStatus(status) {
+            const cur = document.getElementById('discogs-key-current');
+            const src = document.getElementById('discogs-key-source');
+            const wMain = document.getElementById('discogs-warn-main-config');
+            const wEnv = document.getElementById('discogs-warn-env');
+            if (!status || !status.set) {
+                cur.textContent = 'not set'; cur.style.color = '#8b949e'; src.textContent = '';
+            } else {
+                cur.textContent = status.masked || '(set)'; cur.style.color = '';
+                src.textContent = sourceLabel(status.source);
+            }
+            wMain.style.display = status && status.also_in_main_config ? '' : 'none';
+            wEnv.style.display = status && status.env_override_active ? '' : 'none';
+        }
+        async function loadStatus() {
+            try {
+                renderStatus(await window.krevonApi.get('system/secrets/discogs'));
+            } catch (e) { setFeedback('err', 'Status load failed: ' + (e.detail || e.message || e)); }
+        }
+        async function save() {
+            const input = document.getElementById('discogs-input');
+            const value = (input.value || '').trim();
+            if (!value) { setFeedback('err', 'Enter a token first, or click Clear to remove the stored token.'); return; }
+            const btn = document.getElementById('discogs-btn-save');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Saving…';
+            try {
+                renderStatus(await window.krevonApi.post('system/secrets/discogs', { api_key: value }));
+                input.value = '';
+                setFeedback('ok', 'Saved. New token is live immediately — no restart needed.');
+            } catch (e) {
+                setFeedback('err', 'Save failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        async function clear() {
+            if (!confirm('Remove the saved Discogs token? Album/label lookups will fall back to MusicBrainz-only until a new token is set.')) return;
+            const btn = document.getElementById('discogs-btn-clear');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Clearing…';
+            try {
+                renderStatus(await window.krevonApi.delete('system/secrets/discogs'));
+                setFeedback('ok', 'Cleared.');
+            } catch (e) {
+                setFeedback('err', 'Clear failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        return { loadStatus, save, clear };
+    })();
+
+    // ---------------- IGDB ----------------
+    window.akIgdb = (() => {
+        const setFeedback = (kind, msg) => akSetFeedback('igdb-feedback', kind, msg);
+        function renderStatus(status) {
+            const cidEl = document.getElementById('igdb-cid-current');
+            const secEl = document.getElementById('igdb-sec-current');
+            if (!status || !status.set) {
+                cidEl.textContent = 'not set'; cidEl.style.color = '#8b949e';
+                secEl.textContent = 'not set'; secEl.style.color = '#8b949e';
+            } else {
+                cidEl.textContent = status.client_id_masked || '(set)';     cidEl.style.color = '';
+                secEl.textContent = status.client_secret_masked || '(set)'; secEl.style.color = '';
+            }
+        }
+        async function loadStatus() {
+            try {
+                renderStatus(await window.krevonApi.get('system/secrets/igdb'));
+            } catch (e) { setFeedback('err', 'Status load failed: ' + (e.detail || e.message || e)); }
+        }
+        async function save() {
+            const cidInput = document.getElementById('igdb-cid-input');
+            const secInput = document.getElementById('igdb-sec-input');
+            const cid = (cidInput.value || '').trim();
+            const sec = (secInput.value || '').trim();
+            if (!cid || !sec) { setFeedback('err', 'Both Client ID and Client Secret are required.'); return; }
+            const btn = document.getElementById('igdb-btn-save');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Saving…';
+            try {
+                renderStatus(await window.krevonApi.post('system/secrets/igdb', { client_id: cid, client_secret: sec }));
+                cidInput.value = ''; secInput.value = '';
+                setFeedback('ok', 'Saved. Cached OAuth token cleared — next IGDB call re-mints with the new secret.');
+            } catch (e) {
+                setFeedback('err', 'Save failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        async function clear() {
+            if (!confirm('Remove IGDB credentials? Games library enrichment will be disabled until new credentials are set.')) return;
+            const btn = document.getElementById('igdb-btn-clear');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Clearing…';
+            try {
+                renderStatus(await window.krevonApi.delete('system/secrets/igdb'));
+                setFeedback('ok', 'Cleared.');
+            } catch (e) {
+                setFeedback('err', 'Clear failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        return { loadStatus, save, clear };
+    })();
+
+    // ---------------- OpenSubtitles ----------------
+    window.akSubs = (() => {
+        const setFeedback = (kind, msg) => akSetFeedback('sub-feedback', kind, msg);
+        function renderStatus(s) {
+            s = s || {};
+            document.getElementById('sub-enabled').checked = !!s.enabled;
+            document.getElementById('sub-langs').value =
+                (s.languages || ['en']).join(', ');
+            document.getElementById('sub-user').value =
+                s.opensubtitles_username || '';
+            // Krevon brings its own Api-Key; the owner's own is optional.
+            document.getElementById('sub-key-label').textContent =
+                s.app_key ? 'Your own API key' : 'API key';
+            document.getElementById('sub-key-set').textContent =
+                s.api_key_set ? '(saved: leave blank to keep it)'
+                              : (s.app_key ? '(optional, not needed)' : '(not set yet)');
+            document.getElementById('sub-key-help').innerHTML = s.app_key
+                ? 'Need an account? Sign up free at <a href="https://www.opensubtitles.com/" target="_blank" rel="noopener">opensubtitles.com</a>. Leave the API key blank: Krevon has its own.'
+                : 'Need an account? Sign up free at <a href="https://www.opensubtitles.com/" target="_blank" rel="noopener">opensubtitles.com</a>. The API key comes from your account&rsquo;s API consumers page.';
+            document.getElementById('sub-pass-set').textContent =
+                s.password_set ? '(saved: leave blank to keep it)' : '(not set yet)';
+            // Standing reason fetching can't work (malformed key, or
+            // OpenSubtitles refused these settings) — fetching pauses
+            // until the settings change.
+            const prob = document.getElementById('sub-problem');
+            prob.textContent = s.problem ? '▲ ' + s.problem : '';
+            prob.style.display = s.problem ? '' : 'none';
+        }
+        async function loadStatus() {
+            try {
+                const r = await window.krevonApi.get('system/subtitles');
+                renderStatus((r && r.subtitles) || {});
+            } catch (e) { setFeedback('err', 'Status load failed: ' + (e.detail || e.message || e)); }
+        }
+        async function save() {
+            const langs = document.getElementById('sub-langs').value
+                .split(',').map(x => x.trim()).filter(Boolean);
+            const body = {
+                enabled: document.getElementById('sub-enabled').checked,
+                languages: langs.length ? langs : ['en'],
+                opensubtitles_username: document.getElementById('sub-user').value.trim(),
+            };
+            const key = document.getElementById('sub-key').value;
+            const pass = document.getElementById('sub-pass').value;
+            if (key) body.opensubtitles_api_key = key;
+            if (pass) body.opensubtitles_password = pass;
+            const btn = document.getElementById('sub-btn-save');
+            btn.disabled = true; const orig = btn.textContent; btn.textContent = 'Saving…';
+            try {
+                const r = await window.krevonApi.put('system/subtitles', body);
+                if (!r || !r.ok) throw new Error('server returned not-ok');
+                document.getElementById('sub-key').value = '';
+                document.getElementById('sub-pass').value = '';
+                renderStatus(r.subtitles || body);
+                setFeedback('ok', 'Saved.');
+            } catch (e) {
+                setFeedback('err', 'Save failed: ' + (e.detail || e.message || e));
+            } finally { btn.disabled = false; btn.textContent = orig; }
+        }
+        return { loadStatus, save };
+    })();
+    </script>
+</body>
+</html>

@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<!--
+  Music artist detail page — one header for the artist + an accordion
+  per album with the album's tracks inside. Mirrors tv_show_detail.html
+  for the music category.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Artist - Krevon</title>
+    <script>window.Krevon_NAV = 'music';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .mad-back {
+            display: inline-block; color: var(--p-accent); text-decoration: none;
+            margin-bottom: 0.8em; font-size: 0.9em;
+        }
+        .mad-back:hover { text-decoration: underline; }
+        .mad-header {
+            display: flex; gap: 1.2em; align-items: flex-start;
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 1em 1.2em; margin-bottom: 1em;
+        }
+        .mad-header .poster {
+            width: 160px; height: 160px; flex: 0 0 auto;
+            background: var(--p-bg); border: 1px solid var(--p-border); border-radius: 4px;
+            display: flex; align-items: center; justify-content: center; overflow: hidden;
+        }
+        .mad-header .poster img { width: 100%; height: 100%; object-fit: cover; }
+        .mad-header .poster .initial {
+            color: #4b5563; font-size: 3em; font-weight: 700; font-family: serif;
+        }
+        .mad-header .info { flex: 1; min-width: 0; }
+        .mad-header .info h1 {
+            margin: 0 0 0.2em 0; color: var(--p-text); font-size: 1.5em;
+        }
+        .mad-header .counts { color: var(--p-text-muted); font-size: 0.9em; margin-bottom: 0.6em; }
+        .mad-header .actions { margin-top: 0.6em; display: flex; gap: 0.5em; flex-wrap: wrap; }
+        .mad-btn {
+            background: var(--p-surface-2); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.4em 0.9em; font-family: inherit; font-size: 0.88em; cursor: pointer;
+        }
+        .mad-btn:hover:not(:disabled) { border-color: var(--p-accent); color: #fff; }
+        .mad-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .mad-album {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; margin-bottom: 0.8em; overflow: hidden;
+        }
+        .mad-album summary {
+            list-style: none;
+            padding: 0.7em 1em;
+            display: flex; align-items: center; gap: 0.9em;
+            cursor: pointer; user-select: none;
+        }
+        .mad-album summary::-webkit-details-marker { display: none; }
+        .mad-album summary::after {
+            content: '▸'; margin-left: auto;
+            color: var(--p-text-muted); transition: transform 0.12s;
+        }
+        .mad-album[open] summary::after { transform: rotate(90deg); }
+        .mad-album .thumb {
+            width: 44px; height: 44px; flex: 0 0 auto;
+            background: var(--p-bg); border: 1px solid var(--p-border); border-radius: 3px;
+            overflow: hidden;
+        }
+        .mad-album .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .mad-album .album-title {
+            font-weight: 600; color: var(--p-text); flex: 1; min-width: 0;
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .mad-album .album-count { color: var(--p-text-muted); font-size: 0.83em; }
+        .mad-album table {
+            width: 100%; border-collapse: collapse; font-size: 0.88em;
+        }
+        .mad-album th, .mad-album td {
+            padding: 0.45em 1em; border-top: 1px solid var(--p-border);
+            text-align: left; color: var(--p-text);
+        }
+        .mad-album th {
+            background: rgba(0,0,0,0.15); color: var(--p-text-muted);
+            font-weight: 500; font-size: 0.78em; text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+        .mad-album td.num {
+            width: 3.5em; color: var(--p-text-muted); font-family: var(--p-font-mono);
+        }
+        .mad-album td.dur { width: 5em; text-align: right; color: var(--p-text-muted); font-family: var(--p-font-mono); }
+        .mad-empty { padding: 2em 1em; text-align: center; color: var(--p-text-muted); }
+
+        .mad-edit-form {
+            display: none;
+            margin-top: 0.9em;
+            background: var(--p-surface-2);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 0.8em 1em;
+        }
+        .mad-edit-form.open { display: block; }
+        .mad-edit-form .field { margin-bottom: 0.6em; }
+        .mad-edit-form label {
+            display: block; color: var(--p-text-muted);
+            font-size: 0.82em; margin-bottom: 0.25em;
+        }
+        .mad-edit-form input,
+        .mad-edit-form textarea {
+            width: 100%;
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 3px;
+            padding: 0.35em 0.55em; font-family: inherit; font-size: 0.9em;
+            box-sizing: border-box;
+        }
+        .mad-edit-form textarea { min-height: 4.5em; resize: vertical; }
+        .mad-edit-form .form-actions {
+            display: flex; gap: 0.5em; align-items: center; margin-top: 0.5em;
+        }
+        .mad-description {
+            color: var(--p-text-muted); font-size: 0.92em;
+            margin-top: 0.4em; line-height: 1.45;
+        }
+        .mad-mbid-link {
+            color: var(--p-accent); text-decoration: none;
+            font-family: var(--p-font-mono); font-size: 0.82em;
+        }
+        .mad-mbid-link:hover { text-decoration: underline; }
+
+        /* Per-album actions + edit form (appear inside the <details> body) */
+        .mad-album-body { padding: 0.6em 1em 0.8em; }
+        .mad-album-actions {
+            display: flex; gap: 0.5em; flex-wrap: wrap;
+            margin-bottom: 0.6em;
+        }
+        .mad-album-edit-form { margin: 0 0 0.8em 0; }
+
+        /* Per-track inline title editor */
+        .track-title-cell { position: relative; }
+        .track-title-view.has-override {
+            border-bottom: 1px dotted var(--p-accent);
+        }
+        .mad-track-edit {
+            background: none; border: none; cursor: pointer;
+            color: var(--p-text-muted); opacity: 0; transition: opacity 0.1s;
+            margin-left: 0.4em; font-size: 0.9em; vertical-align: middle;
+            padding: 0 0.2em;
+        }
+        .track-title-cell:hover .mad-track-edit { opacity: 1; }
+        .mad-track-edit:hover { color: var(--p-accent); }
+        .mad-track-edit-form {
+            display: none;
+            margin-top: 0.3em;
+            gap: 0.4em;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .mad-track-edit-form.open { display: flex; }
+        .mad-track-edit-form .track-title-input {
+            flex: 1; min-width: 18em;
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 3px;
+            padding: 0.3em 0.5em; font-family: inherit; font-size: 0.9em;
+        }
+        .mad-track-edit-form .mad-btn { padding: 0.3em 0.7em; font-size: 0.82em; }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', async () => {
+            const params = new URLSearchParams(location.search);
+            const artistName = params.get('name');
+            if (!artistName) {
+                const content = '<div class="mad-empty">No artist specified. <a href="/static/music.html" style="color:var(--p-accent);">Back to Music</a>.</div>';
+                if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                    document.body.innerHTML = await window.krevonCommon.createPageLayout('Artist', content);
+                } else {
+                    document.body.innerHTML = content;
+                }
+                return;
+            }
+
+            let data;
+            try {
+                data = await window.krevonApi.get(`library/music/artists/${encodeURIComponent(artistName)}`);
+            } catch (e) {
+                const content = `<div class="mad-empty">Could not load artist: ${escapeHtml(e.message || String(e))}</div>`;
+                if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                    document.body.innerHTML = await window.krevonCommon.createPageLayout('Artist', content);
+                } else {
+                    document.body.innerHTML = content;
+                }
+                return;
+            }
+
+            const name = data.artist;
+            const initial = (name || '?').trim().charAt(0).toUpperCase();
+            const poster = data.poster_url
+                ? `<img src="${escapeHtml(data.poster_url)}" alt="${escapeHtml(name)} cover" onerror="this.remove(); this.parentElement.innerHTML='<span class=initial>${escapeHtml(initial)}</span>';">`
+                : `<span class="initial">${escapeHtml(initial)}</span>`;
+
+            const mbidLink = data.musicbrainz_artist_id
+                ? ` · <a class="mad-mbid-link" href="https://musicbrainz.org/artist/${escapeHtml(data.musicbrainz_artist_id)}" target="_blank" rel="noopener">MBID ${escapeHtml(data.musicbrainz_artist_id.slice(0, 8))}… ↗</a>`
+                : '';
+            const description = data.description
+                ? `<div class="mad-description">${escapeHtml(data.description)}</div>`
+                : '';
+            const header = `
+                <a class="mad-back" href="/static/music.html">← Back to Music</a>
+                <div class="mad-header">
+                    <div class="poster">${poster}</div>
+                    <div class="info">
+                        <h1>${escapeHtml(name)}</h1>
+                        <div class="counts">
+                            <strong>${data.album_count}</strong> album${data.album_count === 1 ? '' : 's'} ·
+                            <strong>${data.track_count}</strong> track${data.track_count === 1 ? '' : 's'}${mbidLink}
+                        </div>
+                        ${description}
+                        <div class="actions">
+                            <button class="mad-btn krevon-master-only" id="mad-edit-toggle">Edit Artist</button>
+                            <button class="mad-btn krevon-master-only" id="mad-refetch" title="Refetch album art from MusicBrainz / Cover Art Archive. Replaces art pulled from embedded tags. Your poster override (if set) stays.">Refetch from MusicBrainz</button>
+                        </div>
+                        <div class="mad-edit-form krevon-master-only" id="mad-edit-form">
+                            <div class="field">
+                                <label for="mad-artist">Artist name</label>
+                                <input type="text" id="mad-artist" value="${escapeHtml(name)}" placeholder="Artist name">
+                            </div>
+                            <div class="field">
+                                <label for="mad-description">Description</label>
+                                <textarea id="mad-description" placeholder="Artist bio / notes">${escapeHtml(data.description || '')}</textarea>
+                            </div>
+                            <div class="field">
+                                <label for="mad-poster-override">Poster URL override <small style="color:#888;">(leave blank to use Cover Art Archive result)</small></label>
+                                <input type="text" id="mad-poster-override" value="${escapeHtml(data.poster_override_url || '')}" placeholder="https://… or /runtime/music_art/…">
+                            </div>
+                            <div class="field">
+                                <label for="mad-mbid">MusicBrainz artist ID <small style="color:#888;">(pin to skip auto-match)</small></label>
+                                <input type="text" id="mad-mbid" value="${escapeHtml(data.musicbrainz_artist_id || '')}" placeholder="e.g. 21d46352-bd79-48e3-9c1c-66fde1ecd3bc">
+                            </div>
+                            <div class="form-actions">
+                                <button class="mad-btn primary" id="mad-save">Save</button>
+                                <button class="mad-btn" id="mad-cancel">Cancel</button>
+                                <span style="color:var(--p-text-muted);font-size:0.82em;margin-left:0.5em;">
+                                    Changes apply to all ${data.track_count} track rows.
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            const albumsHtml = (data.albums || []).map(renderAlbum).join('')
+                || '<div class="mad-empty">No albums found for this artist.</div>';
+
+            const content = header + albumsHtml;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout(name, content);
+            } else {
+                document.body.innerHTML = content;
+            }
+
+            // First album open by default for single-album artists so
+            // the user doesn't have to click to see anything.
+            const firstDetails = document.querySelector('details.mad-album');
+            if (firstDetails && (data.albums || []).length === 1) firstDetails.open = true;
+
+            const editToggle = document.getElementById('mad-edit-toggle');
+            const editForm = document.getElementById('mad-edit-form');
+            if (editToggle && editForm) {
+                editToggle.addEventListener('click', () => editForm.classList.toggle('open'));
+            }
+            const cancelBtn = document.getElementById('mad-cancel');
+            if (cancelBtn && editForm) {
+                cancelBtn.addEventListener('click', () => editForm.classList.remove('open'));
+            }
+            const saveBtn = document.getElementById('mad-save');
+            if (saveBtn) {
+                saveBtn.addEventListener('click', async () => {
+                    saveBtn.disabled = true;
+                    const origText = 'Save';
+                    saveBtn.textContent = 'Saving…';
+                    const payload = {
+                        artist: document.getElementById('mad-artist').value.trim() || null,
+                        description: document.getElementById('mad-description').value.trim() || null,
+                        poster_override_url: document.getElementById('mad-poster-override').value.trim() || null,
+                        musicbrainz_artist_id: document.getElementById('mad-mbid').value.trim() || null,
+                    };
+                    try {
+                        const res = await window.krevonApi.put(
+                            `library/music/artists/${encodeURIComponent(name)}`,
+                            payload
+                        );
+                        const enriched = res.enrich_summary;
+                        const msg = enriched
+                            ? `Saved · enricher filled ${enriched.fetched_art || 0} track${enriched.fetched_art === 1 ? '' : 's'}`
+                            : 'Saved';
+                        saveBtn.textContent = msg;
+                        // If the artist was renamed, navigate to the new URL;
+                        // otherwise reload in place.
+                        const newName = payload.artist && payload.artist !== name ? payload.artist : name;
+                        setTimeout(() => {
+                            if (newName !== name) {
+                                location.href = `/static/music_artist.html?name=${encodeURIComponent(newName)}`;
+                            } else {
+                                location.reload();
+                            }
+                        }, 900);
+                    } catch (e) {
+                        saveBtn.textContent = 'Failed';
+                        alert(`Save failed: ${(e && (e.detail || e.message)) || e}`);
+                        setTimeout(() => {
+                            saveBtn.disabled = false;
+                            saveBtn.textContent = origText;
+                        }, 1500);
+                    }
+                });
+            }
+
+            // Album-level inline edit forms + per-track title editor.
+            // Single delegated listener covers every album/track in
+            // the page (cheaper than wiring N listeners).
+            document.body.addEventListener('click', async (ev) => {
+                const target = ev.target;
+                if (!(target instanceof Element)) return;
+
+                const album = target.closest('details.mad-album');
+
+                // --- Album: open/close edit form ---
+                if (target.matches('.mad-album-edit-toggle')) {
+                    ev.preventDefault();
+                    album.querySelector('.mad-album-edit-form').classList.toggle('open');
+                    return;
+                }
+                if (target.matches('.mad-album-cancel')) {
+                    ev.preventDefault();
+                    album.querySelector('.mad-album-edit-form').classList.remove('open');
+                    return;
+                }
+
+                // --- Album: save ---
+                if (target.matches('.mad-album-save')) {
+                    ev.preventDefault();
+                    const albumRaw = album.dataset.albumRaw || '';
+                    const overrideInput = album.querySelector('.mad-album-override');
+                    const mbidInput = album.querySelector('.mad-release-mbid');
+                    const payload = {
+                        album_override: overrideInput.value.trim() || null,
+                        musicbrainz_release_id: mbidInput.value.trim() || null,
+                    };
+                    target.disabled = true;
+                    const orig = target.textContent;
+                    target.textContent = 'Saving…';
+                    try {
+                        const res = await window.krevonApi.put(
+                            `library/music/albums/${encodeURIComponent(name)}/${encodeURIComponent(albumRaw)}`,
+                            payload
+                        );
+                        const enriched = res.enrich_summary;
+                        target.textContent = enriched
+                            ? `Saved · ${enriched.fetched_art || 0} art`
+                            : 'Saved';
+                        setTimeout(() => location.reload(), 900);
+                    } catch (e) {
+                        target.textContent = 'Failed';
+                        alert(`Album save failed: ${(e && (e.detail || e.message)) || e}`);
+                        setTimeout(() => {
+                            target.disabled = false;
+                            target.textContent = orig;
+                        }, 1500);
+                    }
+                    return;
+                }
+
+                // --- Album: refetch (honors pinned release MBID) ---
+                if (target.matches('.mad-album-refetch')) {
+                    ev.preventDefault();
+                    target.disabled = true;
+                    const orig = target.textContent;
+                    target.textContent = 'Fetching…';
+                    try {
+                        const res = await window.krevonApi.post(
+                            `library/music/artists/${encodeURIComponent(name)}/refetch`,
+                            {}
+                        );
+                        const got = res.fetched_art || 0;
+                        target.textContent = got ? `Fetched ${got}` : 'No art';
+                        setTimeout(() => location.reload(), 1000);
+                    } catch (e) {
+                        target.textContent = 'Failed';
+                        alert(`Refetch failed: ${(e && (e.detail || e.message)) || e}`);
+                        setTimeout(() => {
+                            target.disabled = false;
+                            target.textContent = orig;
+                        }, 1500);
+                    }
+                    return;
+                }
+
+                // --- Track: open inline title editor ---
+                if (target.matches('.mad-track-edit')) {
+                    ev.preventDefault();
+                    const row = target.closest('tr');
+                    row.querySelector('.mad-track-edit-form').classList.add('open');
+                    const input = row.querySelector('.track-title-input');
+                    input.focus();
+                    input.select();
+                    return;
+                }
+                if (target.matches('.track-cancel')) {
+                    ev.preventDefault();
+                    target.closest('.mad-track-edit-form').classList.remove('open');
+                    return;
+                }
+
+                // --- Track: save override ---
+                if (target.matches('.track-save')) {
+                    ev.preventDefault();
+                    const row = target.closest('tr');
+                    const input = row.querySelector('.track-title-input');
+                    const raw = row.dataset.rawTitle || '';
+                    const val = input.value.trim();
+                    // If the new value matches the raw ID3 title, treat
+                    // as "clear override" so we don't store redundant
+                    // text. Same outcome, smaller footprint.
+                    const override = (val && val !== raw) ? val : null;
+                    await saveTrackTitle(row, target, override);
+                    return;
+                }
+                if (target.matches('.track-clear')) {
+                    ev.preventDefault();
+                    const row = target.closest('tr');
+                    await saveTrackTitle(row, target, null);
+                    return;
+                }
+            });
+
+            async function saveTrackTitle(row, btn, override) {
+                const id = row.dataset.trackId;
+                btn.disabled = true;
+                const orig = btn.textContent;
+                btn.textContent = 'Saving…';
+                try {
+                    await window.krevonApi.put(
+                        `library/music/tracks/${encodeURIComponent(id)}`,
+                        { track_title_override: override }
+                    );
+                    // Patch the DOM in-place so we don't wipe expansion
+                    // state on every edit.
+                    const view = row.querySelector('.track-title-view');
+                    const displayed = override || row.dataset.rawTitle || '(untitled)';
+                    view.textContent = displayed;
+                    view.classList.toggle('has-override', !!override);
+                    row.querySelector('.mad-track-edit-form').classList.remove('open');
+                    btn.textContent = orig;
+                    btn.disabled = false;
+                } catch (e) {
+                    btn.textContent = 'Failed';
+                    alert(`Track save failed: ${(e && (e.detail || e.message)) || e}`);
+                    setTimeout(() => {
+                        btn.disabled = false;
+                        btn.textContent = orig;
+                    }, 1500);
+                }
+            }
+
+            const refetchBtn = document.getElementById('mad-refetch');
+            if (refetchBtn) {
+                refetchBtn.addEventListener('click', async () => {
+                    refetchBtn.disabled = true;
+                    const origText = 'Refetch metadata';
+                    refetchBtn.textContent = 'Fetching…';
+                    try {
+                        const res = await window.krevonApi.post(
+                            `library/music/artists/${encodeURIComponent(name)}/refetch`,
+                            {}
+                        );
+                        const got = res.fetched_art || 0;
+                        const skipped = res.skipped_no_match || 0;
+                        const msg = got
+                            ? `Fetched art for ${got} track${got === 1 ? '' : 's'}` + (skipped ? ` · ${skipped} skipped` : '')
+                            : (skipped ? `No match found · ${skipped} skipped` : 'No art to fetch');
+                        refetchBtn.textContent = msg;
+                        // Reload the page after a short delay so the newly
+                        // written image_url URLs are picked up in the UI.
+                        setTimeout(() => location.reload(), 1200);
+                    } catch (e) {
+                        refetchBtn.textContent = 'Failed';
+                        alert(`Refetch failed: ${(e && (e.detail || e.message)) || e}`);
+                        setTimeout(() => {
+                            refetchBtn.disabled = false;
+                            refetchBtn.textContent = origText;
+                        }, 1500);
+                    }
+                });
+            }
+        });
+
+        function renderAlbum(al) {
+            const art = al.album_art_url
+                ? `<img src="${escapeHtml(al.album_art_url)}" alt="${escapeHtml(al.album)} art" onerror="this.remove();">`
+                : '';
+            // Album raw is the unedited column value — we key the
+            // inline edit/save URL off that so a rename still targets
+            // the original rows.
+            const albumRaw = al.album_raw || al.album;
+            const releaseMbid = al.musicbrainz_release_id || '';
+            const mbidLink = releaseMbid
+                ? ` · <a class="mad-mbid-link" href="https://musicbrainz.org/release/${escapeHtml(releaseMbid)}" target="_blank" rel="noopener">release ${escapeHtml(releaseMbid.slice(0, 8))}… ↗</a>`
+                : '';
+            const rows = (al.tracks || []).map(t => {
+                const num = (t.track_number != null) ? t.track_number : '';
+                const hasOverride = !!t.track_title_override;
+                const title = t.track_title || '(untitled)';
+                return `<tr data-track-id="${escapeHtml(t.id)}" data-raw-title="${escapeHtml(t.track_title_raw || '')}">
+                    <td class="num">${escapeHtml(num)}</td>
+                    <td class="track-title-cell">
+                        <span class="track-title-view${hasOverride ? ' has-override' : ''}">${escapeHtml(title)}</span>
+                        <button class="mad-track-edit krevon-master-only" title="Edit track title">✎</button>
+                        <div class="mad-track-edit-form">
+                            <input type="text" class="track-title-input" value="${escapeHtml(t.track_title_override || t.track_title_raw || '')}" placeholder="${escapeHtml(t.track_title_raw || 'Track title')}">
+                            <button class="mad-btn track-save">Save</button>
+                            <button class="mad-btn track-clear" title="Clear override, use the title from the audio file">Reset</button>
+                            <button class="mad-btn track-cancel">Cancel</button>
+                        </div>
+                    </td>
+                    <td class="dur">${formatDuration(t.duration)}</td>
+                </tr>`;
+            }).join('');
+            return `
+                <details class="mad-album" data-album-raw="${escapeHtml(albumRaw || '')}">
+                    <summary>
+                        <div class="thumb">${art}</div>
+                        <div class="album-title">${escapeHtml(al.album)}</div>
+                        <div class="album-count">${al.tracks.length} track${al.tracks.length === 1 ? '' : 's'}${mbidLink}</div>
+                    </summary>
+                    <div class="mad-album-body">
+                        <div class="mad-album-actions krevon-master-only">
+                            <button class="mad-btn mad-album-edit-toggle">Edit album</button>
+                            <button class="mad-btn mad-album-refetch" title="Refetch art for this artist — honors any release MBID you've pinned here.">Refetch from MusicBrainz</button>
+                        </div>
+                        <div class="mad-edit-form mad-album-edit-form krevon-master-only">
+                            <div class="field">
+                                <label>Album name override <small style="color:#888;">(blank = use the title from the audio file)</small></label>
+                                <input type="text" class="mad-album-override" value="${escapeHtml(al.album_override || '')}" placeholder="${escapeHtml(al.album_raw || al.album)}">
+                            </div>
+                            <div class="field">
+                                <label>MusicBrainz release ID <small style="color:#888;">(pin to skip album auto-match)</small></label>
+                                <input type="text" class="mad-release-mbid" value="${escapeHtml(releaseMbid)}" placeholder="e.g. 7650462c-66f5-4dc1-a00c-8f589bac5c2e">
+                            </div>
+                            <div class="form-actions">
+                                <button class="mad-btn primary mad-album-save">Save</button>
+                                <button class="mad-btn mad-album-cancel">Cancel</button>
+                            </div>
+                        </div>
+                        <table>
+                            <thead>
+                                <tr><th class="num">#</th><th>Title</th><th class="dur">Length</th></tr>
+                            </thead>
+                            <tbody>${rows}</tbody>
+                        </table>
+                    </div>
+                </details>
+            `;
+        }
+
+        function formatDuration(seconds) {
+            if (!seconds || isNaN(seconds)) return '';
+            const s = Math.round(Number(seconds));
+            const m = Math.floor(s / 60);
+            const sec = s % 60;
+            return `${m}:${String(sec).padStart(2, '0')}`;
+        }
+    </script>
+</body>
+</html>

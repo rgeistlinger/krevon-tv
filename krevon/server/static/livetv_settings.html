@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stream Settings · Live TV - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .config-card {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            padding: 1.5em;
+            margin-bottom: 1.5em;
+        }
+        .config-card h2 { margin-top: 0; margin-bottom: 1em; }
+        .config-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.6em 0;
+            border-bottom: 1px solid var(--p-border);
+        }
+        .config-row:last-child { border-bottom: none; }
+        .config-label {
+            color: var(--p-text);
+            font-weight: 600;
+            min-width: 220px;
+        }
+        .config-help {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+            margin-top: 0.25em;
+            max-width: 60ch;
+        }
+        .config-control select,
+        .config-control input[type=number] {
+            background: var(--p-bg);
+            color: var(--p-text);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 0.35em 0.6em;
+            font-size: 1em;
+            min-width: 140px;
+        }
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 50px;
+            height: 26px;
+        }
+        .toggle-switch input { display: none; }
+        .toggle-slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: var(--p-border);
+            transition: .2s;
+            border-radius: 26px;
+        }
+        .toggle-slider:before {
+            position: absolute;
+            content: "";
+            height: 20px; width: 20px;
+            left: 3px; bottom: 3px;
+            background: var(--p-text);
+            transition: .2s;
+            border-radius: 50%;
+        }
+        .toggle-switch input:checked + .toggle-slider { background: #3fb950; }
+        .toggle-switch input:checked + .toggle-slider:before {
+            transform: translateX(24px);
+            background: #ffffff;
+        }
+        .save-row { margin-top: 1em; text-align: right; }
+        .preset-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 0.75em;
+            margin-top: 0.5em;
+        }
+        .preset-button {
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            color: var(--p-text);
+            padding: 0.85em 1em;
+            text-align: left;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 0.95em;
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .preset-button:hover {
+            border-color: #61afef;
+            background: var(--p-surface);
+        }
+        .preset-button .preset-title {
+            font-weight: 600;
+            color: var(--p-text);
+            display: block;
+            margin-bottom: 0.25em;
+        }
+        .preset-button .preset-detail {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+        }
+        .status-grid {
+            display: grid;
+            grid-template-columns: max-content 1fr;
+            gap: 0.4em 1em;
+            color: var(--p-text);
+            font-size: 0.92em;
+            margin-bottom: 1em;
+        }
+        .status-grid .label { color: var(--p-text-muted); }
+        .actions-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 0.5em;
+        }
+        .actions-table th, .actions-table td {
+            text-align: left;
+            padding: 0.4em 0.6em;
+            border-bottom: 1px solid var(--p-border);
+            color: var(--p-text);
+            font-size: 0.92em;
+        }
+        .actions-table th {
+            color: var(--p-text-muted);
+            font-weight: 600;
+        }
+        .pill { /* AZURE de-pill: dot+word */
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5em;
+            font-weight: 600;
+            padding: 0;
+            font-size: 0.8em;
+            color: var(--p-text-muted);
+        }
+        .pill::before {
+            content: '';
+            width: 7px; height: 7px;
+            border-radius: 50%;
+            background: currentColor;
+            flex-shrink: 0;
+        }
+        .pill-on {
+            color: #3fb950;
+        }
+        .pill-pending {
+            color: #e07b39;
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+        // Tier presets for the one-click row. Same data the admin
+        // backlog spec captured. Numeric width/height map to the
+        // resolution dropdown's options.
+        const PRESETS = [
+            {
+                id: "j4125",
+                title: "Synology J4125 / Atom-class",
+                detail: "540p24 · 1500 kbps · cap 2",
+                values: {
+                    livetv_video_width: 960, livetv_video_height: 540,
+                    livetv_video_fps: 24, livetv_video_bitrate_kbps: 1500,
+                    livetv_max_concurrent_channels: 2,
+                    livetv_x264_preset: "ultrafast",
+                },
+            },
+            {
+                id: "xeon-d",
+                title: "Synology Xeon D-class",
+                detail: "720p24 · 2000 kbps · cap 3",
+                values: {
+                    livetv_video_width: 1280, livetv_video_height: 720,
+                    livetv_video_fps: 24, livetv_video_bitrate_kbps: 2000,
+                    livetv_max_concurrent_channels: 3,
+                    livetv_x264_preset: "ultrafast",
+                },
+            },
+            {
+                id: "minipc",
+                title: "Mini PC i5 / Ryzen-class",
+                detail: "720p30 · 3000 kbps · cap 6",
+                values: {
+                    livetv_video_width: 1280, livetv_video_height: 720,
+                    livetv_video_fps: 30, livetv_video_bitrate_kbps: 3000,
+                    livetv_max_concurrent_channels: 6,
+                    livetv_x264_preset: "veryfast",
+                },
+            },
+            {
+                id: "beefy-single",
+                title: "Beefy desktop, single viewer",
+                detail: "1080p30 · 4000 kbps · cap 2 · spend headroom on pixels",
+                values: {
+                    livetv_video_width: 1920, livetv_video_height: 1080,
+                    livetv_video_fps: 30, livetv_video_bitrate_kbps: 4000,
+                    livetv_max_concurrent_channels: 2,
+                    livetv_x264_preset: "veryfast",
+                },
+            },
+            {
+                id: "beefy-family",
+                title: "Beefy desktop, family",
+                detail: "1080p30 · 4000 kbps · cap 4",
+                values: {
+                    livetv_video_width: 1920, livetv_video_height: 1080,
+                    livetv_video_fps: 30, livetv_video_bitrate_kbps: 4000,
+                    livetv_max_concurrent_channels: 4,
+                    livetv_x264_preset: "veryfast",
+                },
+            },
+        ];
+
+        // Map (width, height) → resolution dropdown value. Anything
+        // not in this list is preserved as "Custom" — the form
+        // accepts any pair within bounds.
+        const RES_MAP = {
+            "640x480":   "480p",
+            "960x540":   "540p",
+            "1280x720":  "720p",
+            "1920x1080": "1080p",
+        };
+        const RES_TO_DIMS = {
+            "480p":  [640, 480],
+            "540p":  [960, 540],
+            "720p":  [1280, 720],
+            "1080p": [1920, 1080],
+        };
+
+        let currentConfig = null;
+        let isMaster = true; // updated on first server-info load
+
+        document.addEventListener("DOMContentLoaded", async function () {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <nav class="p-subnav" aria-label="Stream Settings sections">
+                    <a href="/static/livetv_settings.html" class="p-subnav-link active">Live TV</a>
+                    <a href="/static/ppv_stream_settings.html" class="p-subnav-link">PPV</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>Stream Settings</h1>
+                        <p class="desc">Settings for the Live TV and PPV streams this server hands out to browsers.</p>
+                    </div>
+                </div>
+
+
+                <!-- Matches the equivalent header card on
+                     ppv_stream_settings.html (header + .config-help body)
+                     so the two tabs feel visually identical. -->
+                <div class="config-card">
+                    <h2>Live TV channel encoder</h2>
+                    <p class="config-help">Settings for HLS sessions spawned when a viewer tunes a Live TV channel. The encoder shuts down a configurable interval after the last viewer leaves. Changes here apply to <em>newly started</em> streams — already-running ones keep their current resolution and bitrate until they idle out.</p>
+                </div>
+
+                <div id="banner" class="banner" style="display:none;"></div>
+
+                <div class="config-card">
+                    <h2>One-click presets</h2>
+                    <div style="color:var(--p-text-muted); font-size:0.9em; margin-bottom:0.5em;">
+                        Pick the preset closest to your server's CPU. Tweaks below are still live afterwards.
+                    </div>
+                    <div class="preset-row" id="presetRow"></div>
+                </div>
+
+                <div class="config-card">
+                    <h2>Configuration</h2>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Enabled</div>
+                            <div class="config-help">When off, viewers can't start Live TV streams and the channel picker is empty.</div>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="enabledToggle">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Resolution</div>
+                            <div class="config-help">Output frame size. Higher = more encoder CPU per stream. 1080p is ~2&times; the cost of 720p.</div>
+                        </div>
+                        <div class="config-control">
+                            <select id="resolution">
+                                <option value="480p">480p (640&times;480)</option>
+                                <option value="540p">540p (960&times;540)</option>
+                                <option value="720p">720p (1280&times;720)</option>
+                                <option value="1080p">1080p (1920&times;1080)</option>
+                                <option value="custom">Custom…</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="config-row" id="customResRow" style="display:none;">
+                        <div>
+                            <div class="config-label">Custom resolution</div>
+                            <div class="config-help">Width &times; height in pixels.</div>
+                        </div>
+                        <div class="config-control" style="display:flex; gap:0.5em; align-items:center;">
+                            <input type="number" id="customWidth" min="320" max="1920" step="1" style="min-width:90px;">
+                            <span style="color:var(--p-text-muted);">&times;</span>
+                            <input type="number" id="customHeight" min="240" max="1080" step="1" style="min-width:90px;">
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Frame rate</div>
+                            <div class="config-help">24 fits most retro film-sourced content (saves ~20% CPU vs 30). Choose 25 for PAL nostalgia or 30 for NTSC-native sources.</div>
+                        </div>
+                        <div class="config-control">
+                            <select id="fps">
+                                <option value="24">24 fps</option>
+                                <option value="25">25 fps</option>
+                                <option value="30">30 fps</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Video bitrate</div>
+                            <div class="config-help">kbps. Higher = better quality but more bandwidth + slightly more encode CPU.</div>
+                        </div>
+                        <div class="config-control">
+                            <input type="number" id="videoBitrate" min="200" max="8000" step="250"> kbps
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Audio bitrate</div>
+                            <div class="config-help">96 kbps is plenty for stereo retro TV; 128 for music-heavy content.</div>
+                        </div>
+                        <div class="config-control">
+                            <select id="audioBitrate">
+                                <option value="64">64 kbps</option>
+                                <option value="96">96 kbps</option>
+                                <option value="128">128 kbps</option>
+                                <option value="192">192 kbps</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">x264 preset</div>
+                            <div class="config-help">Faster = less CPU, slightly worse compression efficiency. <strong>ultrafast</strong> is the right pick for low-end NAS hardware.</div>
+                        </div>
+                        <div class="config-control">
+                            <select id="x264Preset">
+                                <option value="ultrafast">ultrafast</option>
+                                <option value="superfast">superfast</option>
+                                <option value="veryfast">veryfast</option>
+                                <option value="faster">faster</option>
+                                <option value="fast">fast</option>
+                                <option value="medium">medium</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Concurrent channel cap</div>
+                            <div class="config-help">Maximum channels encoding at once. Past this, new channel-tunes get refused until a recently-released encoder shuts down (a few seconds).</div>
+                        </div>
+                        <div class="config-control">
+                            <input type="number" id="maxConcurrent" min="1" max="16" step="1">
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Idle timeout</div>
+                            <div class="config-help">How long the encoder keeps running after the last viewer leaves. Lower saves idle CPU; reconnecting viewers wait 3–5s for it to spin back up.</div>
+                        </div>
+                        <div class="config-control">
+                            <input type="number" id="idleTimeout" min="5" max="600" step="5"> seconds
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Burn in subtitles</div>
+                            <div class="config-help">Off (default) = embedded subs in source files don't appear in the browser stream. On = the first subtitle track is burned into the video for everyone watching. Per-viewer subtitle toggling isn't supported yet.</div>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="subtitleBurnIn">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Multi-aspect streams (default)</div>
+                            <div class="config-help">On: runs 16:9 and 4:3 encoders side-by-side so a channel that mixes a widescreen show with 4:3 commercials doesn't show stacked letterbox bars. Costs roughly 2× encoder CPU per active channel. Each station can override this on its own settings page.</div>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="multiAspectDefault">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Loudness target</div>
+                            <div class="config-help">Integrated loudness target in LUFS for the whole house's loudness leveling (browser + TVs). −24 is the US broadcast standard (CALM Act / ATSC A/85) — the same level real cable channels target. Lower (more negative) = quieter overall; higher = hotter. Range −31 to −16. <strong>Enable/disable loudness leveling on the Features page.</strong></div>
+                        </div>
+                        <div class="config-control">
+                            <input type="number" id="loudnessTarget" min="-31" max="-16" step="1"> LUFS
+                        </div>
+                    </div>
+                    <div class="save-row">
+                        <button class="p-btn p-btn-primary" onclick="saveConfig()" id="saveBtn">Save</button>
+                    </div>
+                </div>
+
+                <div class="config-card">
+                    <h2>Live status</h2>
+                    <div id="statusBody">
+                        <div class="empty">Loading…</div>
+                    </div>
+                </div>
+            `;
+            document.body.innerHTML = await window.krevonCommon.createPageLayout("Stream Settings", content);
+
+            // Capture role from cached server-info if available so we
+            // can disable form controls on a player viewing this page.
+            try {
+                const cached = sessionStorage.getItem("krevon-server-role");
+                if (cached && cached !== "master" && cached !== "standalone") {
+                    isMaster = false;
+                }
+            } catch (_) { /* ignore */ }
+
+            renderPresets();
+            document.getElementById("resolution").addEventListener("change", onResolutionChange);
+            // Dirty tracking — every form control's change/input
+            // event recomputes whether the form differs from the
+            // last-saved state. Save button enables only when dirty,
+            // disables again the moment we save successfully.
+            const dirtyTriggers = [
+                "enabledToggle", "resolution", "customWidth", "customHeight",
+                "fps", "videoBitrate", "audioBitrate", "x264Preset",
+                "maxConcurrent", "idleTimeout", "multiAspectDefault",
+                "subtitleBurnIn", "loudnessTarget",
+            ];
+            dirtyTriggers.forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.addEventListener("change", updateDirtyState);
+                el.addEventListener("input", updateDirtyState);
+            });
+            loadConfig();
+            loadStatus();
+            // Status panel auto-refresh — kept short so a tune-in
+            // shows up promptly during admin-side tuning sessions.
+            setInterval(loadStatus, 5000);
+        });
+
+        function renderPresets() {
+            const row = document.getElementById("presetRow");
+            row.innerHTML = PRESETS.map(p => `
+                <button class="preset-button" type="button" onclick="applyPreset('${p.id}')">
+                    <span class="preset-title">${escapeHTML(p.title)}</span>
+                    <span class="preset-detail">${escapeHTML(p.detail)}</span>
+                </button>
+            `).join("");
+        }
+
+        function applyPreset(id) {
+            const preset = PRESETS.find(p => p.id === id);
+            if (!preset) return;
+            // Apply preset values to form state without saving — the
+            // user reviews and clicks Save. This matches the auto_extend
+            // pattern: presets are starting points, not commits.
+            const v = preset.values;
+            const dims = `${v.livetv_video_width}x${v.livetv_video_height}`;
+            const resKey = RES_MAP[dims] || "custom";
+            document.getElementById("resolution").value = resKey;
+            onResolutionChange();
+            if (resKey === "custom") {
+                document.getElementById("customWidth").value = v.livetv_video_width;
+                document.getElementById("customHeight").value = v.livetv_video_height;
+            }
+            document.getElementById("fps").value = String(v.livetv_video_fps);
+            document.getElementById("videoBitrate").value = v.livetv_video_bitrate_kbps;
+            document.getElementById("maxConcurrent").value = v.livetv_max_concurrent_channels;
+            document.getElementById("x264Preset").value = v.livetv_x264_preset;
+            showBanner(`Applied "${preset.title}" preset. Click Save to persist.`, "info");
+            updateDirtyState();
+        }
+
+        // Compare form to last-saved state. Returns true if they
+        // differ. Used to enable/disable the Save button so the user
+        // gets immediate visual feedback that there's something to
+        // commit (or that they're back to a clean state after save).
+        function isFormDirty() {
+            if (!currentConfig) return false;
+            const live = collectFormValues();
+            for (const k of Object.keys(live)) {
+                if (live[k] !== currentConfig[k]) return true;
+            }
+            return false;
+        }
+
+        function updateDirtyState() {
+            const btn = document.getElementById("saveBtn");
+            if (!btn) return;
+            // Don't override the player read-only disable.
+            if (!isMaster) {
+                btn.disabled = true;
+                return;
+            }
+            const dirty = isFormDirty();
+            btn.disabled = !dirty;
+            btn.textContent = dirty ? "Save changes" : "Saved";
+        }
+
+        function onResolutionChange() {
+            const sel = document.getElementById("resolution").value;
+            document.getElementById("customResRow").style.display = (sel === "custom") ? "" : "none";
+        }
+
+        async function loadConfig() {
+            try {
+                const res = await fetch("/system/livetv/config");
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                currentConfig = await res.json();
+                renderConfig();
+            } catch (err) {
+                showBanner("Failed to load config: " + err.message, "error");
+            }
+        }
+
+        function renderConfig() {
+            if (!currentConfig) return;
+            document.getElementById("enabledToggle").checked = !!currentConfig.livetv_enabled;
+            const w = currentConfig.livetv_video_width;
+            const h = currentConfig.livetv_video_height;
+            const dims = `${w}x${h}`;
+            const resKey = RES_MAP[dims] || "custom";
+            document.getElementById("resolution").value = resKey;
+            onResolutionChange();
+            if (resKey === "custom") {
+                document.getElementById("customWidth").value = w;
+                document.getElementById("customHeight").value = h;
+            }
+            document.getElementById("fps").value = String(currentConfig.livetv_video_fps);
+            document.getElementById("videoBitrate").value = currentConfig.livetv_video_bitrate_kbps;
+            document.getElementById("audioBitrate").value = String(currentConfig.livetv_audio_bitrate_kbps);
+            document.getElementById("x264Preset").value = currentConfig.livetv_x264_preset || "ultrafast";
+            document.getElementById("maxConcurrent").value = currentConfig.livetv_max_concurrent_channels;
+            document.getElementById("idleTimeout").value = currentConfig.livetv_idle_timeout_seconds;
+            document.getElementById("multiAspectDefault").checked =
+                !!currentConfig.livetv_multi_aspect_default;
+            document.getElementById("subtitleBurnIn").checked =
+                !!currentConfig.livetv_subtitle_burn_in;
+            document.getElementById("loudnessTarget").value =
+                (currentConfig.livetv_loudness_target_lufs ?? -24);
+
+            // If we're rendering on a player (not master), disable
+            // every form control + the save button. Players can READ
+            // the config (so this page works as a status display)
+            // but not write it.
+            if (!isMaster) {
+                document.querySelectorAll(".config-card input, .config-card select, .config-card button")
+                    .forEach(el => { el.disabled = true; });
+                showBanner(
+                    "Read-only on players — change Live TV settings on the server.",
+                    "info",
+                );
+            }
+
+            // Form just synchronized to currentConfig → not dirty.
+            updateDirtyState();
+        }
+
+        function collectFormValues() {
+            const resSel = document.getElementById("resolution").value;
+            let width, height;
+            if (resSel === "custom") {
+                width = parseInt(document.getElementById("customWidth").value, 10);
+                height = parseInt(document.getElementById("customHeight").value, 10);
+            } else {
+                [width, height] = RES_TO_DIMS[resSel];
+            }
+            return {
+                livetv_enabled: document.getElementById("enabledToggle").checked,
+                livetv_video_width: width,
+                livetv_video_height: height,
+                livetv_video_fps: parseInt(document.getElementById("fps").value, 10),
+                livetv_video_bitrate_kbps: parseInt(document.getElementById("videoBitrate").value, 10),
+                livetv_audio_bitrate_kbps: parseInt(document.getElementById("audioBitrate").value, 10),
+                livetv_x264_preset: document.getElementById("x264Preset").value,
+                livetv_max_concurrent_channels: parseInt(document.getElementById("maxConcurrent").value, 10),
+                livetv_idle_timeout_seconds: parseInt(document.getElementById("idleTimeout").value, 10),
+                livetv_multi_aspect_default: document.getElementById("multiAspectDefault").checked,
+                livetv_subtitle_burn_in: document.getElementById("subtitleBurnIn").checked,
+                livetv_loudness_target_lufs: parseInt(document.getElementById("loudnessTarget").value, 10),
+            };
+        }
+
+        async function saveConfig() {
+            const btn = document.getElementById("saveBtn");
+            const originalLabel = btn ? btn.textContent : "Save";
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = "Saving…";
+            }
+            const updates = collectFormValues();
+            try {
+                const res = await fetch("/system/livetv/config", {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(updates),
+                });
+                const body = await res.json();
+                if (!res.ok) {
+                    showBanner("Save failed: " + (body.detail || res.statusText), "error");
+                    if (btn) {
+                        btn.textContent = originalLabel;
+                        btn.disabled = false;
+                    }
+                    return;
+                }
+                currentConfig = body;
+                renderConfig();
+                // renderConfig calls updateDirtyState, which will
+                // disable the button and label it "Saved" since the
+                // form now matches the just-persisted config. Brief
+                // explicit confirmation banner stays visible at the
+                // top of the page; we also scroll it into view in
+                // case the user clicked Save from far down the page.
+                showBanner(
+                    "Saved ✓  Already-running streams keep their old settings " +
+                    "until they idle out — channel-flip or wait for the " +
+                    "idle reap to see the new ones take effect.",
+                    "success",
+                );
+                const banner = document.getElementById("banner");
+                if (banner && banner.scrollIntoView) {
+                    banner.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                }
+                setTimeout(loadStatus, 500);
+            } catch (err) {
+                showBanner("Save failed: " + err.message, "error");
+                if (btn) {
+                    btn.textContent = originalLabel;
+                    btn.disabled = false;
+                }
+            }
+        }
+
+        async function loadStatus() {
+            try {
+                const res = await fetch("/system/livetv/status");
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                renderStatus(await res.json());
+            } catch (err) {
+                document.getElementById("statusBody").innerHTML =
+                    `<div class="empty">Failed to load status: ${escapeHTML(err.message)}</div>`;
+            }
+        }
+
+        function renderStatus(status) {
+            const body = document.getElementById("statusBody");
+            const enabledPill = status.enabled
+                ? `<span class="pill pill-on">enabled</span>`
+                : `<span class="pill">disabled</span>`;
+            const summary = `
+                <div class="status-grid">
+                    <span class="label">Live TV:</span><span>${enabledPill}</span>
+                    <span class="label">Active broadcasters:</span><span>${status.active_count} / ${status.max_concurrent_channels}</span>
+                </div>
+            `;
+
+            const broadcasters = status.broadcasters || [];
+            let table;
+            if (!broadcasters.length) {
+                table = '<div class="empty">No channels active right now.</div>';
+            } else {
+                table = `
+                    <table class="actions-table">
+                        <thead>
+                            <tr>
+                                <th>Channel</th>
+                                <th>State</th>
+                                <th>Seconds since last viewer</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${broadcasters.map(b => {
+                                const live = b.alive
+                                    ? `<span class="pill pill-on">live</span>`
+                                    : `<span class="pill">stopped</span>`;
+                                const idle = (typeof b.seconds_since_viewer === "number")
+                                    ? b.seconds_since_viewer.toFixed(1)
+                                    : "—";
+                                return `
+                                    <tr>
+                                        <td>${escapeHTML(String(b.channel))}</td>
+                                        <td>${live}</td>
+                                        <td>${escapeHTML(idle)}</td>
+                                    </tr>
+                                `;
+                            }).join("")}
+                        </tbody>
+                    </table>
+                `;
+            }
+            body.innerHTML = summary + table;
+        }
+
+        function escapeHTML(s) {
+            if (s === null || s === undefined) return "";
+            return String(s)
+                .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+    </script>
+</body>
+</html>

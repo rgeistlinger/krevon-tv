@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<!--
+  Music Videos management page (master-only). Lists every file under a
+  music-video station's folder with its resolved MTV-strap metadata
+  (artist / song / album / director / label / year), a strap-over-frame
+  thumbnail, and per-row controls to Refetch the metadata or Override the
+  music-video classification. Reuses the enrichment endpoints under
+  /library/music-videos + /library/entries/{uuid}/mv-*.
+
+  Sits as a tab in the Music section (subnav alongside the Library browse
+  page). Thumbnails are lazy (<img loading="lazy">) since a station can
+  hold hundreds of videos and each thumb is an ffmpeg frame extract.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Music Videos - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .mv-toolbar {
+            display: flex; flex-wrap: wrap; align-items: center;
+            gap: 0.6em 1em; margin-bottom: 1em;
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 0.7em 1em;
+        }
+        .mv-toolbar label { color: var(--p-text-muted); font-size: 0.82em; margin-right: 0.3em; }
+        .mv-toolbar select, .mv-toolbar input[type="text"] {
+            background: var(--p-bg); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.4em 0.6em; font-size: 0.9em;
+        }
+        .mv-toolbar input[type="text"] { min-width: 16em; }
+        .mv-toolbar .spacer { flex: 1; }
+        .mv-btn {
+            background: var(--p-surface-2); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.4em 0.85em; cursor: pointer;
+            font-family: inherit; font-size: 0.88em;
+        }
+        .mv-btn:hover:not(:disabled) { border-color: var(--p-accent); color: #fff; }
+        .mv-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .mv-status {
+            color: var(--p-text-muted); font-size: 0.85em; margin-bottom: 1em;
+        }
+        .mv-status strong { color: var(--p-text); }
+
+        table.mv-table {
+            width: 100%; border-collapse: collapse; font-size: 0.9em;
+        }
+        .mv-table th, .mv-table td {
+            text-align: left; padding: 0.5em 0.6em;
+            border-bottom: 1px solid var(--p-border); vertical-align: middle;
+        }
+        .mv-table th {
+            color: var(--p-text-muted); font-weight: 600; font-size: 0.82em;
+            text-transform: uppercase; letter-spacing: 0.03em;
+            position: sticky; top: 0; background: var(--p-bg); z-index: 1;
+        }
+        .mv-table tr:hover td { background: var(--p-surface); }
+        .mv-thumb-cell { width: 176px; }
+        .mv-thumb {
+            width: 160px; aspect-ratio: 4/3; object-fit: contain;
+            background: #000; border-radius: 4px; display: block;
+        }
+        .mv-thumb.placeholder {
+            display: flex; align-items: center; justify-content: center;
+            color: #4b5563; font-size: 1.6em;
+        }
+        .mv-fname { color: var(--p-text-muted); font-size: 0.78em; word-break: break-all; }
+        .mv-artist { color: var(--p-text); font-weight: 600; }
+        .mv-song { color: var(--p-text); }
+        .mv-dim { color: var(--p-text-muted); }
+        .mv-badge {
+            display: inline-block; padding: 0.12em 0.55em; border-radius: 10px;
+            font-size: 0.74em; font-weight: 600; white-space: nowrap;
+        }
+        .mv-badge.complete { background: #14432a; color: #4ade80; }
+        .mv-badge.partial  { background: #3d2418; color: #ff9357; }
+        .mv-badge.mv       { background: #1e2a44; color: #93c5fd; }
+        .mv-badge.special  { background: #2b2b33; color: #9ca3af; }
+        .mv-badge.pinned   { background: #3a1e44; color: #d8b4fe; }
+        .mv-badge.pending  { background: #2b2b33; color: #9ca3af; }
+        .mv-actions { white-space: nowrap; }
+        .mv-actions select, .mv-actions button {
+            background: var(--p-surface-2); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.3em 0.5em; font-size: 0.82em; cursor: pointer;
+            font-family: inherit;
+        }
+        .mv-actions button:hover:not(:disabled) { border-color: var(--p-accent); color: #fff; }
+        .mv-actions button:disabled { opacity: 0.45; cursor: not-allowed; }
+        .mv-empty { padding: 3em 1em; text-align: center; color: var(--p-text-muted); }
+        .mv-page-info { color: var(--p-text-muted); font-size: 0.85em; padding: 0 0.4em; }
+        .mv-row-msg { font-size: 0.78em; color: var(--p-text-muted); }
+        .mv-row-msg.err { color: #f87171; }
+        .mv-row-msg.ok { color: #4ade80; }
+        /* a small pencil flags a manually-overridden field value */
+        .mv-manual-mark { color: var(--p-accent); font-size: 0.78em; margin-left: 0.25em; }
+        /* edit modal */
+        .mv-modal-backdrop {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.6);
+            display: flex; align-items: center; justify-content: center; z-index: 1000;
+        }
+        .mv-modal {
+            /* --p-popover is the SOLID/opaque elevated surface for modals;
+               --p-surface is glass (transparent) and only valid layered
+               directly over the page bg, not over a dimmed overlay. */
+            background: var(--p-popover, #1a2238); border: 1px solid var(--p-border);
+            border-radius: 8px; padding: 1.4em 1.6em; width: min(560px, 92vw);
+            box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+        }
+        .mv-modal h2 { margin: 0 0 0.3em 0; font-size: 1.15em; color: var(--p-text); }
+        .mv-edit-hint { color: var(--p-text-muted); font-size: 0.82em; margin: 0 0 1em 0; }
+        .mv-edit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7em 1em; }
+        .mv-edit-grid label {
+            display: flex; flex-direction: column; gap: 0.25em;
+            color: var(--p-text-muted); font-size: 0.8em;
+        }
+        .mv-edit-grid input {
+            background: var(--p-bg); color: var(--p-text); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.45em 0.6em; font-size: 0.95em; font-family: inherit;
+        }
+        .mv-modal-actions { display: flex; justify-content: flex-end; gap: 0.6em; margin-top: 1.2em; }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script>
+        window.Krevon_NAV = 'music-videos';
+        const PAGE_SIZE = 50;
+        let state = { station: '', filter: 'all', search: '', offset: 0, total: 0 };
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const content = `
+                <div class="p-page-title">
+                    <div>
+                        <h1>Music Videos</h1>
+                        <p class="desc">Review and manage the on-screen info strap (song, artist, album) for each music video.</p>
+                    </div>
+                </div>
+                <nav class="p-subnav" aria-label="Music sections">
+                    <a href="/static/music.html" class="p-subnav-link">Library</a>
+                    <a href="/static/music_videos.html" class="p-subnav-link active">Music Videos</a>
+                </nav>
+                <div class="mv-toolbar">
+                    <span><label for="mv-station">Station</label>
+                        <select id="mv-station"></select></span>
+                    <span><label for="mv-filter">Show</label>
+                        <select id="mv-filter">
+                            <option value="all">All files</option>
+                            <option value="mv">Music videos</option>
+                            <option value="incomplete">Incomplete metadata</option>
+                            <option value="special">Specials / non-MV</option>
+                            <option value="overridden">Manually pinned</option>
+                            <option value="pending">Not yet evaluated</option>
+                        </select></span>
+                    <input type="text" id="mv-search" placeholder="Search artist / song / file…" autocomplete="off">
+                    <span class="spacer"></span>
+                    <button class="mv-btn" id="mv-reenrich">Re-enrich station</button>
+                    <button class="mv-btn" id="mv-prev" disabled>← Prev</button>
+                    <span class="mv-page-info" id="mv-pageinfo"></span>
+                    <button class="mv-btn" id="mv-next" disabled>Next →</button>
+                </div>
+                <div class="mv-status" id="mv-status">Loading…</div>
+                <div id="mv-tablewrap"></div>
+                <div class="mv-empty" id="mv-empty" style="display:none;"></div>
+
+                <div id="mv-edit-backdrop" class="mv-modal-backdrop" style="display:none;">
+                    <div class="mv-modal" role="dialog" aria-modal="true">
+                        <h2 id="mv-edit-title">Edit info</h2>
+                        <p class="mv-edit-hint">Type a value to override what auto-detection found.
+                           Leave a field <em>blank</em> to use (or revert to) the auto value.
+                           Manual edits win and survive re-enrichment.</p>
+                        <div class="mv-edit-grid">
+                            <label>Artist<input type="text" id="mvf-artist" autocomplete="off"></label>
+                            <label>Song<input type="text" id="mvf-title" autocomplete="off"></label>
+                            <label>Album<input type="text" id="mvf-album" autocomplete="off"></label>
+                            <label>Director<input type="text" id="mvf-director" autocomplete="off"></label>
+                            <label>Label<input type="text" id="mvf-label" autocomplete="off"></label>
+                            <label>Year<input type="text" id="mvf-year" autocomplete="off"></label>
+                        </div>
+                        <div id="mv-edit-msg" class="mv-row-msg"></div>
+                        <div class="mv-modal-actions">
+                            <button class="mv-btn" id="mv-edit-cancel">Cancel</button>
+                            <button class="mv-btn" id="mv-edit-save" style="border-color:var(--p-accent);color:#fff;">Save</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout('Music Videos', content);
+            } else {
+                document.body.innerHTML = content;
+            }
+
+            // Populate the station selector (only music-video stations).
+            const stationSel = document.getElementById('mv-station');
+            let stations = [];
+            try {
+                const r = await window.krevonApi.get('library/music-videos/stations');
+                stations = r.stations || [];
+            } catch (e) { /* fall through to empty */ }
+            if (!stations.length) {
+                document.getElementById('mv-status').textContent = '';
+                document.getElementById('mv-empty').style.display = '';
+                document.getElementById('mv-empty').innerHTML =
+                    'No stations have <strong>Music video info</strong> enabled. ' +
+                    'Turn it on in a station editor under the Music videos section, then return here.';
+                return;
+            }
+            stationSel.innerHTML = stations.map(s =>
+                `<option value="${escapeHtml(s.network_name)}">${s.channel_number != null ? 'Ch ' + s.channel_number + ' · ' : ''}${escapeHtml(s.network_name)}</option>`
+            ).join('');
+            state.station = stations[0].network_name;
+
+            stationSel.addEventListener('change', () => {
+                state.station = stationSel.value; state.offset = 0; load();
+            });
+            document.getElementById('mv-filter').addEventListener('change', (e) => {
+                state.filter = e.target.value; state.offset = 0; load();
+            });
+            const search = document.getElementById('mv-search');
+            let dbnc;
+            search.addEventListener('input', () => {
+                clearTimeout(dbnc);
+                dbnc = setTimeout(() => { state.search = search.value.trim(); state.offset = 0; load(); }, 250);
+            });
+            document.getElementById('mv-prev').addEventListener('click', () => {
+                if (state.offset >= PAGE_SIZE) { state.offset -= PAGE_SIZE; load(); }
+            });
+            document.getElementById('mv-next').addEventListener('click', () => {
+                if (state.offset + PAGE_SIZE < state.total) { state.offset += PAGE_SIZE; load(); }
+            });
+            document.getElementById('mv-reenrich').addEventListener('click', reenrich);
+            document.getElementById('mv-edit-cancel').addEventListener('click', closeEditModal);
+            document.getElementById('mv-edit-save').addEventListener('click', saveEdit);
+            document.getElementById('mv-edit-backdrop').addEventListener('click', (e) => {
+                if (e.target.id === 'mv-edit-backdrop') closeEditModal();
+            });
+
+            await load();
+        });
+
+        // ---- Manual field edit modal ----
+        const MV_EDIT_FIELDS = [
+            ['mv_artist', 'mvf-artist'], ['mv_title', 'mvf-title'],
+            ['mv_album', 'mvf-album'], ['mv_director', 'mvf-director'],
+            ['mv_label', 'mvf-label'], ['mv_year', 'mvf-year'],
+        ];
+        let editingUuid = null;
+        let editOriginals = {};
+
+        function openEditModal(uuid) {
+            const r = (state.rowsByUuid || {})[uuid];
+            if (!r) return;
+            editingUuid = uuid;
+            editOriginals = {};
+            document.getElementById('mv-edit-title').textContent =
+                `Edit info — ${r.mv_artist || r.filename || 'video'}`;
+            for (const [key, inputId] of MV_EDIT_FIELDS) {
+                const v = r[key] || '';
+                document.getElementById(inputId).value = v;
+                editOriginals[key] = v;
+            }
+            const msg = document.getElementById('mv-edit-msg');
+            msg.className = 'mv-row-msg'; msg.textContent = '';
+            document.getElementById('mv-edit-backdrop').style.display = 'flex';
+            document.getElementById('mvf-album').focus();
+        }
+
+        function closeEditModal() {
+            editingUuid = null;
+            document.getElementById('mv-edit-backdrop').style.display = 'none';
+        }
+
+        async function saveEdit() {
+            if (!editingUuid) return;
+            // Send only fields the operator actually changed. New value →
+            // becomes a manual override; cleared to "" → reverts to auto.
+            const fields = {};
+            for (const [key, inputId] of MV_EDIT_FIELDS) {
+                const val = document.getElementById(inputId).value.trim();
+                if (val !== (editOriginals[key] || '')) fields[key] = val;
+            }
+            const msg = document.getElementById('mv-edit-msg');
+            if (Object.keys(fields).length === 0) { closeEditModal(); return; }
+            const saveBtn = document.getElementById('mv-edit-save');
+            saveBtn.disabled = true; msg.className = 'mv-row-msg'; msg.textContent = 'Saving…';
+            try {
+                await window.krevonApi.post(
+                    `library/entries/${encodeURIComponent(editingUuid)}/mv-fields`,
+                    { fields });
+                closeEditModal();
+                load();
+            } catch (e) {
+                msg.className = 'mv-row-msg err';
+                msg.textContent = e.detail || e.message || 'Save failed';
+            } finally { saveBtn.disabled = false; }
+        }
+
+        async function load() {
+            const wrap = document.getElementById('mv-tablewrap');
+            const empty = document.getElementById('mv-empty');
+            const statusEl = document.getElementById('mv-status');
+            empty.style.display = 'none';
+            statusEl.textContent = 'Loading…';
+
+            const qs = new URLSearchParams();
+            qs.set('network_name', state.station);
+            qs.set('filter', state.filter);
+            if (state.search) qs.set('search', state.search);
+            qs.set('limit', String(PAGE_SIZE));
+            qs.set('offset', String(state.offset));
+
+            let data;
+            try {
+                data = await window.krevonApi.get(`library/music-videos?${qs.toString()}`);
+            } catch (e) {
+                statusEl.textContent = '';
+                wrap.innerHTML = '';
+                empty.style.display = '';
+                empty.textContent = `Failed to load: ${e.detail || e.message || e}`;
+                return;
+            }
+
+            state.total = data.total || 0;
+            const rows = data.rows || [];
+            // keep rows addressable by uuid so the edit modal can prefill
+            state.rowsByUuid = {};
+            rows.forEach(r => { state.rowsByUuid[r.uuid] = r; });
+
+            // Pull the station-wide enrichment counts for the status line.
+            let st = null;
+            try { st = await window.krevonApi.get(`library/music-videos/status?network_name=${encodeURIComponent(state.station)}`); } catch (_) {}
+            renderStatus(st);
+
+            const start = state.total ? state.offset + 1 : 0;
+            const end = Math.min(state.offset + PAGE_SIZE, state.total);
+            document.getElementById('mv-pageinfo').textContent = state.total ? `${start}–${end} of ${state.total}` : '';
+            document.getElementById('mv-prev').disabled = state.offset === 0;
+            document.getElementById('mv-next').disabled = state.offset + PAGE_SIZE >= state.total;
+
+            if (!rows.length) {
+                wrap.innerHTML = '';
+                empty.style.display = '';
+                empty.textContent = state.search
+                    ? `No files match "${state.search}".`
+                    : 'No files in this filter.';
+                return;
+            }
+
+            wrap.innerHTML = `
+                <table class="mv-table">
+                    <thead><tr>
+                        <th>Preview</th><th>Artist / Song</th><th>Album</th>
+                        <th>Director</th><th>Label</th><th>Year</th>
+                        <th>Status</th><th>Actions</th>
+                    </tr></thead>
+                    <tbody>${rows.map(renderRow).join('')}</tbody>
+                </table>`;
+            wireRows();
+        }
+
+        function renderStatus(st) {
+            const el = document.getElementById('mv-status');
+            if (!st) { el.textContent = ''; return; }
+            el.innerHTML =
+                `<strong>${st.total || 0}</strong> files · ` +
+                `<strong>${st.evaluated || 0}</strong> evaluated · ` +
+                `<strong>${st.music_videos || 0}</strong> music videos ` +
+                `(<strong>${st.complete || 0}</strong> with full metadata, ` +
+                `${st.with_director || 0} with director) · ` +
+                `<strong>${st.not_mv || 0}</strong> non-MV`;
+        }
+
+        function statusBadge(r) {
+            if (r.mv_is_music_video === null && r.mv_override === null) {
+                return '<span class="mv-badge pending">⏳ pending</span>';
+            }
+            const pinned = r.mv_override !== null
+                ? `<span class="mv-badge pinned">📌 ${r.mv_override === 1 ? 'forced MV' : 'forced off'}</span> `
+                : '';
+            if (r.effective_is_mv === 1) {
+                const cls = r.complete ? 'complete' : 'partial';
+                const lbl = r.complete ? '✓ complete' : '⚠ partial';
+                return pinned + `<span class="mv-badge ${cls}">${lbl}</span>`;
+            }
+            return pinned + '<span class="mv-badge special">⏭ special</span>';
+        }
+
+        function renderRow(r) {
+            const isMv = r.effective_is_mv === 1;
+            const thumb = isMv
+                ? `<img class="mv-thumb" loading="lazy" src="/library/entries/${encodeURIComponent(r.uuid)}/mv-thumb.png" alt="" onerror="this.classList.add('placeholder'); this.removeAttribute('src'); this.textContent='—';">`
+                : `<div class="mv-thumb placeholder">—</div>`;
+            const ov = r.mv_override === 1 ? 'force_on' : (r.mv_override === 0 ? 'force_off' : 'auto');
+            const man = new Set(r.manual_fields || []);
+            // a field value cell: shows the value (or —) + a ✎ if it's a manual override
+            const cell = (key, val) => {
+                const mark = man.has(key) ? '<span class="mv-manual-mark" title="manually overridden">✎</span>' : '';
+                return val ? (escapeHtml(val) + mark) : '<span class="mv-dim">—</span>';
+            };
+            const songMark = man.has('mv_title') ? '<span class="mv-manual-mark" title="manually overridden">✎</span>' : '';
+            const artistMark = man.has('mv_artist') ? '<span class="mv-manual-mark" title="manually overridden">✎</span>' : '';
+            return `
+                <tr data-uuid="${escapeHtml(r.uuid)}">
+                    <td class="mv-thumb-cell">${thumb}</td>
+                    <td>
+                        <div class="mv-artist">${escapeHtml(r.mv_artist || '—')}${artistMark}</div>
+                        <div class="mv-song">${r.mv_title ? '“' + escapeHtml(r.mv_title) + '”' + songMark : '<span class="mv-dim">—</span>'}</div>
+                        <div class="mv-fname">${escapeHtml(r.filename || '')}</div>
+                    </td>
+                    <td>${cell('mv_album', r.mv_album)}</td>
+                    <td>${cell('mv_director', r.mv_director)}</td>
+                    <td>${cell('mv_label', r.mv_label)}</td>
+                    <td>${cell('mv_year', r.mv_year)}</td>
+                    <td>${statusBadge(r)}</td>
+                    <td class="mv-actions">
+                        <button class="mv-edit" title="Manually edit this video's info">Edit</button>
+                        <button class="mv-refetch" title="Re-pull IMVDb + MusicBrainz now">Refetch</button>
+                        <select class="mv-override" title="Manual classification pin">
+                            <option value="auto"${ov === 'auto' ? ' selected' : ''}>Auto</option>
+                            <option value="force_on"${ov === 'force_on' ? ' selected' : ''}>Force MV</option>
+                            <option value="force_off"${ov === 'force_off' ? ' selected' : ''}>Force off</option>
+                        </select>
+                        <div class="mv-row-msg"></div>
+                    </td>
+                </tr>`;
+        }
+
+        function wireRows() {
+            document.querySelectorAll('.mv-table tr[data-uuid]').forEach(tr => {
+                const uuid = tr.getAttribute('data-uuid');
+                const msg = tr.querySelector('.mv-row-msg');
+                const refetchBtn = tr.querySelector('.mv-refetch');
+                const overrideSel = tr.querySelector('.mv-override');
+                const editBtn = tr.querySelector('.mv-edit');
+
+                editBtn.addEventListener('click', () => openEditModal(uuid));
+
+                refetchBtn.addEventListener('click', async () => {
+                    refetchBtn.disabled = true;
+                    msg.className = 'mv-row-msg';
+                    msg.textContent = 'Fetching…';
+                    try {
+                        await window.krevonApi.post(`library/entries/${encodeURIComponent(uuid)}/mv-refetch`, {});
+                        msg.className = 'mv-row-msg ok';
+                        msg.textContent = 'Refetched ✓';
+                        setTimeout(load, 600);
+                    } catch (e) {
+                        msg.className = 'mv-row-msg err';
+                        msg.textContent = e.detail || e.message || 'Failed';
+                        refetchBtn.disabled = false;
+                    }
+                });
+
+                overrideSel.addEventListener('change', async () => {
+                    const v = overrideSel.value;
+                    const value = v === 'force_on' ? 1 : (v === 'force_off' ? 0 : null);
+                    overrideSel.disabled = true;
+                    msg.className = 'mv-row-msg';
+                    msg.textContent = 'Saving…';
+                    try {
+                        await window.krevonApi.post(`library/entries/${encodeURIComponent(uuid)}/mv-override`, { value });
+                        msg.className = 'mv-row-msg ok';
+                        msg.textContent = 'Saved ✓';
+                        setTimeout(load, 600);
+                    } catch (e) {
+                        msg.className = 'mv-row-msg err';
+                        msg.textContent = e.detail || e.message || 'Failed';
+                        overrideSel.disabled = false;
+                    }
+                });
+            });
+        }
+
+        async function reenrich() {
+            const btn = document.getElementById('mv-reenrich');
+            if (!confirm(`Re-open enrichment for every music video on ${state.station}?\n\nThis resets retry counters so the background agent re-attempts any with missing album/label/director. It does NOT clear your manual overrides.`)) return;
+            btn.disabled = true;
+            const orig = btn.textContent;
+            btn.textContent = 'Re-enriching…';
+            try {
+                const r = await window.krevonApi.post('library/music-videos/re-enrich', { network_name: state.station });
+                btn.textContent = `Reset ${r.reset || 0} ✓`;
+                setTimeout(() => { btn.textContent = orig; btn.disabled = false; load(); }, 1200);
+            } catch (e) {
+                btn.textContent = orig; btn.disabled = false;
+                alert(`Re-enrich failed: ${e.detail || e.message || e}`);
+            }
+        }
+    </script>
+</body>
+</html>

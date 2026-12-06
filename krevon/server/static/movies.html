@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<!--
+  Movies browse page — card grid for every movie in the universal
+  library. Each card has a per-movie "Available on PPV" checkbox
+  (master-only) that toggles library_entries.ppv_available live.
+  PPV stations only list movies whose box is checked; unchecked
+  movies stay scheduleable via programming overlay / genre pools /
+  sequences but aren't rentable.
+
+  Click a card → view-only info modal (poster, title, year,
+  duration, description). Master admins see an extra "Edit" button
+  inside that modal which opens the heavy library_edit_modal for
+  title / description / release_year / poster / TMDB refetch.
+  Players never see the Edit button (gated via .krevon-master-only)
+  so the page is browse-only on player surfaces. The PPV toggle
+  row + "PPV only" filter are also master-only.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Movies - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <link rel="stylesheet" href="/static/krevon-web-player.css?v=portal67">
+    <style>
+        .mov-toolbar {
+            display: flex; flex-wrap: wrap; align-items: center;
+            gap: 0.6em 1em; margin-bottom: 1em;
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 0.7em 1em;
+        }
+        .mov-toolbar input[type="text"] {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.4em 0.6em; font-size: 0.92em;
+            min-width: 18em;
+        }
+        .mov-toolbar label {
+            color: var(--p-text-muted); font-size: 0.88em;
+            display: inline-flex; align-items: center; gap: 0.35em;
+            cursor: pointer;
+        }
+        .mov-toolbar .summary { color: var(--p-text-muted); font-size: 0.85em; }
+        .mov-toolbar .summary strong { color: var(--p-text); }
+        .mov-toolbar .spacer { flex: 1; }
+        .mov-page-btn {
+            background: var(--p-surface-2); color: var(--p-text);
+            border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.35em 0.8em; cursor: pointer;
+            font-family: inherit; font-size: 0.88em;
+        }
+        .mov-page-btn:hover:not(:disabled) { border-color: var(--p-accent); color: #fff; }
+        .mov-page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .mov-page-info {
+            color: var(--p-text-muted); font-size: 0.85em; padding: 0 0.4em;
+        }
+
+        .mov-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+            gap: 1.1em;
+        }
+        /* AZURE (Plex-style): posters float free — no boxed card. */
+        .mov-card {
+            background: none; border: none;
+            cursor: pointer; transition: transform 0.12s ease;
+            display: flex; flex-direction: column;
+            position: relative;
+        }
+        .mov-card:hover { transform: translateY(-3px); }
+        .mov-card:hover .mov-title { color: var(--p-accent-hover); }
+        /* ▶ Watch overlay button — mirrors tv_shows.html pattern.
+           Hover-revealed on desktop, always visible on touch. Click
+           opens KrevonWebPlayer for the movie; card body click still
+           opens the view-info modal.
+
+           HIDDEN BY DEFAULT. Only revealed when the PPV feature is
+           disabled — when PPV is on, movies are gated behind rentals
+           and the Watch button would bypass that. The body class
+           `krevon-ppv-off` is set by features-aware init below. */
+        .mov-watch-btn,
+        #mov-view-watch { display: none; }
+        body.krevon-ppv-off .mov-watch-btn {
+            position: absolute; bottom: 8px; right: 8px;
+            display: inline-flex; align-items: center; gap: 4px;
+            padding: 5px 10px; border-radius: 6px;
+            background: rgba(0,0,0,0.78); color: #fff;
+            border: 1px solid rgba(255,255,255,0.25);
+            font-size: 12px; font-weight: 600;
+            cursor: pointer; z-index: 3;
+            opacity: 0; transition: opacity 0.15s, background 0.15s;
+        }
+        body.krevon-ppv-off #mov-view-watch { display: inline-block; }
+        body.krevon-ppv-off .mov-card:hover .mov-watch-btn { opacity: 1; }
+        body.krevon-ppv-off .mov-watch-btn:hover { background: var(--p-accent); }
+        @media (hover: none) {
+            body.krevon-ppv-off .mov-watch-btn { opacity: 1; }
+        }
+        /* View-only info modal — everyone sees this on card click.
+           Master admins also see an inline "Edit" button that opens
+           the heavy library_edit_modal. Clients get the same info
+           modal without the Edit button (gated via .krevon-master-only).
+           Style matches the PPV view modal exactly so the two pages
+           feel like one cohesive UX — sits near top of viewport, not
+           vertically centered. */
+        #mov-view-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.7); z-index: 9998;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto; padding: 3em 1em;
+        }
+        #mov-view-modal.visible { display: flex; }
+        #mov-view-modal .mov-modal-card {
+            background: var(--p-popover);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            border-radius: var(--p-radius-lg);
+            width: 100%; max-width: 640px;
+            padding: 1.2em 1.4em 1.4em;
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+        }
+        #mov-view-modal .mov-view-row {
+            display: grid;
+            grid-template-columns: 180px 1fr;
+            gap: 1.2em;
+        }
+        #mov-view-modal .mov-view-poster {
+            aspect-ratio: 2 / 3;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: var(--p-radius);
+            background-position: center; background-size: cover;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--p-text-faint);
+            font-size: 0.85em;
+            text-align: center;
+            padding: 0.5em;
+        }
+        #mov-view-modal h3 {
+            margin: 0 0 0.3em 0; font-size: 1.25em; font-weight: 600;
+            color: var(--p-text);
+        }
+        #mov-view-modal .mov-view-meta {
+            color: var(--p-text-muted); font-size: 0.88em; margin-bottom: 0.7em;
+            display: flex; gap: 0.8em; flex-wrap: wrap;
+        }
+        #mov-view-modal .mov-view-desc {
+            color: var(--p-text); line-height: 1.5; font-size: 0.95em;
+            margin-bottom: 0.9em;
+            max-height: 14em; overflow-y: auto;
+        }
+        #mov-view-modal .mov-view-desc.empty {
+            color: var(--p-text-faint); font-style: italic;
+        }
+        #mov-view-modal .mov-view-actions {
+            display: flex; justify-content: flex-end;
+            align-items: center; gap: 0.7em;
+            margin-top: 1em; padding-top: 0.9em;
+            border-top: 1px solid var(--p-border);
+            flex-wrap: wrap;
+        }
+        .mov-poster {
+            position: relative;
+            aspect-ratio: 2/3; background: var(--p-surface);
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden; border-radius: 8px;
+        }
+        .mov-poster img {
+            width: 100%; height: 100%; object-fit: cover; display: block;
+        }
+        .mov-poster.empty {
+            color: #4b5563; font-size: 2.6em; font-weight: 700;
+            font-family: serif; letter-spacing: 0.05em;
+        }
+        /* PPV row — sits inside .mov-meta, beneath title + subtitle.
+           Master-only (hidden on player boxes by the global CSS
+           rule). Layout: left label + right switch.
+           Clicks stopPropagation so the card's edit-modal handler
+           doesn't fire when the user just wants to flip the toggle. */
+        .mov-ppv-row {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-top: 0.45em;
+        }
+        .mov-ppv-row .lbl {
+            color: var(--p-text-muted);
+            font-size: 0.78em;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+        /* macOS-style switch. Hidden native checkbox drives state;
+           visible track + thumb are styled pseudo-elements on the
+           label. Accent color = "on", muted border-grey = "off". */
+        .mov-switch {
+            position: relative;
+            display: inline-block;
+            width: 36px;
+            height: 20px;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        .mov-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+            position: absolute;
+        }
+        .mov-switch .track {
+            position: absolute;
+            inset: 0;
+            background: var(--p-border-strong, #3a3f4b);
+            border-radius: 999px;
+            transition: background 0.15s ease;
+        }
+        .mov-switch .thumb {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 16px;
+            height: 16px;
+            background: #f4f5f7;
+            border-radius: 50%;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.35);
+            transition: transform 0.15s ease;
+        }
+        .mov-switch input:checked ~ .track {
+            background: var(--p-accent, #3b82f6);
+        }
+        .mov-switch input:checked ~ .thumb {
+            transform: translateX(16px);
+        }
+        .mov-switch input:disabled ~ .track { opacity: 0.5; }
+        .mov-switch input:focus-visible ~ .track {
+            outline: 2px solid var(--p-accent, #3b82f6);
+            outline-offset: 2px;
+        }
+        .mov-meta { padding: 0.5em 0.15em 0; }
+        .mov-title {
+            color: var(--p-text); font-weight: 700; font-size: 0.92em;
+            margin: 0 0 0.1em 0; transition: color 0.12s;
+            display: -webkit-box; -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical; overflow: hidden;
+        }
+        .mov-sub { color: var(--p-text-muted); font-size: 0.8em; }
+
+        .mov-empty {
+            padding: 3em 1em; text-align: center; color: var(--p-text-muted);
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/library_edit_modal.js"></script>
+    <script src="/static/krevon-web-player.js?v=portal77"></script>
+    <script>
+        let pageOffset = 0;
+        const PAGE_SIZE = 25;
+        let currentSearch = '';
+        let ppvOnly = false;
+        let currentSort = 'alpha';
+        let currentGenre = 'all';
+        let totalMovies = 0;
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const content = `
+                <nav class="p-subnav" aria-label="Movies sections">
+                    <a href="/static/ppv_movies.html" data-feature="ppv" class="p-subnav-link">PPV</a>
+                    <a href="/static/movies.html" class="p-subnav-link active">Movies</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>Movies</h1>
+                        <p class="desc">Every movie in your library.
+                        Toggle <strong>Available on PPV</strong> to rent a
+                        movie through the PPV station.</p>
+                    </div>
+                </div>
+                <div class="mov-toolbar">
+                    <input type="text" id="mov-search" placeholder="Search movies…" autocomplete="off">
+                    <label>
+                        Sort
+                        <select id="mov-sort">
+                            <option value="alpha">A–Z (title)</option>
+                            <option value="added">Newest added</option>
+                        </select>
+                    </label>
+                    <label>
+                        Genre
+                        <select id="mov-genre"><option value="all">All genres</option></select>
+                    </label>
+                    <label class="krevon-master-only">
+                        <input type="checkbox" id="mov-ppv-only">
+                        PPV only
+                    </label>
+                    <span class="summary" id="mov-summary">Loading…</span>
+                    <span class="spacer"></span>
+                    <button class="mov-page-btn" id="mov-prev" disabled>← Prev</button>
+                    <span class="mov-page-info" id="mov-pageinfo"></span>
+                    <button class="mov-page-btn" id="mov-next" disabled>Next →</button>
+                </div>
+                <div class="mov-grid" id="mov-grid"></div>
+                <div class="mov-empty" id="mov-empty" style="display:none;"></div>
+                <!-- View modal: everyone sees title/year/duration/desc.
+                     Master gets an extra "Edit" button that opens the
+                     heavy library_edit_modal. No channel info — these
+                     aren't channel-bound (compare to PPV's modal which
+                     shows channel because PPV movies live on stations). -->
+                <div id="mov-view-modal" role="dialog" aria-modal="true">
+                    <div class="mov-modal-card">
+                        <div class="mov-view-row">
+                            <div id="mov-view-poster" class="mov-view-poster">No poster</div>
+                            <div style="flex:1; min-width:0;">
+                                <h3 id="mov-view-title">Title</h3>
+                                <div class="mov-view-meta">
+                                    <span id="mov-view-year"></span>
+                                    <span id="mov-view-duration"></span>
+                                </div>
+                                <div id="mov-view-desc" class="mov-view-desc empty">No description set.</div>
+                            </div>
+                        </div>
+                        <div class="mov-view-actions">
+                            <button type="button" class="p-btn p-btn-outline" onclick="closeMovieView()">Close</button>
+                            <button type="button" class="p-btn p-btn-primary" id="mov-view-watch" onclick="watchCurrentMovie()">▶ Watch</button>
+                            <button type="button" class="p-btn p-btn-primary krevon-master-only" id="mov-view-edit" onclick="openMovieEdit()">Edit</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout('Movies', content);
+            } else {
+                document.body.innerHTML = content;
+            }
+
+            // Install the shared library edit modal — master only.
+            // Players see read-only cards (editing UI is hidden via
+            // .krevon-master-only and the card-click handler below
+            // checks role at click time too). Re-load the page on
+            // save/clear so title/poster/description/refetched
+            // fields update immediately.
+            if (window.libmd && window.libmd.installModal && _movIsMaster()) {
+                window.libmd.installModal({
+                    onSaved: () => loadPage(),
+                    onCleared: () => loadPage(),
+                });
+            }
+
+            // Re-render when the live features fetch completes after
+            // the cached render — covers the cold-cache case where the
+            // PPV row would briefly appear before being suppressed.
+            window.addEventListener('krevon-features-loaded', () => loadPage());
+
+            const search = document.getElementById('mov-search');
+            let searchDebounce;
+            search.addEventListener('input', () => {
+                clearTimeout(searchDebounce);
+                searchDebounce = setTimeout(() => {
+                    currentSearch = search.value.trim();
+                    pageOffset = 0;
+                    loadPage();
+                }, 200);
+            });
+            const ppvOnlyBox = document.getElementById('mov-ppv-only');
+            ppvOnlyBox.addEventListener('change', () => {
+                ppvOnly = ppvOnlyBox.checked;
+                pageOffset = 0;
+                loadPage();
+            });
+            const sortSel = document.getElementById('mov-sort');
+            sortSel.addEventListener('change', () => {
+                currentSort = sortSel.value === 'added' ? 'added' : 'alpha';
+                pageOffset = 0;
+                loadPage();
+            });
+            const genreSel = document.getElementById('mov-genre');
+            genreSel.addEventListener('change', () => {
+                currentGenre = genreSel.value || 'all';
+                pageOffset = 0;
+                loadPage();
+            });
+            // Populate the Genre dropdown once from the library's
+            // distinct genres (server-side so it covers the whole
+            // collection, not just the current page).
+            populateGenreDropdown();
+            document.getElementById('mov-prev').addEventListener('click', () => {
+                if (pageOffset >= PAGE_SIZE) { pageOffset -= PAGE_SIZE; loadPage(); }
+            });
+            document.getElementById('mov-next').addEventListener('click', () => {
+                if (pageOffset + PAGE_SIZE < totalMovies) { pageOffset += PAGE_SIZE; loadPage(); }
+            });
+
+            await loadPage();
+        });
+
+        // PPV-feature gate. When PPV is enabled, movies are rentable
+        // and the in-browser Watch path is suppressed (would bypass the
+        // rental gate). Reveal the Watch UI only when PPV is OFF.
+        // Default = hidden (matches the safe default in features.py
+        // where ppv=true on a fresh install).
+        function _applyPpvFeatureGate() {
+            const f = window.krevonFeatures;
+            const ppvOff = f && f.ppv === false;
+            document.body.classList.toggle('krevon-ppv-off', !!ppvOff);
+        }
+
+        async function populateGenreDropdown() {
+            const sel = document.getElementById('mov-genre');
+            if (!sel) return;
+            let genres = [];
+            try {
+                const data = await window.krevonApi.get('library/movies/genres');
+                genres = (data && data.genres) || [];
+            } catch (e) {
+                // Non-fatal — leave just "All genres" so the page works.
+                return;
+            }
+            const prev = currentGenre;
+            sel.innerHTML = '<option value="all">All genres</option>'
+                + genres.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
+            // Preserve the current selection across a repopulate.
+            if (prev && prev !== 'all' && genres.includes(prev)) sel.value = prev;
+        }
+
+        async function loadPage() {
+            _applyPpvFeatureGate();
+            const grid = document.getElementById('mov-grid');
+            const empty = document.getElementById('mov-empty');
+            const summary = document.getElementById('mov-summary');
+            const pageinfo = document.getElementById('mov-pageinfo');
+            grid.innerHTML = '';
+            empty.style.display = 'none';
+            summary.textContent = 'Loading…';
+
+            const qs = new URLSearchParams();
+            qs.set('offset', String(pageOffset));
+            qs.set('limit', String(PAGE_SIZE));
+            if (currentSearch) qs.set('search', currentSearch);
+            if (ppvOnly) qs.set('ppv_only', 'true');
+            if (currentGenre && currentGenre !== 'all') qs.set('genre', currentGenre);
+            if (currentSort === 'added') qs.set('sort', 'added');
+
+            let data;
+            try {
+                data = await window.krevonApi.get(`library/movies?${qs.toString()}`);
+            } catch (e) {
+                summary.textContent = '';
+                empty.style.display = '';
+                empty.textContent = `Failed to load movies: ${e.message || e}`;
+                return;
+            }
+
+            totalMovies = data.total || 0;
+            const movies = data.movies || [];
+            const filterDesc = [
+                currentSearch ? `matching "${escapeHtml(currentSearch)}"` : '',
+                (currentGenre && currentGenre !== 'all') ? `in ${escapeHtml(currentGenre)}` : '',
+                ppvOnly ? 'with PPV enabled' : '',
+            ].filter(Boolean).join(', ');
+            summary.innerHTML = totalMovies
+                ? `<strong>${totalMovies}</strong> movie${totalMovies === 1 ? '' : 's'}${filterDesc ? ' ' + filterDesc : ''}`
+                : (filterDesc ? `No movies ${filterDesc}` : 'No movies in library yet');
+
+            const start = totalMovies ? pageOffset + 1 : 0;
+            const end = Math.min(pageOffset + PAGE_SIZE, totalMovies);
+            pageinfo.textContent = totalMovies ? `${start}–${end} of ${totalMovies}` : '';
+            document.getElementById('mov-prev').disabled = pageOffset === 0;
+            document.getElementById('mov-next').disabled = pageOffset + PAGE_SIZE >= totalMovies;
+
+            if (!movies.length) {
+                empty.style.display = '';
+                empty.textContent = currentSearch || ppvOnly || (currentGenre && currentGenre !== 'all')
+                    ? 'No movies match the current filters. Clear search / genre / PPV-only to see more.'
+                    : 'No movies scanned in yet. Drop files under your Movies library_root and run a rescan.';
+                return;
+            }
+
+            grid.innerHTML = movies.map(renderCard).join('');
+            // Card click opens the view-only info modal (everyone).
+            // Master sees an "Edit" button inside that pops the heavy
+            // library_edit_modal. Skip clicks landing inside the PPV
+            // toggle row so toggling doesn't pop the modal.
+            grid.querySelectorAll('.mov-card').forEach(el => {
+                el.addEventListener('click', (ev) => {
+                    if (ev.target.closest('.mov-ppv-row')) return;
+                    if (ev.target.closest('.mov-watch-btn')) return;
+                    const id = el.getAttribute('data-id');
+                    const movie = movies.find(m => String(m.id) === String(id));
+                    if (movie) openMovieView(movie);
+                });
+            });
+            // Watch button: opens the shared KrevonWebPlayer for the
+            // movie's library entry. Stops propagation so the card's
+            // view-modal handler doesn't also fire.
+            grid.querySelectorAll('.mov-watch-btn').forEach(btn => {
+                btn.addEventListener('click', (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const uuid = btn.getAttribute('data-watch-uuid');
+                    if (!uuid) { alert('Movie missing uuid — rescan library.'); return; }
+                    if (window.KrevonWebPlayer && window.KrevonWebPlayer.open) {
+                        window.KrevonWebPlayer.open({ entryUuid: uuid });
+                    } else {
+                        alert('Web player not loaded — try reloading the page.');
+                    }
+                });
+            });
+            // Wire the switch. We stopPropagation on the row itself so
+            // any click inside (label, track, or thumb) can't bubble
+            // up to the card's modal-open handler.
+            grid.querySelectorAll('.mov-ppv-row').forEach(row => {
+                row.addEventListener('click', (ev) => ev.stopPropagation());
+                const box = row.querySelector('input[type="checkbox"]');
+                if (!box) return;
+                box.addEventListener('change', async () => {
+                    const card = row.closest('.mov-card');
+                    const id = card.getAttribute('data-id');
+                    const next = box.checked;
+                    box.disabled = true;
+                    try {
+                        await window.krevonApi.put(
+                            `library/movies/${encodeURIComponent(id)}/ppv-available`,
+                            { available: next },
+                        );
+                        // Server accepted the flip — no reload needed.
+                        // If PPV-only filter is active and we just
+                        // turned a movie off, remove its card from
+                        // view so the filter stays honest without a
+                        // full refetch.
+                        if (ppvOnly && !next) {
+                            card.remove();
+                        }
+                    } catch (e) {
+                        box.checked = !next;
+                        alert(`PPV toggle failed: ${(e && (e.detail || e.message)) || e}`);
+                    } finally {
+                        box.disabled = false;
+                    }
+                });
+            });
+        }
+
+        function renderCard(m) {
+            const title = m.title || (m.path || '').split('/').pop() || '(untitled)';
+            const initial = (title || '?').trim().charAt(0).toUpperCase();
+            const poster = m.image_url
+                ? `<img src="${escapeHtml(m.image_url)}" alt="${escapeHtml(title)} poster" loading="lazy" onerror="this.parentElement.classList.add('empty'); this.remove();">`
+                : '';
+            const sub = [
+                m.release_year || '',
+                formatDuration(m.duration),
+            ].filter(Boolean).join(' · ');
+            const isPpv = !!m.ppv_available;
+            // No PPV badge on the player's Movies view — players
+            // browse this as a generic library page; the PPV-specific
+            // surface lives at /static/ppv_movies.html and that's
+            // where the rental affordances belong.
+            // Master-only PPV row with macOS-style switch. Sits under
+            // the title/subtitle so the visual state is legible over
+            // any poster background. Suppressed entirely when the PPV
+            // feature toggle is OFF — no point letting operators flip
+            // a per-movie switch for a feature that's globally disabled.
+            const ppvFeatureOff = !!(window.krevonFeatures && window.krevonFeatures.ppv === false);
+            const switchRow = ppvFeatureOff ? '' : `
+                <div class="mov-ppv-row krevon-master-only">
+                    <span class="lbl">Available on PPV</span>
+                    <label class="mov-switch" title="${isPpv ? 'Rentable — click to remove from PPV' : 'Not rentable — click to add to PPV'}">
+                        <input type="checkbox"${isPpv ? ' checked' : ''} aria-label="Toggle PPV availability">
+                        <span class="track"></span>
+                        <span class="thumb"></span>
+                    </label>
+                </div>
+            `;
+            return `
+                <div class="mov-card" data-id="${escapeHtml(m.id)}" data-realpath="${escapeHtml(m.realpath || '')}" title="${escapeHtml(title)}">
+                    <div class="mov-poster${m.image_url ? '' : ' empty'}">${poster || escapeHtml(initial)}<button type="button" class="mov-watch-btn" data-watch-uuid="${escapeHtml(m.uuid || '')}" title="Watch in browser" aria-label="Watch in browser">▶ Watch</button></div>
+                    <div class="mov-meta">
+                        <div class="mov-title">${escapeHtml(title)}</div>
+                        <div class="mov-sub">${escapeHtml(sub)}</div>
+                        ${switchRow}
+                    </div>
+                </div>
+            `;
+        }
+
+        function formatDuration(seconds) {
+            if (!seconds || isNaN(seconds)) return '';
+            const total = Math.round(Number(seconds));
+            const h = Math.floor(total / 3600);
+            const m = Math.floor((total % 3600) / 60);
+            if (h > 0) return `${h}h ${m}m`;
+            return `${m}m`;
+        }
+        // -----------------------------------------------------------
+        // View / Edit modal helpers
+        // -----------------------------------------------------------
+        let currentViewMovie = null;
+
+        function _movIsMaster() {
+            // Check the body role class set by common.js's
+            // applyHeadlessNavTweaks. Falls back to sessionStorage cache
+            // for the first paint before applyHeadlessNavTweaks resolves.
+            try {
+                if (document.body.classList.contains('krevon-role-master')) return true;
+                if (document.body.classList.contains('krevon-role-standalone')) return true;
+                const cached = sessionStorage.getItem('krevon-server-role');
+                return cached === 'master' || cached === 'standalone';
+            } catch (_) { return false; }
+        }
+
+        function openMovieView(movie) {
+            currentViewMovie = movie;
+            const title = movie.title || (movie.path || '').split('/').pop() || '(untitled)';
+            document.getElementById('mov-view-title').textContent = title;
+            document.getElementById('mov-view-year').textContent = movie.release_year || '';
+            document.getElementById('mov-view-duration').textContent = formatDuration(movie.duration) || '';
+            const desc = document.getElementById('mov-view-desc');
+            if (movie.description) {
+                desc.textContent = movie.description;
+                desc.classList.remove('empty');
+            } else {
+                desc.textContent = 'No description set.';
+                desc.classList.add('empty');
+            }
+            const poster = document.getElementById('mov-view-poster');
+            if (movie.image_url) {
+                poster.style.backgroundImage = `url('${movie.image_url}')`;
+                poster.textContent = '';
+            } else {
+                poster.style.backgroundImage = '';
+                poster.textContent = 'No poster';
+            }
+            document.getElementById('mov-view-modal').classList.add('visible');
+        }
+
+        function closeMovieView() {
+            document.getElementById('mov-view-modal').classList.remove('visible');
+            currentViewMovie = null;
+        }
+
+        function watchCurrentMovie() {
+            // Pop the view modal, then open the shared web player on
+            // the current movie's library entry uuid.
+            if (!currentViewMovie) return;
+            const uuid = currentViewMovie.uuid;
+            if (!uuid) { alert('Movie missing uuid — rescan library.'); return; }
+            closeMovieView();
+            if (window.KrevonWebPlayer && window.KrevonWebPlayer.open) {
+                window.KrevonWebPlayer.open({ entryUuid: uuid });
+            } else {
+                alert('Web player not loaded — try reloading the page.');
+            }
+        }
+
+        function openMovieEdit() {
+            // Master-only action: hand off to the heavy library_edit_modal.
+            if (!currentViewMovie || !_movIsMaster()) return;
+            const realpath = currentViewMovie.realpath;
+            closeMovieView();
+            if (realpath && window.libmd && window.libmd.openByRealpath) {
+                window.libmd.openByRealpath(realpath);
+            }
+        }
+
+        // Backdrop click + Esc dismiss for the view modal.
+        document.addEventListener('click', (e) => {
+            if (e.target && e.target.id === 'mov-view-modal') closeMovieView();
+        });
+        document.addEventListener('keydown', (e) => {
+            const m = document.getElementById('mov-view-modal');
+            if (m && m.classList.contains('visible') && e.key === 'Escape') closeMovieView();
+        });
+
+        // Expose for inline onclick handlers.
+        window.openMovieView = openMovieView;
+        window.closeMovieView = closeMovieView;
+        window.openMovieEdit = openMovieEdit;
+    </script>
+</body>
+</html>

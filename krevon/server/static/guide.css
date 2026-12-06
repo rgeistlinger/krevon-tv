@@ -1,0 +1,301 @@
+/* Guide grid (guide_frame.html) — the channel-by-time grid the portal's
+   Guide page shows in its frame. Colours come from the portal tokens in
+   themes/portal.css, so the grid follows the portal's look.
+
+   Geometry the script relies on (keep in step with guide_frame.html):
+     ruler height        40px
+     channel column     120px
+     row height          60px
+     30-minute column   180px (set by the script, not here) */
+
+/* ---------- Page ---------- */
+.gf-page {
+    position: relative;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--p-bg);
+}
+
+/* ---------- Time ruler across the top ---------- */
+.gf-ruler {
+    position: relative;
+    z-index: 2;
+    height: 40px;
+    overflow: hidden;
+    background: var(--p-surface);
+    border-bottom: 1px solid var(--p-border);
+}
+
+.gf-clock,
+.gf-tick {
+    position: absolute;
+    top: 0;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+}
+
+/* Wall clock in the corner above the channel column. */
+.gf-clock {
+    left: 0;
+    width: 120px;
+    font-family: var(--p-font-mono);
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--p-text);
+    background: var(--p-surface-2);
+    border-right: 1px solid var(--p-border-strong);
+}
+/* Looking ahead of now: the corner shows where the grid starts, in accent. */
+.gf-clock.gf-clock--ahead {
+    color: var(--p-accent);
+    font-weight: 600;
+}
+
+/* One label per half hour. */
+.gf-tick {
+    font-size: 0.85rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    color: var(--p-text-muted);
+    background: var(--p-surface);
+    border-left: 1px solid var(--p-border);
+}
+.gf-tick:hover {
+    color: var(--p-text);
+    background: var(--p-surface-2);
+}
+
+/* Small red pointer under the ruler at the current minute. */
+.gf-now-marker {
+    position: absolute;
+    top: 32px;
+    z-index: 1000;
+    width: 0;
+    height: 0;
+    border-top: 8px solid var(--p-danger);
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    transform: translateX(-6px);
+    filter: drop-shadow(0 0 6px rgba(248, 113, 113, 0.8));
+}
+
+/* ---------- Channel column + lanes ---------- */
+.gf-body {
+    position: relative;
+    display: flex;
+}
+
+.gf-channels {
+    flex-shrink: 0;
+    width: 120px;
+    overflow-y: auto;
+    background: var(--p-surface);
+}
+.gf-channels-track { will-change: transform; }
+
+.gf-channel {
+    height: 60px;
+    padding: 0 1rem;
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    background: var(--p-surface);
+    border-bottom: 1px solid var(--p-border);
+    transition: background 0.1s var(--p-easing);
+}
+.gf-channel:hover { background: var(--p-accent-soft); }
+
+.gf-channel-label {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    font-size: 0.88rem;
+    font-weight: 500;
+    color: var(--p-text);
+}
+
+.gf-channel-num,
+.gf-channel-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.gf-channel-num {
+    margin-bottom: 2px;
+    font-family: var(--p-font-mono);
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--p-accent);
+}
+.gf-channel-name {
+    max-width: 100%;
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--p-text-muted);
+}
+
+.gf-scroller {
+    position: relative;
+    flex: 1;
+    width: calc(100% - 120px);
+    overflow: auto;
+    background: var(--p-bg);
+}
+
+.gf-lanes { position: relative; }
+
+.gf-lane {
+    position: relative;
+    width: 100%;
+    height: 60px;
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--p-border);
+}
+
+/* Faint banding on every second channel, in both columns. */
+.gf-channel:nth-child(even),
+.gf-lane:nth-child(even) { background: rgba(124, 156, 255, 0.02); }
+
+/* ---------- Programme cells ---------- */
+/* The script blends genre colours over this cell background; its
+   CELL_BG constant must match --p-surface-2. */
+.gf-cell {
+    box-sizing: border-box;
+    position: absolute;
+    top: 1.5px;
+    height: 57px;
+    margin: 0 2px;
+    padding: 4px 8px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+    cursor: pointer;
+    background: var(--p-surface-2);
+    border: 1px solid var(--p-border);
+    border-radius: 4px;
+    /* White text everywhere in a cell, with a dark halo so it reads on any
+       genre colour the owner picks. */
+    text-shadow: 0 0 2px rgba(0, 0, 0, 0.85), 0 1px 3px rgba(0, 0, 0, 0.7);
+    transition: background 0.15s var(--p-easing), transform 0.15s var(--p-easing), box-shadow 0.15s var(--p-easing);
+}
+.gf-cell:hover {
+    z-index: 10;
+    background: var(--p-surface-3);
+    border-color: var(--p-border-strong);
+    box-shadow: var(--p-shadow-sm);
+    transform: translateY(-1px);
+}
+
+/* Placeholder while loading, and "nothing scheduled". */
+.gf-cell.gf-cell--note {
+    font-style: italic;
+    color: #ffffff;
+    background: var(--p-surface);
+    border-color: var(--p-border);
+}
+
+/* Channels without a timetable (loop, playlist, web, …): their description. */
+.gf-cell.gf-cell--blurb {
+    cursor: default;
+    font-style: italic;
+    color: #ffffff;
+    background: var(--p-surface);
+    border: 1px dashed var(--p-border-strong);
+}
+.gf-cell.gf-cell--blurb:hover {
+    background: var(--p-surface);
+    box-shadow: none;
+    transform: none;
+}
+
+.gf-cell.gf-cell--error {
+    color: var(--p-danger);
+    background: rgba(248, 113, 113, 0.14);
+    border-color: rgba(248, 113, 113, 0.4);
+}
+
+.gf-cell-title,
+.gf-cell-sub {
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #ffffff;
+}
+.gf-cell-title {
+    margin-bottom: 2px;
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+/* Series name above an episode line. */
+.gf-cell-title.gf-cell-title--lead {
+    margin-bottom: 1px;
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+.gf-cell-sub {
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.82rem;
+    font-weight: 400;
+    opacity: 0.85;
+}
+.gf-cell-time {
+    font-family: var(--p-font-mono);
+    font-size: 0.78rem;
+    color: #ffffff;
+    opacity: 0.75;
+}
+
+/* ---------- Scrollbars: only visible while hovering the area ---------- */
+.gf-scroller,
+.gf-channels {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+}
+.gf-scroller:hover,
+.gf-channels:hover { scrollbar-color: var(--p-border-strong) transparent; }
+
+.gf-scroller::-webkit-scrollbar,
+.gf-channels::-webkit-scrollbar { width: 10px; height: 10px; }
+.gf-scroller::-webkit-scrollbar-track,
+.gf-channels::-webkit-scrollbar-track,
+.gf-scroller::-webkit-scrollbar-corner { background: transparent; }
+.gf-scroller::-webkit-scrollbar-thumb,
+.gf-channels::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+.gf-scroller:hover::-webkit-scrollbar-thumb,
+.gf-channels:hover::-webkit-scrollbar-thumb { background: var(--p-border-strong); }
+.gf-scroller::-webkit-scrollbar-thumb:hover,
+.gf-channels::-webkit-scrollbar-thumb:hover { background: var(--p-text-faint); }
+
+/* ---------- Narrow screens ---------- */
+@media (max-width: 768px) {
+    .gf-channels { width: 150px; }
+    .gf-channel-label { font-size: 0.8rem; }
+    .gf-channel-num { margin-bottom: 1px; font-size: 0.9rem; }
+    .gf-channel-name { font-size: 0.65rem; }
+    .gf-tick { font-size: 0.8rem; }
+    .gf-cell-title { font-size: 0.75rem; }
+    .gf-cell-time { font-size: 0.6rem; }
+}
+
+@media (max-width: 480px) {
+    .gf-channels { width: 120px; }
+    .gf-channel { height: 50px; padding: 0 0.5rem; }
+    .gf-channel-num { margin-bottom: 1px; font-size: 0.8rem; }
+    .gf-channel-name { font-size: 0.6rem; }
+    .gf-lane { height: 50px; }
+    .gf-cell { height: 48px; padding: 2px 6px; }
+    .gf-cell-title { font-size: 0.7rem; }
+    .gf-cell-time { font-size: 0.55rem; }
+}

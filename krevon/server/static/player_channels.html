@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Channel Visibility - Krevon</title>
+    <!--
+      Per-box channel hide list. Master serves this page from
+      /static/, but each player ALSO serves it via its /static/*
+      proxy — so you visit it on the SPECIFIC player you want to
+      configure (its IP at port 7979). All API calls in this page
+      are SAME-ORIGIN (relative URLs) so they hit that player's
+      server directly, never going back to master:
+
+        GET  /player/disabled-channels  → current hide list
+        PUT  /player/disabled-channels  → replace it
+        GET  /system/sync-status        → master_url for this box
+        GET  master_url + /stations     → channel catalog
+
+      Master + player implement the same /player/disabled-channels
+      shape (Mac: KrevonPlayer Server.swift; Linux: server/api/
+      player.py + player_settings_store.py), so this single page
+      works on both platforms with no branching.
+    -->
+    <!-- The portal's stylesheets, as on every other portal page. This
+         line used to name a common.css that does not exist (a 404 on
+         every load; release review 2026-11-28). -->
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .pc-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--krevon-border, #2a2a2a);
+        }
+        .pc-row:last-child { border-bottom: none; }
+        .pc-ch {
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            color: var(--krevon-accent, #8aa9ff);
+            font-weight: 600;
+            width: 56px;
+            text-align: right;
+        }
+        .pc-name { flex: 1; }
+        .pc-type {
+            font-size: 12px;
+            color: var(--krevon-muted, #888);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .pc-toggle {
+            position: relative;
+            width: 46px;
+            height: 26px;
+            background: #555;
+            border-radius: 13px;
+            cursor: pointer;
+            transition: background 0.15s;
+            flex-shrink: 0;
+        }
+        .pc-toggle.on { background: #5b8def; }
+        .pc-toggle::after {
+            content: "";
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 22px;
+            height: 22px;
+            background: #fff;
+            border-radius: 11px;
+            transition: left 0.15s;
+        }
+        .pc-toggle.on::after { left: 22px; }
+        .pc-list {
+            background: var(--krevon-card-bg, #181818);
+            border: 1px solid var(--krevon-border, #2a2a2a);
+            border-radius: 10px;
+            margin-top: 16px;
+        }
+        .pc-status {
+            margin-top: 12px;
+            font-size: 13px;
+            color: var(--krevon-muted, #888);
+            min-height: 18px;
+        }
+        .pc-status.err { color: #e58a8a; }
+        .pc-status.ok { color: #8ae5a0; }
+        .pc-empty {
+            padding: 20px;
+            text-align: center;
+            color: var(--krevon-muted, #888);
+        }
+        .pc-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 14px;
+            align-items: center;
+        }
+        .pc-actions .pure-button { font-size: 13px; }
+    </style>
+</head>
+<body>
+    <div id="krevon-app-root"></div>
+
+    <script src="common.js?v=portal80"></script>
+    <script>
+    (async function () {
+        const content = `
+            <h1>Channel Visibility</h1>
+            <p style="color: var(--krevon-muted, #888); max-width: 640px;">
+                Hide individual channels from <strong>this</strong> player's guide and remote.
+                Use it when one box doesn't have the gear for a channel —
+                e.g. the Disc channel on a player without an attached optical drive.
+                The master and other players are unaffected; this list is
+                stored locally on this box only.
+            </p>
+            <div class="pc-actions">
+                <button type="button" class="pure-button" id="pc-refresh">Refresh</button>
+                <span class="pc-status" id="pc-status"></span>
+            </div>
+            <div class="pc-list" id="pc-list">
+                <div class="pc-empty">Loading channels…</div>
+            </div>
+        `;
+
+        if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+            document.body.innerHTML =
+                await window.krevonCommon.createPageLayout('Channel Visibility', content);
+        } else {
+            document.body.innerHTML = content;
+        }
+
+        const listEl = document.getElementById('pc-list');
+        const statusEl = document.getElementById('pc-status');
+        document.getElementById('pc-refresh').addEventListener('click', loadAll);
+
+        let disabledSet = new Set();
+        let saveDebounce = null;
+        let lockPin = '';   // channel-lock PIN entered this session
+
+        function setStatus(msg, kind) {
+            statusEl.textContent = msg || '';
+            statusEl.className = 'pc-status ' + (kind || '');
+        }
+
+        async function loadAll() {
+            setStatus('Loading…', '');
+            listEl.innerHTML = '<div class="pc-empty">Loading channels…</div>';
+
+            // Step 1: fetch the player's current hide list (same-origin).
+            try {
+                const r = await fetch('/player/disabled-channels',
+                                       { cache: 'no-store' });
+                if (r.ok) {
+                    const j = await r.json();
+                    disabledSet = new Set(j.disabled_channels || []);
+                } else {
+                    throw new Error(`HTTP ${r.status}`);
+                }
+            } catch (e) {
+                setStatus(`Could not reach this player at /player/disabled-channels (${e.message}). Are you visiting this page on the player you want to configure?`, 'err');
+                listEl.innerHTML = '<div class="pc-empty">Player API unreachable.</div>';
+                return;
+            }
+
+            // Step 1b: is this box's hide list PIN-protected? If so,
+            // prompt the operator before any edits are allowed. The
+            // PIN travels in a header on save; a kid poking the portal
+            // can't un-hide a channel an adult locked. (window.prompt
+            // is fine here — the portal is the laptop/operator
+            // surface; the on-TV section uses the remote PIN flow.)
+            try {
+                const sr = await fetch('/player/channel-lock/status',
+                                       { cache: 'no-store' });
+                if (sr.ok && (await sr.json()).pin_required) {
+                    lockPin = window.prompt(
+                        'This player’s channel visibility is PIN-protected.\nEnter the channel-lock PIN to make changes:') || '';
+                    if (!lockPin) {
+                        setStatus('Channel-lock PIN required to edit visibility on this box.', 'err');
+                        listEl.innerHTML = '<div class="pc-empty">Locked. Reload and enter the PIN to edit.</div>';
+                        return;
+                    }
+                }
+            } catch (_) { /* status endpoint absent on older players → treat as open */ }
+
+            // Step 2: discover the master URL via /system/sync-status,
+            // then fetch the channel catalog from master. The catalog
+            // doesn't live on the player, so we have to cross-origin
+            // out to master. The master serves CORS for portal pages.
+            let masterUrl = null;
+            try {
+                const r = await fetch('/system/sync-status', { cache: 'no-store' });
+                if (r.ok) {
+                    const j = await r.json();
+                    masterUrl = (j.master_url || '').replace(/\/$/, '');
+                }
+            } catch (_) { /* ignored */ }
+            if (!masterUrl) {
+                // Fall back to assuming we ARE the master (single-box
+                // standalone install, or master playing itself).
+                masterUrl = '';
+            }
+
+            let stations = [];
+            try {
+                const r = await fetch(`${masterUrl}/stations`, { cache: 'no-store' });
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                const j = await r.json();
+                stations = (j.stations || []);
+            } catch (e) {
+                setStatus(`Could not load channel list from master (${e.message}).`, 'err');
+                listEl.innerHTML = '<div class="pc-empty">Channel catalog unavailable.</div>';
+                return;
+            }
+
+            // Normalize + sort + drop adult-loop / hidden-by-master
+            // entries (those are master-side hides; this page is for
+            // the operator to add LOCAL hides on top).
+            const rows = [];
+            for (const s of stations) {
+                const conf = s.station_conf || s;
+                const ch = conf.channel_number;
+                if (typeof ch !== 'number' && typeof ch !== 'string') continue;
+                const chNum = parseInt(ch, 10);
+                if (isNaN(chNum)) continue;
+                if (conf.hidden) continue;
+                rows.push({
+                    ch: chNum,
+                    name: conf.network_name || `Channel ${chNum}`,
+                    type: (conf.network_type || '').toString(),
+                });
+            }
+            rows.sort((a, b) => a.ch - b.ch);
+
+            if (!rows.length) {
+                listEl.innerHTML = '<div class="pc-empty">No channels available.</div>';
+                setStatus('No channels.', '');
+                return;
+            }
+
+            listEl.innerHTML = rows.map(r => {
+                const on = !disabledSet.has(r.ch);  // toggle "on" = visible
+                return `
+                    <div class="pc-row">
+                        <span class="pc-ch">${r.ch}</span>
+                        <span class="pc-name">${escapeHtml(r.name)}</span>
+                        <span class="pc-type">${escapeHtml(r.type)}</span>
+                        <div class="pc-toggle${on ? ' on' : ''}"
+                             role="switch" aria-checked="${on}"
+                             title="${on ? 'Visible — click to hide on this box' : 'Hidden on this box — click to show'}"
+                             data-ch="${r.ch}"></div>
+                    </div>
+                `;
+            }).join('');
+            setStatus(`${rows.length} channel${rows.length === 1 ? '' : 's'}. ${disabledSet.size} hidden on this box.`, '');
+
+            listEl.querySelectorAll('.pc-toggle').forEach(el => {
+                el.addEventListener('click', () => {
+                    const ch = parseInt(el.getAttribute('data-ch'), 10);
+                    if (disabledSet.has(ch)) {
+                        disabledSet.delete(ch);
+                        el.classList.add('on');
+                        el.setAttribute('aria-checked', 'true');
+                    } else {
+                        disabledSet.add(ch);
+                        el.classList.remove('on');
+                        el.setAttribute('aria-checked', 'false');
+                    }
+                    setStatus(`${rows.length} channel${rows.length === 1 ? '' : 's'}. ${disabledSet.size} hidden on this box.`, '');
+                    scheduleSave();
+                });
+            });
+        }
+
+        function scheduleSave() {
+            if (saveDebounce) clearTimeout(saveDebounce);
+            saveDebounce = setTimeout(save, 250);
+        }
+
+        async function save(_retried) {
+            try {
+                const headers = { 'content-type': 'application/json' };
+                if (lockPin) headers['X-Krevon-Channel-Lock-Pin'] = lockPin;
+                const r = await fetch('/player/disabled-channels', {
+                    method: 'PUT',
+                    headers: headers,
+                    body: JSON.stringify({
+                        disabled_channels: Array.from(disabledSet).sort((a, b) => a - b),
+                    }),
+                });
+                if (r.status === 403) {
+                    // Wrong / missing PIN — re-prompt once and retry.
+                    if (!_retried) {
+                        lockPin = window.prompt('Incorrect channel-lock PIN. Try again:') || '';
+                        if (lockPin) return save(true);
+                    }
+                    setStatus('Channel-lock PIN incorrect — changes not saved.', 'err');
+                    return;
+                }
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                const j = await r.json();
+                disabledSet = new Set(j.disabled_channels || []);
+                setStatus(`Saved. ${disabledSet.size} hidden on this box.`, 'ok');
+            } catch (e) {
+                setStatus(`Save failed: ${e.message}`, 'err');
+            }
+        }
+
+        function escapeHtml(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        await loadAll();
+    })();
+    </script>
+</body>
+</html>

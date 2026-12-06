@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Edit Station - Krevon</title>
+    <script>window.Krevon_NAV = 'stations';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <link rel="stylesheet" href="/static/station_ui.css?v=portal38">
+    <style>
+        /* The theme caps .pure-g at 1000px; this page wants the room. */
+        .pure-g { max-width: 1600px !important; }
+
+        /* ---------- Page frame ---------- */
+        .sed-head {
+            display: flex; align-items: center; justify-content: space-between; gap: 1em;
+            margin-bottom: 1em;
+        }
+        .sed-head h1 { margin: 0; }
+        .sed-head p { margin: 0.5em 0 0; color: var(--p-text-muted); }
+        .sed-schedule-note {
+            margin-top: 1em; padding: 0.7em 1em; font-size: 0.92em; color: #c9d1d9;
+            background: rgba(124,156,255,0.08);
+            border: 1px solid var(--p-accent); border-radius: 4px;
+        }
+        .sed-schedule-note a { color: var(--p-accent); font-weight: 600; }
+        #station-form-root { margin-top: 1em; }
+        .sed-buttons { display: flex; gap: 0.5em; margin-top: 1em; }
+
+        /* Problems the save or load ran into. */
+        .sed-problems {
+            margin-top: 1em; padding: 1em; color: #faa;
+            background: #3a1a1a;
+            border: 1px solid #a33; border-left-width: 4px; border-radius: 4px;
+        }
+        .sed-problems[hidden] { display: none; }
+        .sed-problems h2 { margin: 0 0 0.5em; font-size: 1.1em; font-weight: 600; }
+        #save-problems :is(h2, li) { color: #faa; }
+        .sed-problems li { margin: 0.5em 0; }
+        .sed-problems ul { margin: 0; padding-left: 1em; list-style: none; }
+
+        /* ---------- Form-based editor (station_form.js) ---------- */
+        .sf-section {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            margin-bottom: 0.9em;
+            padding: 0;
+            overflow: hidden;
+        }
+        .sf-section > summary {
+            padding: 0.7em 1em;
+            cursor: pointer;
+            font-weight: 600;
+            color: var(--p-text);
+            font-size: 1em;
+            list-style: none;
+            background: var(--p-surface-2);
+            user-select: none;
+        }
+        .sf-section > summary::before {
+            content: '▶';
+            display: inline-block;
+            color: var(--p-text-muted);
+            margin-right: 0.6em;
+            transition: transform 0.15s ease;
+            font-size: 0.7em;
+        }
+        .sf-section[open] > summary::before { transform: rotate(90deg); }
+        .sf-section > summary::-webkit-details-marker { display: none; }
+        .sf-section .sf-section-body { padding: 0.9em 1.1em 1.1em; }
+        .sf-field { margin-bottom: 0.8em; }
+        .sf-field label {
+            display: block;
+            color: var(--p-text);
+            font-size: 0.88em;
+            margin-bottom: 0.3em;
+            font-weight: 500;
+        }
+        .sf-field input[type="text"], .sf-field input[type="number"],
+        .sf-field select, .sf-field textarea {
+            width: 100%;
+            background: var(--p-bg);
+            color: var(--p-text);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 0.45em 0.6em;
+            font-size: 0.95em;
+            font-family: inherit;
+            box-sizing: border-box;
+        }
+        .sf-field textarea { font-family: ui-monospace, monospace; min-height: 4em; resize: vertical; }
+        .sf-field-bool label {
+            display: flex;
+            align-items: center;
+            gap: 0.55em;
+            color: var(--p-text);
+            cursor: pointer;
+        }
+        /* Boolean rows are pill switches (pill toggles, never
+           checkboxes — 2026-10-02). The label stays full-strength; the
+           switch itself shows on/off. */
+        .sf-field-bool .sf-ios-label {
+            color: var(--p-text);
+            font-size: 1em;
+            white-space: normal;
+        }
+        .sf-help {
+            color: var(--p-text-muted);
+            font-size: 0.8em;
+            margin-top: 0.3em;
+            line-height: 1.4;
+        }
+        /* iOS/macOS-style switch, reusable inside the station form.
+           Same pattern as the PPV credits toggle — hidden checkbox,
+           visible track + sliding thumb, label text to the side. */
+        .sf-ios-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4em;
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+        }
+        .sf-ios-toggle input {
+            position: absolute;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .sf-ios-toggle .sf-ios-track {
+            position: relative;
+            display: inline-block;
+            width: 32px; height: 18px;
+            background: var(--p-surface-3, #2a3142);
+            border: 1px solid var(--p-border-strong);
+            border-radius: 999px;
+            transition: background 0.15s, border-color 0.15s;
+            flex-shrink: 0;
+        }
+        .sf-ios-toggle .sf-ios-track::after {
+            content: '';
+            position: absolute;
+            top: 1px; left: 1px;
+            width: 14px; height: 14px;
+            background: var(--p-text);
+            border-radius: 50%;
+            transition: transform 0.15s, background 0.15s;
+        }
+        .sf-ios-toggle input:checked + .sf-ios-track {
+            background: var(--p-accent);
+            border-color: var(--p-accent);
+        }
+        .sf-ios-toggle input:checked + .sf-ios-track::after {
+            transform: translateX(14px);
+            background: #fff;
+        }
+        .sf-ios-toggle input:focus-visible + .sf-ios-track {
+            box-shadow: 0 0 0 3px var(--p-accent-ring);
+        }
+        .sf-ios-label {
+            color: var(--p-text-muted);
+            font-size: 0.9em;
+        }
+        .sf-ios-toggle input:checked ~ .sf-ios-label {
+            color: var(--p-text);
+        }
+        .sf-help code {
+            background: var(--p-bg); padding: 1px 4px; border-radius: 2px; font-size: 0.92em;
+        }
+        .sf-grid-2 {
+            display: grid; grid-template-columns: 1fr 1fr; gap: 0 1em;
+        }
+        .sf-grid-3 {
+            display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 1em;
+        }
+        @media (max-width: 720px) {
+            .sf-grid-2, .sf-grid-3 { grid-template-columns: 1fr; }
+        }
+        /* When a checkbox row sits next to a text/number row in a
+           grid, the bool row is shorter (no header label above the
+           control) so its checkbox floats to the top and the sibling
+           input sits visually below the checkbox. Inserting an
+           invisible label-sized line above the bool row's content
+           pushes the checkbox down so it lines up with the sibling
+           input control. Grid-only — outside a grid, bool rows look
+           fine flush-top. */
+        .sf-grid-2 .sf-field-bool::before,
+        .sf-grid-3 .sf-field-bool::before {
+            content: "\00a0";
+            display: block;
+            color: transparent;
+            font-size: 0.88em;
+            margin-bottom: 0.3em;
+            line-height: 1.4;
+        }
+
+        /* Advanced: the raw JSON, behind a pill switch below the form. */
+        .sf-advanced-toggle {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 0.7em 1em; margin-bottom: 0.9em;
+            color: var(--p-text);
+        }
+        .sf-advanced-toggle .sf-ios-toggle { white-space: normal; gap: 0.6em; }
+        .sf-advanced-toggle .sf-ios-label { color: var(--p-text); font-size: 1em; }
+        .sf-advanced-toggle .sf-advanced-note { color: var(--p-text-muted); font-size: 0.85em; margin-left: 0.4em; }
+        #raw-json { display: none; height: 600px; border: 1px solid var(--p-border); border-radius: 4px; }
+        body.sf-advanced-open #raw-json { display: block; }
+        /* Tidying the JSON only matters while the raw JSON is open. */
+        #format-btn { display: none; }
+        body.sf-advanced-open #format-btn { display: inline-block; }
+
+        /* Directory picker modal (inline-defined by station_form.js) */
+        .sf-dir-modal-backdrop {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.65);
+            display: none; align-items: center; justify-content: center;
+            z-index: 1000;
+        }
+        .sf-dir-modal {
+            background: var(--p-popover); border: 1px solid var(--p-border); border-radius: 6px;
+            padding: 1.2em; min-width: 480px; max-width: 720px;
+            max-height: 80vh; display: flex; flex-direction: column;
+        }
+        .sf-dir-row {
+            display: flex; align-items: center; gap: 0.5em;
+            padding: 0.45em 0.6em; cursor: pointer; border-radius: 3px;
+            font-size: 0.92em;
+        }
+        .sf-dir-row:hover { background: var(--p-surface-2); }
+    </style>
+</head>
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+        // station_form.js carries the portal's asset version so a deploy
+        // that changes it is never served from a stale cache.
+        document.write('<scr' + 'ipt src="/static/station_form.js?v='
+            + (window.PORTAL_ASSET_VERSION || 'dev') + '"></scr' + 'ipt>');
+    </script>
+    <!-- Monaco editor 0.44.0, served by Krevon itself (JSON only; see
+         THIRD_PARTY_NOTICES.md). -->
+    <script src="/static/vendor/monaco-editor/vs/loader.js"></script>
+
+    <script>
+    // One station's settings. station_form.js draws the form into
+    // #station-form-root and is what people use; the raw JSON (Monaco,
+    // behind the Advanced switch) mirrors it both ways and is what gets
+    // saved.
+    //   station_editor.html?station=<name>   edit an existing station
+    //   station_editor.html?mode=create      a new one; stations.html leaves
+    //                                        the starting file in
+    //                                        sessionStorage 'newStationTemplate'
+    (function () {
+        const form = window.StationForm;
+        const api = window.krevonApi;
+        const STATIONS_PAGE = '/static/stations.html';
+        const LEAVE_WARNING = 'Leave without saving your changes?';
+
+        const page = {
+            name: null,        // the station's name as saved on the server
+            creating: false,   // true until a new station's first save
+            saved: '',         // the JSON text last loaded or saved
+            dirty: false,
+            saving: false,
+        };
+        let json = null;       // the Monaco editor
+        let quiet = false;     // set while this page writes into Monaco itself
+
+        const $ = id => document.getElementById(id);
+
+        // The JSON layout people see in the raw view: short flat objects
+        // ({"tags": "drama"}) and lists of plain values on one line,
+        // everything else one member per line.
+        function layoutJson(value, step = 4) {
+            const pad = level => ' '.repeat(step * level);
+            const flat = v => v === null || typeof v !== 'object';
+            const render = (v, level) => {
+                if (Array.isArray(v)) {
+                    if (!v.length) return '[]';
+                    if (v.every(flat)) return `[${v.map(x => render(x, level)).join(', ')}]`;
+                    return `[\n${v.map(x => pad(level + 1) + render(x, level + 1)).join(',\n')}\n${pad(level)}]`;
+                }
+                if (v && typeof v === 'object') {
+                    const keys = Object.keys(v);
+                    if (!keys.length) return '{}';
+                    const member = (k, lvl) => `${JSON.stringify(k)}: ${render(v[k], lvl)}`;
+                    if (keys.length <= 3 && keys.every(k => flat(v[k]))) {
+                        return `{${keys.map(k => member(k, level)).join(', ')}}`;
+                    }
+                    return `{\n${keys.map(k => pad(level + 1) + member(k, level + 1)).join(',\n')}\n${pad(level)}}`;
+                }
+                return v === null || typeof v === 'boolean' || typeof v === 'number' ? String(v) : JSON.stringify(v);
+            };
+            return render(value, 0);
+        }
+
+        function refreshSaveButton() {
+            const button = $('save-btn');
+            button.disabled = !page.dirty;
+            button.textContent = page.dirty ? 'Save *' : 'Save';
+        }
+
+        function markDirty(dirty) {
+            page.dirty = dirty;
+            refreshSaveButton();
+        }
+
+        function showProblems(lines) {
+            $('save-problem-list').innerHTML = [].concat(lines)
+                .map(line => `<li>${escapeHtml(line)}</li>`).join('');
+            $('save-problems').hidden = false;
+        }
+
+        // Writes text into Monaco without bouncing it back into the form.
+        function putJson(text) {
+            quiet = true;
+            try { json.setValue(text); } finally { quiet = false; }
+        }
+
+        function showTitle(title, subtitle) {
+            $('station-title').textContent = title;
+            $('station-subtitle').textContent = subtitle;
+        }
+
+        function setAddress(name) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('mode');
+            url.searchParams.set('station', name);
+            window.history.replaceState({}, '', url);
+        }
+
+        function pageHtml() {
+            return `
+                <div class="sed-head">
+                    <div>
+                        <h1 id="station-title"></h1>
+                        <p id="station-subtitle"></p>
+                    </div>
+                    <a href="${STATIONS_PAGE}" class="p-btn p-btn-outline">← Back to Stations</a>
+                </div>
+
+                <div id="schedule-pointer" class="sed-schedule-note" style="display:none;">
+                    <strong>Looking for the weekly slot grid?</strong>
+                    Edit this station's schedule on the
+                    <a id="schedule-page-link" href="/static/schedule.html">Schedule page →</a>
+                </div>
+
+                <div id="station-form-root"></div>
+
+                <!-- Everything, including keys the form leaves out
+                     (slot_overrides, tag_overrides, day_templates, path
+                     overrides), as JSON. -->
+                <div class="sf-advanced-toggle">
+                    <label class="sf-ios-toggle">
+                        <input type="checkbox" id="advanced-toggle">
+                        <span class="sf-ios-track"></span>
+                        <span class="sf-ios-label"><strong>Advanced (raw JSON)</strong><span class="sf-advanced-note">— direct access to every field, including long-tail config the form doesn't cover. Edits here sync back to the form.</span></span>
+                    </label>
+                </div>
+
+                <div id="raw-json"></div>
+
+                <div id="save-problems" class="sed-problems" role="alert" hidden>
+                    <h2>Not saved</h2>
+                    <ul id="save-problem-list"></ul>
+                </div>
+
+                <div class="sed-buttons">
+                    <button type="button" id="save-btn" class="p-btn p-btn-primary" data-act="save">Save</button>
+                    <button type="button" class="p-btn p-btn-outline" data-act="cancel">Cancel</button>
+                    <button type="button" id="format-btn" class="p-btn p-btn-outline" data-act="tidy">Format JSON</button>
+                </div>`;
+        }
+
+        // Monaco and its worker are files on this server; the worker
+        // finds the JSON language worker next to itself.
+        function startJsonEditor() {
+            const monacoBase = '/static/vendor/monaco-editor';
+            window.MonacoEnvironment = {
+                getWorkerUrl: () => monacoBase + '/vs/base/worker/workerMain.js',
+            };
+            require.config({ paths: { vs: monacoBase + '/vs' } });
+            return new Promise(resolve => require(['vs/editor/editor.main'], () => {
+                monaco.editor.defineTheme('krevon-json', {
+                    base: 'vs-dark', inherit: true, rules: [],
+                    colors: {
+                        'editor.background': '#0b1220', 'editor.foreground': '#eef2f8',
+                        'editorLineNumber.foreground': '#5d6678', 'editorLineNumber.activeForeground': '#79b8ff',
+                        'editor.selectionBackground': '#3ea6ff40', 'editor.inactiveSelectionBackground': '#3ea6ff20',
+                    },
+                });
+                json = monaco.editor.create($('raw-json'), {
+                    value: '// loading', language: 'json', theme: 'krevon-json',
+                    automaticLayout: true, lineNumbers: 'on', minimap: { enabled: true },
+                    tabSize: 2, insertSpaces: true, scrollBeyondLastLine: false,
+                    formatOnType: false, formatOnPaste: false,
+                });
+                // Typing in the raw JSON: dirty against the last save, and
+                // the form follows whenever the text parses.
+                json.onDidChangeModelContent(() => {
+                    markDirty(json.getValue() !== page.saved);
+                    if (quiet) return;
+                    let parsed;
+                    try { parsed = JSON.parse(json.getValue()); } catch (_) { return; }
+                    form.setConfig(parsed);
+                });
+                resolve();
+            }));
+        }
+
+        // Shows a station file in the form and the raw JSON. `saved` is
+        // the text a clean page compares against ('' for a new station).
+        function show(stationFile, isNew) {
+            quiet = true;
+            try {
+                form.render(stationFile);
+                const text = layoutJson(stationFile);
+                page.saved = isNew ? '' : text;
+                json.setValue(text);
+            } finally { quiet = false; }
+            markDirty(isNew);
+        }
+
+        async function openStation() {
+            try {
+                const data = await api.get(`stations/${encodeURIComponent(page.name)}`);
+                show(data.station_config, false);
+                // The weekly grid exists for standard stations only.
+                const conf = (data.station_config && data.station_config.station_conf) || {};
+                if ((conf.network_type || 'standard') === 'standard') {
+                    $('schedule-page-link').href = `/static/schedule.html?station=${encodeURIComponent(page.name)}`;
+                    $('schedule-pointer').style.display = '';
+                }
+            } catch (err) {
+                showProblems(`Could not load this station: ${err.message || 'Unknown error'}`);
+            }
+        }
+
+        function openNewStation() {
+            try {
+                const text = sessionStorage.getItem('newStationTemplate');
+                if (!text) throw new Error('nothing to start from — use New Station on the Stations page');
+                sessionStorage.removeItem('newStationTemplate');
+                show(JSON.parse(text), true);
+            } catch (err) {
+                showProblems(`Could not open the new station: ${err.message || 'Unknown error'}`);
+                setTimeout(() => { window.location.href = STATIONS_PAGE; }, 2000);
+            }
+        }
+
+        // What must hold before anything is sent; the server checks the
+        // rest against the station schema.
+        function firstProblem(file) {
+            if (!file.station_conf) return 'The settings must sit inside a "station_conf" object.';
+            if (!file.station_conf.network_name) return 'The station needs a name (network_name).';
+            if (file.station_conf.channel_number === undefined) return 'The station needs a channel number (channel_number).';
+            return null;
+        }
+
+        async function save() {
+            if (page.saving) return;   // Enter held down or a double click: one save at a time
+            $('save-problems').hidden = true;
+            let file;
+            try {
+                file = JSON.parse(json.getValue());
+            } catch (e) {
+                return showProblems(`The JSON does not parse: ${e.message}`);
+            }
+            const problem = firstProblem(file);
+            if (problem) return showProblems(problem);
+
+            const button = $('save-btn');
+            page.saving = true;
+            button.disabled = true;
+            button.textContent = 'Saving…';
+            try {
+                const newName = file.station_conf.network_name;
+                const wasNew = page.creating;
+                const result = wasNew
+                    ? await api.post('stations', file)
+                    : await api.put(`stations/${encodeURIComponent(page.name)}`, file);
+                if (wasNew) {
+                    // From here on the page edits the station it just made.
+                    page.creating = false;
+                    $('station-title').textContent = 'Station Settings';
+                }
+                if (wasNew || newName !== page.name) {
+                    page.name = newName;
+                    setAddress(newName);
+                    $('station-subtitle').textContent = newName;
+                }
+                page.saved = json.getValue();
+                page.dirty = false;
+                window.krevonToast('Configuration saved.', 'success');
+                // Saved, with notes worth reading (e.g. a folder outside the libraries).
+                if (result && Array.isArray(result.warnings) && result.warnings.length) {
+                    alert('Saved with warnings:\n\n• ' + result.warnings.join('\n\n• '));
+                }
+            } catch (err) {
+                showProblems(err.detail || err.message || 'The server did not accept the save.');
+                monaco.editor.setModelMarkers(json.getModel(), 'validation', []);
+            } finally {
+                page.saving = false;
+                refreshSaveButton();
+            }
+        }
+
+        function tidy() {
+            try {
+                const text = layoutJson(JSON.parse(json.getValue()));
+                json.setValue(text);
+                markDirty(text !== page.saved);
+            } catch (e) {
+                showProblems(`Only JSON that parses can be formatted: ${e.message}`);
+            }
+        }
+
+        function leave() {
+            if (page.dirty && !confirm(LEAVE_WARNING)) return;
+            window.location.href = STATIONS_PAGE;
+        }
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const address = new URL(window.location.href).searchParams;
+            page.creating = address.get('mode') === 'create';
+            page.name = address.get('station');
+            if (!page.name && !page.creating) {
+                alert('Open a station from the Stations page.');   // opened without ?station= or ?mode=create
+                window.location.href = STATIONS_PAGE;
+                return;
+            }
+            window.krevonCommon.initTheme();
+
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('', pageHtml());
+            if (page.creating) showTitle('New Station', 'Set up your new channel');
+            else showTitle('Station Settings', page.name);
+
+            await startJsonEditor();
+
+            $('advanced-toggle').addEventListener('change', e => {
+                document.body.classList.toggle('sf-advanced-open', e.target.checked);
+                if (e.target.checked) setTimeout(() => json.layout(), 0);
+            });
+            document.body.addEventListener('click', e => {
+                const act = e.target.closest('[data-act]');
+                if (!act) return;
+                if (act.dataset.act === 'save') save();
+                else if (act.dataset.act === 'cancel') leave();
+                else if (act.dataset.act === 'tidy') tidy();
+            });
+
+            // Form edits land in the raw JSON too, which is what Save sends.
+            form._mirrorToMonaco = () => {
+                const file = form.getConfig();
+                if (!json || !file) return;
+                const text = layoutJson(file);
+                if (json.getValue() !== text) putJson(text);
+                markDirty(true);
+            };
+            form.onDirtyChange(dirty => { if (dirty) markDirty(true); });
+
+            if (page.creating) openNewStation();
+            else await openStation();
+        });
+
+        window.addEventListener('beforeunload', e => {
+            if (!page.dirty) return;
+            e.preventDefault();
+            e.returnValue = LEAVE_WARNING;
+        });
+    })();
+    </script>
+</body>
+</html>

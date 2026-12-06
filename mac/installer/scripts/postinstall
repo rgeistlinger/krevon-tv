@@ -1,0 +1,47 @@
+#!/bin/bash
+# Post-install script for KrevonPlayer.pkg.
+#
+# Runs as root immediately after the app payload is laid down. One job:
+# hand the app bundle to the person who is logged in, so later updates
+# need no password.
+#
+# We DON'T register Login Items here — that has to come from the
+# user's session via SMAppService. The app's settings handle that.
+#
+# We DON'T launch the app either. The standard macOS .pkg experience
+# does not auto-launch what it installed, and on a TV that is already
+# running the player an `open` would steal the window and interrupt
+# the channel (2026-05-14). The user opens it from /Applications.
+
+set -e
+
+# pkgbuild's $2 (install destination) reliably comes through as "/"
+# on macOS even though the payload places the .app in /Applications,
+# so "$2/KrevonPlayer.app" would resolve to "//KrevonPlayer.app". The
+# right answer is to NOT trust $2 and name the one place the app goes.
+APP_PATH="/Applications/KrevonPlayer.app"
+
+# macOS pkg installers run as root, so the logged-in user has to be
+# looked up. `stat` on /dev/console is the canonical way — that's the
+# human currently logged in to the Mac (the one who opened the
+# installer).
+GUI_USER=$(stat -f '%Su' /dev/console)
+
+echo "[postinstall] gui user=$GUI_USER"
+echo "[postinstall] app path=$APP_PATH"
+
+# Passwordless self-update: Sparkle ships .app-zip updates and
+# replaces the bundle in place. macOS only allows that without an
+# admin prompt if the LOGIN USER owns the bundle. The .pkg installs
+# to /Applications as root, so chown the whole bundle to that user
+# here (this is the one-time, password-authorized install — every
+# subsequent update is then silent).
+if [ -d "$APP_PATH" ]; then
+    chown -R "$GUI_USER" "$APP_PATH" \
+        && echo "[postinstall] chowned $APP_PATH to $GUI_USER (enables passwordless Sparkle updates)" \
+        || echo "[postinstall] WARN: chown of $APP_PATH failed — Sparkle updates may prompt for a password"
+fi
+
+echo "[postinstall] done"
+
+exit 0

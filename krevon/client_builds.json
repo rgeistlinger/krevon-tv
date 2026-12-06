@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "mac": {
+    "version": "1.2.1",
+    "build": 10201,
+    "manifest_sha256": "b5a610e42a942a667bc3414cbb0292dfccc55da83bcc18c377258604f6f0c22e"
+  },
+  "windows": {
+    "version": "1.0.0",
+    "number": 2091,
+    "manifest_sha256": "0b07154cdad3d53cf4d1b28e86a3ec64ea89a0851a8f5931620339034f7295c0"
+  }
+}

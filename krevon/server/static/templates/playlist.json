@@ -1,0 +1,13 @@
+{
+  "station_conf": {
+    "network_name": "New Playlist Channel",
+    "channel_number": 50,
+    "network_type": "playlist",
+    "playlist_dir": "",
+    "playlist_bumps_enabled": false,
+    "playlist_bump_cadence_minutes": 30,
+    "bump_dir": "",
+    "guide_description": "Shuffle channel — varied content from a single folder, plays equally over time.",
+    "schedule_increment": 60
+  }
+}

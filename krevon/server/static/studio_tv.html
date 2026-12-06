@@ -1,0 +1,2863 @@
+<!DOCTYPE html>
+<!--
+  STUDIO — ON-TV station manager (channel 99). 10-foot, d-pad, PIN-gated.
+  Tier 1 + scheduling parity (backlog/programming_rules_and_studio.md,
+  2026-09-25 night: "the whole list tonight"):
+
+    * browse stations, rule lineups as poster tiles
+    * pause/resume, restart, CHANGE TIME, CHANGE DAYS, REMOVE
+    * ADD A SHOW — poster wall -> days -> time -> duration -> order
+    * TONIGHT — the actual generated schedule from now forward
+    * HOURS — see + set/clear off-air ranges (sign-off video optional)
+    * rebuild with live progress
+
+  The couch face of the SAME rules engine the portal's Lineup page
+  drives — every action calls the portal's own functions via /studio/*.
+
+  Visual language: the house web-channel look (music/music.html,
+  games_tv_browse.html) — navy #0b1220, accent #79b8ff, vh-scaled 16:9
+  stage, KREVON wordmark header, fade-in-from-black loader.
+
+  Focus movement toggles a .focus class on existing DOM; the page is
+  only re-rendered on screen/step/data changes. (The first cut
+  repainted everything per keypress under a scale() transform —
+  WKWebView left highlight artifacts on the tiles.)
+
+  Auth: 4-digit Studio PIN (/studio/status -> setup or unlock ->
+  short-lived token on every call). The Mac player's native gate
+  passes ?token= and skips the in-page pad.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Studio — Krevon</title>
+<link rel="stylesheet" href="/static/web_channel_loader.css">
+<link rel="stylesheet" href="/static/fonts/inter.css">
+<script>window.krevonAwaitPageReady = true;</script>
+<script defer src="/static/web_channel_loader.js"></script>
+<style>
+:root{
+  --bg:#0b1220;--panel:#0f1828;--panel2:#1a2238;
+  --txt:#e6edf3;--dim:#8b949e;--faint:#5e6372;
+  --accent:#79b8ff;--accent-hi:#9fcaff;--accent-fg:#061122;
+  --accent-soft:rgba(121,184,255,0.14);--ring:rgba(121,184,255,0.55);
+  --warn:#ff9357;--danger:#ff7b72;
+  --border:rgba(255,255,255,0.10);--border-strong:rgba(255,255,255,0.20);
+  --font:'Inter',ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--txt);font-family:var(--font);
+  font-size:2.037vh;line-height:1.45;overflow:hidden;-webkit-font-smoothing:antialiased}
+/* Full screen height on any screen shape. max-width keeps a 16:9 box (centred)
+     on screens wider than that; there was a max-height too, which made it 16:9 on
+     4:3 and 16:10 screens as well: a band under it, the content (sized in vh)
+     overflowing it (4:3 test, 2026-12-04). */
+  #stage{position:relative;width:100vw;height:100vh;
+  max-width:calc(177.78vh);margin:auto;
+  display:flex;flex-direction:column;
+  background:radial-gradient(111.111vh 55.556vh at 80% -10%,rgba(121,184,255,0.10),transparent 60%),var(--bg)}
+header{display:flex;flex-direction:column;gap:1.296vh;padding:2.222vh 5.556vh 1.667vh;flex:0 0 auto}
+.hdr-top{display:flex;align-items:flex-start;justify-content:space-between;gap:2.778vh}
+#navtip{color:var(--faint);font-size:1.667vh;text-align:right;
+  max-width:51.852vh;line-height:1.35;pointer-events:none;padding-top:0.556vh}
+.logo{font-weight:800;font-size:3.519vh;letter-spacing:0.028vh;line-height:1}
+.logo .k{color:var(--accent)}
+.logo .sub{color:var(--dim);font-weight:600;font-size:2.778vh;margin-left:0.926vh}
+.hdr-sub{display:flex;align-items:center;gap:2.593vh;padding-top:1.111vh;border-top:0.093vh solid var(--border)}
+.crumbs{color:var(--dim);font-size:2.037vh}.crumbs b{color:var(--txt)}
+.hdr-right{margin-left:auto;display:flex;align-items:center;gap:1.667vh}
+.clock{color:var(--dim);font-size:2.407vh;
+  background:var(--accent-soft);padding:0.741vh 2.037vh;border-radius:92.5vh}
+main{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 5.556vh 2.593vh;
+  scroll-padding-bottom:2.222vh;scrollbar-width:none;-ms-overflow-style:none}
+main::-webkit-scrollbar{display:none;width:0;height:0}
+/* ---- PIN screen (fallback for players without the native gate) ---- */
+.pinwrap{display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-height:100%;gap:2.037vh;padding:2vh 0;text-align:center}
+.pintitle{font-size:3.704vh;font-weight:800;letter-spacing:0.019vh}
+.pinsub{font-size:2.037vh;color:var(--dim);max-width:75vh;line-height:1.5}
+.pindots{display:flex;gap:2.222vh;margin:0.556vh 0}
+.pindot{width:2.407vh;height:2.407vh;border-radius:50%;border:0.278vh solid var(--border-strong)}
+.pindot.on{background:var(--accent);border-color:var(--accent)}
+.pad{display:grid;grid-template-columns:repeat(3,10.185vh);gap:1.296vh}
+.key{height:8.148vh;display:flex;align-items:center;justify-content:center;
+  background:var(--panel2);border:0.278vh solid transparent;border-radius:1.111vh;
+  font-size:2.963vh;font-weight:600;color:var(--txt)}
+.key.focus{border-color:var(--accent);box-shadow:0 0 0 0.463vh var(--ring)}
+.key.go{background:var(--accent);color:var(--accent-fg);font-weight:800;font-size:2.407vh}
+.key.go.focus{border-color:var(--accent-hi)}
+.pinerr{color:var(--danger);font-size:2.037vh;min-height:2.778vh}
+/* ---- HOME: station cards ---- */
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2.778vh;padding-top:0.741vh}
+.scard{position:relative;background:var(--panel);border-radius:1.204vh;padding:2vh 2.2vh;min-height:15vh;
+  display:flex;flex-direction:column;gap:0.741vh;min-width:0;overflow:hidden;
+  border:0.278vh solid transparent;transition:.12s}
+.scard.focus{border-color:var(--accent);background:var(--panel2);
+  transform:translateY(-0.278vh);
+  box-shadow:0 0 0 0.556vh var(--ring),0 1.296vh 3.333vh rgba(0,0,0,.5)}
+.sch{font-family:ui-monospace,Menlo,monospace;font-size:1.759vh;color:var(--accent);letter-spacing:.12em}
+.snm{font-size:2.593vh;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sinfo{font-size:1.852vh;color:var(--dim);margin-top:auto}
+.spause{color:var(--warn)}
+/* ---- STATION: rule tiles ---- */
+.strip{display:flex;align-items:center;gap:1.667vh;margin:0.741vh 0 2.407vh;min-width:0}
+.stname{font-size:4.259vh;font-weight:800;letter-spacing:0.019vh;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-right:.9vh}
+.btn{background:var(--panel2);color:var(--txt);font-weight:700;font-size:2.037vh;
+  border:0.278vh solid var(--border-strong);border-radius:92.5vh;
+  padding:1.204vh 2.593vh;white-space:nowrap;flex:0 0 auto}
+.btn.focus{border-color:var(--accent);box-shadow:0 0 0 0.556vh var(--ring)}
+.prog{font-size:2.037vh;color:var(--accent);white-space:nowrap}
+.tiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2vh}
+.tile{position:relative;border-radius:1.204vh;overflow:hidden;
+  background:var(--panel) center top/cover;min-height:30vh;
+  display:flex;flex-direction:column;justify-content:flex-end;
+  border:0.278vh solid var(--border);transition:.12s}
+.tile.focus{border-color:var(--accent);transform:translateY(-0.278vh);
+  box-shadow:0 0 0 0.556vh var(--ring),0 1.296vh 3.333vh rgba(0,0,0,.5);z-index:2}
+.tile .shade{position:absolute;inset:0;
+  background:linear-gradient(8deg,rgba(6,10,19,.99) 30%,rgba(6,10,19,.55) 58%,rgba(6,10,19,.05))}
+.tile .body{position:relative;padding:1.2vh 1.4vh 1.4vh}
+.tile .kick{font-family:ui-monospace,Menlo,monospace;font-size:1.35vh;font-weight:700;
+  letter-spacing:.08em;text-transform:uppercase;color:var(--accent-hi);
+  text-shadow:0 .1vh .6vh rgba(0,0,0,.9)}
+.tile .ttl{font-weight:800;color:#fff;font-size:1.95vh;line-height:1.15;margin-top:.3vh;
+  text-shadow:0 .1vh .8vh rgba(0,0,0,.7);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tile .sub{font-size:1.5vh;color:#c9d4e4;margin-top:.4vh;line-height:1.35;
+  text-shadow:0 .1vh .5vh rgba(0,0,0,.85);min-height:4vh}
+.tile.paused{filter:grayscale(.85) brightness(.75)}
+.tile .pchip{position:absolute;top:1vh;right:1vh;z-index:1;
+  font-size:1.25vh;font-weight:800;letter-spacing:.1em;
+  background:rgba(6,10,19,.8);border:0.093vh solid var(--warn);color:var(--warn);
+  padding:.5vh 1vh;border-radius:.7vh}
+.tile .xchip{position:absolute;top:1vh;left:1vh;z-index:1;
+  font-size:1.25vh;font-weight:800;letter-spacing:.08em;
+  background:rgba(6,10,19,.8);border:0.093vh solid var(--accent);color:var(--accent-hi);
+  padding:.5vh 1vh;border-radius:.7vh}
+.scard .slogo{position:absolute;top:1.2vh;right:1.4vh;height:4.5vh;max-width:9vh;
+  object-fit:contain;opacity:.95;filter:drop-shadow(0 .2vh .6vh rgba(0,0,0,.6))}
+.wtile .onst{position:absolute;top:.8vh;left:.8vh;z-index:1;
+  font-size:1.02vh;font-weight:800;letter-spacing:.1em;
+  background:rgba(6,10,19,.85);border:0.093vh solid var(--accent);color:var(--accent-hi);
+  padding:.35vh .7vh;border-radius:.6vh}
+/* ---- lite mode (QtWebEngine players): no animated repaints ---- */
+.lite *{transition:none!important;animation:none!important}
+.lite .tile.focus,.lite .scard.focus{transform:none;
+  box-shadow:0 0 0 0.556vh var(--ring)}
+/* ---- wizard (add-a-show / edit / hours) ---- */
+.wizhead{margin:0.741vh 0 2.407vh}
+.wiztitle{font-size:3.704vh;font-weight:800;letter-spacing:0.019vh}
+.wizsub{color:var(--dim);font-size:2.037vh;margin-top:.4vh}
+.wall{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1.6vh}
+.wtile{position:relative;border-radius:1.111vh;overflow:hidden;
+  background:var(--panel) center top/cover;min-height:24vh;
+  display:flex;flex-direction:column;justify-content:flex-end;
+  border:0.278vh solid var(--border);transition:.12s}
+.wtile.focus{border-color:var(--accent);transform:translateY(-0.278vh);
+  box-shadow:0 0 0 0.556vh var(--ring),0 1.296vh 3.333vh rgba(0,0,0,.5);z-index:2}
+.wtile .shade{position:absolute;inset:0;
+  background:linear-gradient(8deg,rgba(6,10,19,.95) 18%,rgba(6,10,19,.35) 45%,rgba(6,10,19,.03))}
+.wtile .ttl{position:relative;padding:1vh 1.1vh 1.1vh;font-weight:700;font-size:1.667vh;
+  line-height:1.2;color:#fff;text-shadow:0 .1vh .6vh rgba(0,0,0,.8);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* show/tag SEARCH: mini keyboard rail + live-filtered results */
+.srchwrap{display:flex;gap:2.8vh;align-items:flex-start}
+.srail{flex:0 0 30vh}
+.sq{background:var(--bg);border:0.185vh solid var(--border-strong);
+  border-radius:.9vh;padding:1vh 1.4vh;min-height:4.8vh;font-size:2.4vh;
+  font-weight:700;margin-bottom:1.2vh;word-break:break-all}
+.skb{display:grid;grid-template-columns:repeat(6,1fr);gap:.8vh}
+.skbk{height:4.6vh;display:flex;align-items:center;justify-content:center;
+  background:var(--panel2);border:.278vh solid transparent;border-radius:.9vh;
+  font-size:2vh;color:var(--txt)}
+.skbk.focus{border-color:var(--accent);box-shadow:0 0 0 .463vh var(--ring)}
+.skbk.wide{grid-column:span 3;font-size:1.7vh}
+.scnt{color:var(--dim);font-size:1.7vh;margin-top:1.2vh}
+.sres{flex:1;min-width:0}
+.sres .wall{grid-template-columns:repeat(5,minmax(0,1fr))}
+.sres .tagsgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.optlist{display:flex;flex-direction:column;gap:.9vh;max-width:70vh;margin:0 auto}
+.opt{padding:1.667vh 2.222vh;border-radius:1.111vh;background:var(--panel);
+  border:0.278vh solid transparent;font-size:2.222vh}
+.opt .om{color:var(--dim);font-size:1.759vh;margin-top:.3vh}
+.opt.focus{border-color:var(--accent);background:var(--panel2);
+  box-shadow:0 0 0 0.463vh var(--ring)}
+.opt.on{color:var(--accent-hi)}
+.opt.go{background:var(--accent-soft);font-weight:700}
+.opt.danger{color:var(--danger)}
+.tgrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1.1vh;max-width:120vh}
+.chip{padding:1.4vh 0;text-align:center;border-radius:1.111vh;background:var(--panel);
+  border:0.278vh solid transparent;font-size:1.944vh}
+.chip.focus{border-color:var(--accent);background:var(--panel2);
+  box-shadow:0 0 0 0.463vh var(--ring)}
+.tagsgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1.1vh}
+.tcell{padding:1.3vh 1.6vh;border-radius:1.111vh;background:var(--panel);
+  border:0.278vh solid transparent;font-size:1.944vh;font-weight:600;
+  min-width:0;overflow:hidden}
+.tcell .om{color:var(--dim);font-size:1.574vh;font-weight:400;margin-top:.2vh}
+.tcell.focus{border-color:var(--accent);background:var(--panel2);
+  box-shadow:0 0 0 0.463vh var(--ring)}
+.wtile.tagentry{background:var(--accent-soft);border-color:var(--border-strong);
+  align-items:center;justify-content:center}
+.wtile.tagentry .tel{font-weight:800;font-size:2.037vh;color:var(--accent-hi);
+  text-align:center;line-height:1.4;padding:1vh}
+.cal{max-width:80vh;margin:0 auto}
+.calhead{text-align:center;font-size:2.778vh;font-weight:800;margin-bottom:1.6vh}
+.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:.9vh}
+.calwd{text-align:center;color:var(--faint);font-size:1.574vh;
+  text-transform:uppercase;letter-spacing:.08em;padding-bottom:.4vh}
+.calcell{height:6.5vh;display:flex;align-items:center;justify-content:center;
+  border-radius:1.111vh;background:var(--panel);font-size:2.13vh;
+  border:0.278vh solid transparent}
+.calcell.focus{border-color:var(--accent);background:var(--panel2);
+  box-shadow:0 0 0 0.463vh var(--ring)}
+.calblank{height:6.5vh}
+.scard.newcard{background:var(--accent-soft);border-color:var(--border-strong);
+  align-items:center;justify-content:center;text-align:center}
+.scard.newcard .nel{font-weight:800;font-size:2.222vh;color:var(--accent-hi)}
+.oskfield{max-width:90vh;margin:0 auto 2.2vh;background:var(--bg);
+  border:0.185vh solid var(--border-strong);border-radius:0.926vh;
+  padding:1.481vh 1.852vh;min-height:6vh;font-size:2.963vh;font-weight:700;
+  word-break:break-all}
+.oskfield .cur{color:var(--accent);animation:oskblink 1s step-end infinite}
+@keyframes oskblink{50%{opacity:0}}
+.osk2{display:flex;flex-direction:column;gap:1vh;align-items:center}
+.osk2row{display:flex;gap:1vh;justify-content:center}
+.osk2row.r-asdf{padding-left:3.5vh}
+.oskkey{width:6.2vh;height:6.2vh;display:flex;align-items:center;justify-content:center;
+  background:var(--panel2);border:0.278vh solid transparent;border-radius:1.111vh;
+  font-size:2.4vh;color:var(--txt)}
+.oskkey.focus{border-color:var(--accent);box-shadow:0 0 0 0.463vh var(--ring)}
+.oskkey.k-wide{width:10.5vh;font-size:1.9vh;font-weight:700}
+.oskkey.k-act{width:14vh;font-size:1.9vh;font-weight:700}
+.oskkey.k-space{width:32vh;font-size:1.8vh}
+.oskkey.go{background:var(--accent);color:var(--accent-fg);font-weight:800}
+.oskkey.go.focus{border-color:var(--accent-hi)}
+.oskkey.on{background:var(--accent);color:var(--accent-fg);font-weight:800}
+.numwrap{display:flex;flex-direction:column;align-items:center;gap:1.6vh;padding-top:3vh}
+.bignum{font-size:11vh;font-weight:800;line-height:1;
+  font-family:ui-monospace,Menlo,monospace;color:var(--accent-hi)}
+.numsub{color:var(--dim);font-size:2.037vh}
+/* ---- week grid: TV-guide blocks, labels stick while scrolling ---- */
+.ggrid{display:grid;grid-template-columns:9vh repeat(7,minmax(0,1fr));
+  grid-auto-rows:2.9vh;gap:.35vh;padding-bottom:2vh;position:relative}
+/* minmax(0,1fr): a 1fr track's auto-minimum lets long names widen
+   their column — pinning min to 0 keeps all seven days equal and
+   the chip's ellipsis clips the text to whatever fits */
+.gh{color:var(--txt);font-size:1.852vh;text-align:center;padding:.3vh 0;
+  font-weight:800;text-transform:uppercase;letter-spacing:.08em;
+  position:sticky;top:0;z-index:5}
+.ghbar{grid-column:1/-1;grid-row:1;position:sticky;top:0;z-index:4;
+  background:var(--bg);box-shadow:0 .5vh 1vh rgba(11,18,32,.9)}
+.gtm{grid-column:1;color:var(--faint);font-size:1.6vh;text-align:right;
+  padding-right:.9vh;font-family:ui-monospace,Menlo,monospace;
+  line-height:2.9vh}
+.gc{border-radius:.5vh;padding:0 .7vh;font-size:1.9vh;font-weight:800;min-width:0;
+  color:#fff;text-shadow:0 .15vh .55vh rgba(0,0,0,.85),0 0 .25vh rgba(0,0,0,.9);
+  line-height:2.9vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc.fillk{opacity:.62}
+.gc.off{background:#241d2c;color:#b9aecf;font-weight:600}
+.gc.offi{background:#141822;color:#4d5668;font-weight:600}
+.opt.dimrow{opacity:.55}
+#gcur{border:.35vh solid #fff;border-radius:.6vh;
+  box-shadow:0 0 0 .45vh var(--ring);z-index:3;pointer-events:none}
+/* ---- tonight ---- */
+.lrows{display:flex;flex-direction:column;gap:.9vh;max-width:110vh}
+.lrow{display:flex;align-items:center;gap:2.222vh;padding:1.481vh 2.037vh;
+  border-radius:1.111vh;background:var(--panel);border:0.278vh solid transparent}
+.lrow.focus{border-color:var(--accent);background:var(--panel2);
+  box-shadow:0 0 0 0.463vh var(--ring)}
+.lrow.now{border-color:rgba(121,184,255,.45)}
+.lrow .lt{flex:0 0 14vh;color:var(--dim);font-size:1.944vh;
+  font-family:ui-monospace,Menlo,monospace}
+.lrow .lttl{font-weight:700;font-size:2.222vh}
+.lrow .lsub{color:var(--dim);font-size:1.759vh}
+.lchip{margin-left:auto;flex:0 0 auto;font-size:1.35vh;font-weight:800;letter-spacing:.1em;
+  color:var(--accent);background:var(--accent-soft);padding:.5vh 1.2vh;border-radius:.7vh}
+.empty{color:var(--dim);font-size:2.222vh;padding:2vh 0}
+/* ---- action sheet overlay ---- */
+.ov{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  background:rgba(4,9,18,0.8);z-index:50}
+.sheet{background:var(--panel);border:0.093vh solid var(--border-strong);
+  border-radius:1.667vh;padding:3.148vh 3.519vh;min-width:52vh;max-width:70vw}
+.sheet h2{font-size:2.963vh;margin:0 0 .6vh}
+.sheet .meta{color:var(--dim);font-size:1.944vh;margin-bottom:2.037vh;line-height:1.45}
+.sheet .meta.mline{margin-bottom:.9vh;padding-left:1.2vh;border-left:.28vh solid var(--border)}
+.sheet .meta.mline:last-of-type{margin-bottom:2.037vh}
+.strip .thru{margin-left:auto;font-family:ui-monospace,Menlo,monospace;
+  font-size:1.4vh;color:var(--dim);white-space:nowrap;align-self:center}
+.act{display:flex;align-items:center;padding:1.481vh 1.852vh;border-radius:1.111vh;
+  border:0.278vh solid transparent;font-size:2.222vh;margin-top:.7vh}
+.act.focus{border-color:var(--accent);background:var(--panel2);
+  box-shadow:0 0 0 0.463vh var(--ring)}
+.act.danger{color:var(--danger)}
+.toast{position:absolute;left:50%;bottom:4vh;transform:translateX(-50%);
+  background:var(--panel);border:0.093vh solid var(--accent);border-radius:1.111vh;
+  padding:1.4vh 2.6vh;font-size:2.13vh;z-index:60;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="stage">
+  <header>
+    <div class="hdr-top">
+      <div class="logo"><span class="k">KREVON</span><span class="sub">Studio</span></div>
+      <div id="navtip"></div>
+    </div>
+    <div class="hdr-sub">
+      <div class="crumbs" id="crumbs">Studio</div>
+      <div class="hdr-right"><div class="clock" id="clock">—</div></div>
+    </div>
+  </header>
+  <main id="main"><div id="view"></div></main>
+  <div id="ovroot"></div>
+</div>
+<script>
+'use strict';
+// Lite mode: instant focus moves, no transitions — but EARNED, not
+// assumed. The N95/N150 Linux players glide fine; one Linux player
+// janked (2026-09-26). So QtWebEngine players run a 1-second frame
+// probe at boot: if the compositor can't hold ~40fps, drop the
+// animations. Everyone else keeps the full polish.
+let LITE = false;
+let SCROLLB = 'smooth';
+if (/QtWebEngine/i.test(navigator.userAgent)) {
+    // The probe animates a real (barely visible) layer so the
+    // compositor has to do the same kind of work the tile focus
+    // animations demand — an idle page ticks 60fps even when sick.
+    const spin = document.createElement('div');
+    spin.style.cssText = 'position:fixed;right:0;bottom:0;width:40vw;'
+        + 'height:40vh;opacity:.01;pointer-events:none;'
+        + 'background:linear-gradient(45deg,#123,#456);will-change:transform';
+    document.documentElement.appendChild(spin);
+    const t0 = performance.now();
+    let frames = 0;
+    const probe = () => {
+        frames++;
+        spin.style.transform = `translateY(${frames % 40}px) scale(1.0${frames % 9})`;
+        if (performance.now() - t0 < 1000) { requestAnimationFrame(probe); return; }
+        spin.remove();
+        if (frames < 40) {
+            LITE = true;
+            SCROLLB = 'auto';
+            document.documentElement.classList.add('lite');
+        }
+    };
+    requestAnimationFrame(probe);
+}
+let TOKEN = '';
+let SCREEN = 'pin';          // pin | home | station | tonight | hours
+let PINMODE = 'unlock';      // unlock | setup1 | setup2
+let pinBuf = '', pinFirst = '', pinErr = '';
+let padIdx = 0;              // 0-9 keys then 10=del 11=OK
+let STATIONS = [], homeIdx = 0;
+let ST = null, RULES = [], PREEMPTS = [], tileIdx = 0, zone = 'tiles', barIdx = 0;
+let ALLSHOWS = [], TAGMETA = {}, WSHOWS = [], TAGLIST = [];
+let SHEET = null;            // {title, meta, acts:[{label,danger}], idx, cb}
+let WIZ = null;              // {flow, si, wi, steps, data, rule?, ret}
+let BLOCKS = [], tonIdx = 0; // tonight
+let HRS = null, hrsIdx = 0;  // hours screen
+let rebuildTask = null, rebuildPoll = null;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DOW = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+const CAP = s => s.charAt(0).toUpperCase() + s.slice(1);
+const mins = t => { const [h,m] = String(t).split(':').map(Number); return h * 60 + m; };
+const fmtTime = t => { if (!t) return ''; if (t === '24:00') return 'midnight'; const [h,m] = t.split(':').map(Number); if (!h && !m) return 'midnight'; return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; };
+const fmtClock = iso => { const d = new Date(iso); if (isNaN(d)) return ''; const h = d.getHours(), m = d.getMinutes(); return `${h%12||12}:${String(m).padStart(2,'0')} ${h>=12?'PM':'AM'}`; };
+const MONN = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const MONF = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const fmtDate = iso => { if (!iso) return ''; const p = String(iso).split('-'); return `${MONN[(+p[1])-1]} ${+p[2]}`; };
+const isoOf = dt => `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+const parseISO = iso => { const p = String(iso || '').split('-').map(Number); return (p.length === 3 && p[0]) ? new Date(p[0], p[1]-1, p[2]) : null; };
+function dayLabel(days) {
+    if (!days || !days.length) return 'daily';
+    const wk = DOW.slice(0,5), we = DOW.slice(5);
+    if (days.length === 7) return 'Daily';
+    if (wk.every(d => days.includes(d)) && days.length === 5) return 'Weeknights';
+    if (we.every(d => days.includes(d)) && days.length === 2) return 'Weekends';
+    return days.map(d => CAP(d.slice(0,3))).join(' ');
+}
+const sxe = nu => (nu && nu.season_number != null) ? `S${String(nu.season_number).padStart(2,'0')}E${String(nu.episode_number).padStart(2,'0')}` : null;
+function posterUrl(s) {
+    const p = s.poster_url || s.show_poster_url || s.season1_poster_url || '';
+    if (!p) return '';
+    if (p.startsWith('http')) return p;
+    if (p.startsWith('/library/')) return p;
+    return 'https://image.tmdb.org/t/p/w342' + p;
+}
+async function api(path, opts) {
+    const o = Object.assign({headers: {}}, opts || {});
+    o.headers['X-Studio-Token'] = TOKEN;
+    if (o.body) o.headers['Content-Type'] = 'application/json';
+    const r = await fetch(path, o);
+    if (r.status === 401 && SCREEN !== 'pin') {
+        SHEET = null; WIZ = null; SCREEN = 'pin'; PINMODE = 'unlock';
+        pinBuf = ''; pinErr = 'Session expired — enter PIN';
+        paint();
+        throw new Error('401');
+    }
+    return r;
+}
+/* The native Mac PIN gate is retired (1.0.87) — the arrows pad is
+   the only unlock everywhere. Session semantics (2026-09-26):
+   unlocked for as long as you stay on the channel — a heartbeat
+   keeps the master token's sliding window fresh — and moving away
+   ends it, because the token lives only in this page's memory. No
+   timers to outwit; every arrival is the pad. */
+setInterval(() => {
+    if (TOKEN && SCREEN !== 'pin')
+        api('/studio/overview').catch(() => {});
+}, 5 * 60 * 1000);
+/* Stale-page guard (2026-09-26): the webview keeps this page loaded
+   until a re-tune, so a parked TV outlives deploys — a rule was
+   added from a page that predated the confirm-preview and got no
+   notice. The heartbeat compares the master's page stamp and
+   reloads (token carried over: no re-PIN) when idle at home or on
+   a station screen — never mid-wizard or mid-sheet. */
+let PAGEVER = null;
+setInterval(async () => {
+    try {
+        const st = await (await fetch('/studio/status')).json();
+        if (!st.page_ver) return;
+        if (PAGEVER === null) { PAGEVER = st.page_ver; return; }
+        if (st.page_ver !== PAGEVER && !WIZ && !SHEET
+                && (SCREEN === 'home' || SCREEN === 'station')) {
+            location.replace(location.pathname
+                + (TOKEN ? '?token=' + encodeURIComponent(TOKEN) : ''));
+        }
+    } catch (e) {}
+}, 60 * 1000);
+function toast(msg, ms) {
+    const t = document.createElement('div');
+    t.className = 'toast'; t.textContent = msg;
+    $('stage').appendChild(t);
+    setTimeout(() => t.remove(), ms || 2200);
+}
+function setChrome(crumbs, tip) {
+    $('crumbs').innerHTML = crumbs;
+    $('navtip').innerHTML = tip;
+}
+function tickClock() {
+    try { $('clock').textContent = new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); } catch (e) {}
+}
+
+/* ================= generic action sheet ================= */
+function openSheet(s) {
+    SHEET = Object.assign({idx: 0, acts: []}, s);
+    paintSheet();
+    setChrome($('crumbs').innerHTML, 'OK selects · Back cancels');
+}
+function paintSheet() {
+    if (!SHEET) { $('ovroot').innerHTML = ''; return; }
+    $('ovroot').innerHTML = `<div class="ov"><div class="sheet">
+        <h2>${esc(SHEET.title || '')}</h2>
+        ${SHEET.meta ? `<div class="meta">${esc(SHEET.meta)}</div>` : ''}
+        ${(SHEET.metaLines || []).map(l => `<div class="meta mline">${esc(l)}</div>`).join('')}
+        ${SHEET.acts.map((a, i) => `<div class="act${a.danger ? ' danger' : ''}${i === SHEET.idx ? ' focus' : ''}">${esc(a.label)}</div>`).join('')}
+    </div></div>`;
+}
+function refocusSheet() {
+    document.querySelectorAll('.act').forEach((el, i) =>
+        el.classList.toggle('focus', i === SHEET.idx));
+}
+function sheetKey(k) {
+    if (k === 'ArrowDown') SHEET.idx = Math.min(SHEET.acts.length - 1, SHEET.idx + 1);
+    else if (k === 'ArrowUp') SHEET.idx = Math.max(0, SHEET.idx - 1);
+    else if (k === 'Enter') {
+        const s = SHEET; SHEET = null; paintSheet(); paint();
+        if (s.cb) s.cb(s.idx, s.acts[s.idx].label);
+        return;
+    } else if (k === 'Escape' || k === 'Backspace') {
+        SHEET = null; paintSheet(); paint(); return;
+    }
+    refocusSheet();
+}
+/* ---- claim-stack contests: a 409 save means cells this rule wants
+   are held by someone else. Ask per contest on a sheet; answers ride
+   the resubmit as `preemptions`. ---- */
+function askContests(list, acc, done) {
+    if (!list.length) { done(acc); return; }
+    const c = list[0];
+    openSheet({title: `${c.other_name} holds these cells`,
+        meta: `${c.windows_txt || (dayLabel(c.days) + ' · ' + fmtTime(c.start_hhmm) + ' – ' + fmtTime(c.end_hhmm))}. Who takes them? (The loser keeps its other slots and its episode position.)`,
+        acts: [{label: 'Take the cells'},
+               {label: `${c.other_name} keeps them`},
+               {label: 'Cancel'}],
+        cb: i => {
+            if (i === 2) { done(null); return; }
+            acc.push({other_uuid: c.other_uuid, take: i === 0});
+            askContests(list.slice(1), acc, done);
+        }});
+}
+function saveWithContests(path, payload, onDone) {
+    const post = async p => {
+        const res = await api(path, {method: 'POST', body: JSON.stringify(p)});
+        const b = await res.json().catch(() => ({}));
+        return {res, b};
+    };
+    const handle = ({res, b}) => {
+        if (res.status === 409 && b.detail && b.detail.contested) {
+            askContests(b.detail.contested, [], answers => {
+                if (!answers) { paint(); return; }   // cancelled
+                // ACCUMULATE into the closure payload (concat, never
+                // clobber): the server gates contested THEN off-air,
+                // and a resubmit that drops earlier answers ping-pongs
+                // between the two 409s forever (review 2026-09-27).
+                payload = Object.assign({}, payload, {preemptions:
+                        (payload.preemptions || []).concat(answers)});
+                post(payload).then(handle);
+            });
+            return;
+        }
+        // Landing on authored sign-off hours: wake-or-carve, the
+        // user's call (specificity + explicit consent, 2026-09-26).
+        if (res.status === 409 && b.detail && b.detail.offair) {
+            const oc = b.detail.offair;
+            openSheet({title: 'The station is off the air then',
+                meta: `${oc.windows_txt || 'Those hours'} are signed off. What's your intent?`,
+                acts: [{label: 'Wake the station just for this show'},
+                       {label: 'Put those hours back on the air for good'},
+                       {label: 'Cancel'}],
+                cb: i => {
+                    if (i > 1) { paint(); return; }
+                    payload = Object.assign({}, payload,
+                        {offair_answer: i === 0 ? 'pierce' : 'carve'});
+                    post(payload).then(handle);
+                }});
+            return;
+        }
+        onDone(res, b);
+    };
+    post(payload).then(handle);
+}
+function ruleNameOf(uuid) {
+    const r = RULES.find(x => x.uuid === uuid);
+    return r ? ruleBits(r).title : '?';
+}
+const fmtMin12 = m => { const h = Math.floor(m / 60), mm = m % 60; const h12 = h % 12 || 12, ap = h < 12 ? 'AM' : 'PM'; return mm ? `${h12}:${String(mm).padStart(2, '0')} ${ap}` : `${h12} ${ap}`; };
+function edgeScope(e) {
+    const d = (e.days || []).map(x => CAP(x.slice(0, 3))).join(' ');
+    const t = (e.start_minute != null && e.end_minute != null)
+        ? `${fmtMin12(e.start_minute)}–${fmtMin12(e.end_minute)}` : '';
+    return [d, t].filter(Boolean).join(' · ');
+}
+function askRebuild() {
+    openSheet({title: 'Rebuild the schedule?',
+        meta: 'Changes air after a rebuild. You can keep editing and rebuild once at the end.',
+        acts: [{label: 'Rebuild now'}, {label: 'Later'}],
+        cb: i => { if (i === 0) doRebuild(); }});
+}
+function errSheet(title, detail) {
+    openSheet({title, meta: detail || 'Something went sideways.', acts: [{label: 'OK'}]});
+}
+
+/* ================= PIN ================= */
+const PADKEYS = ['1','2','3','4','5','6','7','8','9','⌫','0','OK'];
+function paintPin() {
+    const title = PINMODE === 'unlock' ? 'Enter Studio PIN'
+        : (PINMODE === 'setup1' ? 'Create a Studio PIN' : 'Confirm the PIN');
+    const sub = PINMODE === 'unlock'
+        ? 'The workshop is locked — arrows + OK enter the four digits.'
+        : 'First visit — pick a 4-digit PIN with the arrows + OK. It guards every station control on this channel (changeable later from the portal).';
+    $('view').innerHTML = `<div class="pinwrap">
+        <div class="pintitle">${title}</div>
+        <div class="pinsub">${sub}</div>
+        <div class="pindots">${[0,1,2,3].map(i => `<div class="pindot${i < pinBuf.length ? ' on' : ''}"></div>`).join('')}</div>
+        <div class="pad">${PADKEYS.map((k,i) => `<div class="key${k === 'OK' ? ' go' : ''}${i === padIdx ? ' focus' : ''}">${k}</div>`).join('')}</div>
+        <div class="pinerr">${esc(pinErr)}</div></div>`;
+    setChrome('Studio locked', 'Number keys enter digits<br>Arrows move the pad · OK submits');
+}
+function refocusPin() {
+    document.querySelectorAll('.pindot').forEach((el, i) =>
+        el.classList.toggle('on', i < pinBuf.length));
+    document.querySelectorAll('.pad .key').forEach((el, i) =>
+        el.classList.toggle('focus', i === padIdx));
+    const err = document.querySelector('.pinerr');
+    if (err) err.textContent = pinErr;
+}
+async function pinSubmit() {
+    if (pinBuf.length !== 4) { pinErr = 'Four digits'; paint(); return; }
+    try {
+        if (PINMODE === 'unlock') {
+            const r = await fetch('/studio/unlock', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pin: pinBuf})});
+            const b = await r.json();
+            if (!r.ok) { pinErr = b.detail || 'Wrong PIN'; pinBuf = ''; paint(); return; }
+            TOKEN = b.token; enterHome();
+        } else if (PINMODE === 'setup1') {
+            pinFirst = pinBuf; pinBuf = ''; PINMODE = 'setup2'; pinErr = ''; paint();
+        } else {
+            if (pinBuf !== pinFirst) { PINMODE = 'setup1'; pinBuf = ''; pinFirst = ''; pinErr = 'Didn\'t match — start over'; paint(); return; }
+            const r = await fetch('/studio/setup-pin', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({pin: pinBuf})});
+            const b = await r.json().catch(() => ({}));
+            if (!r.ok) { pinErr = (b.detail || ('HTTP ' + r.status)) + ' [setup]'; pinBuf = ''; paint(); return; }
+            TOKEN = b.token; toast('Studio PIN set'); enterHome();
+        }
+    } catch (e) { pinErr = 'Error: ' + (e && e.message ? e.message : e); paint(); }
+}
+function pinKey(k) {
+    if (k === 'ArrowRight') padIdx = (padIdx + 1) % 12;
+    else if (k === 'ArrowLeft') padIdx = (padIdx + 11) % 12;
+    else if (k === 'ArrowDown') padIdx = (padIdx + 3) % 12;
+    else if (k === 'ArrowUp') padIdx = (padIdx + 9) % 12;
+    else if (k === 'Enter') {
+        const key = PADKEYS[padIdx];
+        if (key === '⌫') pinBuf = pinBuf.slice(0, -1);
+        else if (key === 'OK') { pinSubmit(); return; }
+        else if (pinBuf.length < 4) pinBuf += key;
+    } else if (/^[0-9]$/.test(k) && pinBuf.length < 4) pinBuf += k;
+    else if (k === 'Backspace') pinBuf = pinBuf.slice(0, -1);
+    refocusPin();
+}
+
+/* ================= HOME ================= */
+async function enterHome() {
+    SCREEN = 'home';
+    try {
+        const r = await api('/studio/overview');
+        STATIONS = (await r.json()).stations || [];
+    } catch (e) { return; }
+    if (!ALLSHOWS.length) loadArt();
+    homeIdx = Math.min(homeIdx, Math.max(0, STATIONS.length - 1));
+    paint();
+    loadExt();
+}
+let EXT = null;   // auto-extend agent state + per-station horizons
+async function loadExt() {
+    try {
+        const r = await api('/studio/auto-extend');
+        if (r.ok) { EXT = await r.json(); if (SCREEN === 'home' && !WIZ && !SHEET) paint(); }
+    } catch (e) {}
+}
+function extLine() {
+    if (!EXT) return '';
+    const a = EXT.agent || {};
+    if (a.running === false) return 'Auto-extend: not running here';
+    const en = (a.current_config || {}).enabled;
+    const nxt = a.next_check_at
+        ? new Date(a.next_check_at).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})
+        : null;
+    return `Auto-extend ${en === false ? 'OFF' : 'on'}${nxt ? ' · next check ' + nxt : ''}`;
+}
+function runsThru(name) {
+    const t = EXT && EXT.runs_through && EXT.runs_through[name];
+    if (!t) return '';
+    try {
+        return 'runs through ' + new Date(String(t).replace(' ', 'T'))
+            .toLocaleDateString([], {weekday: 'short', month: 'short',
+                                     day: 'numeric', hour: 'numeric'});
+    } catch (e) { return ''; }
+}
+// The server answers at most 200 shows a request: page through.
+async function fetchAllShows() {
+    const PAGE = 200;
+    let all = [];
+    for (let offset = 0, i = 0; i < 500; i++, offset += PAGE) {
+        const r = await fetch(`/library/tv-shows?offset=${offset}&limit=${PAGE}`);
+        if (!r.ok) { if (i === 0) throw new Error(`HTTP ${r.status}`); break; }
+        const page = ((await r.json()).shows) || [];
+        all = all.concat(page);
+        if (page.length < PAGE) break;
+    }
+    return all;
+}
+async function loadArt() {
+    try { ALLSHOWS = await fetchAllShows(); } catch (e) {}
+    try {
+        const b = await (await fetch('/tags/metadata')).json();
+        (b.tags || []).forEach(t => { if (t.tag) TAGMETA[t.tag] = t.normal_duration_minutes; });
+    } catch (e) {}
+    if (SCREEN === 'station') paint();
+}
+function paintHome() {
+    $('view').innerHTML = `<div class="grid">${STATIONS.map((s, i) => `
+        <div class="scard${i === homeIdx ? ' focus' : ''}">
+            ${s.logo ? `<img class="slogo" src="/${esc(String(s.logo).replace(/^\/+/, ''))}" onerror="this.remove()">` : ''}
+            <div class="sch">CH ${s.channel ?? '—'}</div>
+            <div class="snm">${esc(s.station)}</div>
+            <div class="sinfo">${s.rules} rule${s.rules === 1 ? '' : 's'}${s.paused ? ` · <span class="spause">${s.paused} paused</span>` : ''}</div>
+        </div>`).join('')}
+        <div class="scard newcard${homeIdx === STATIONS.length ? ' focus' : ''}">
+            <div class="nel">＋ NEW STATION<br><span style="font-weight:500;font-size:1.574vh;color:var(--dim)">build one from the couch</span></div>
+        </div>
+        <div class="scard newcard${homeIdx === STATIONS.length + 1 ? ' focus' : ''}">
+            <div class="nel">⌕ FIND A SHOW<br><span style="font-weight:500;font-size:1.574vh;color:var(--dim)">where does it air?</span></div>
+        </div>
+        <div class="scard newcard${homeIdx === STATIONS.length + 2 ? ' focus' : ''}">
+            <div class="nel">↻ REBUILD ALL<br><span style="font-weight:500;font-size:1.574vh;color:var(--dim)">every station, one pass</span></div>
+        </div></div>`;
+    setChrome('<b>Home</b> · your stations',
+        `D-pad: browse · OK: open a station<br>${esc(extLine() || 'Back: lock Studio')}`);
+    refocusHome();
+}
+function refocusHome() {
+    const cards = document.querySelectorAll('.scard');
+    cards.forEach((el, i) => el.classList.toggle('focus', i === homeIdx));
+    if (cards[homeIdx]) cards[homeIdx].scrollIntoView({block: 'nearest'});
+}
+function homeKey(k) {
+    const cols = 4, n = STATIONS.length + 3;   // + new station / find / rebuild-all
+    if (k === 'ArrowRight' && homeIdx < n - 1) homeIdx++;
+    else if (k === 'ArrowLeft' && homeIdx > 0) homeIdx--;
+    else if (k === 'ArrowDown' && homeIdx + cols < n) homeIdx += cols;
+    else if (k === 'ArrowUp' && homeIdx - cols >= 0) homeIdx -= cols;
+    else if (k === 'Enter') {
+        if (homeIdx === STATIONS.length) { startNewStationFlow(); return; }
+        if (homeIdx === STATIONS.length + 1) { startFindFlow(); return; }
+        if (homeIdx === STATIONS.length + 2) { confirmRebuildAll(); return; }
+        if (STATIONS[homeIdx]) { enterStation(STATIONS[homeIdx].station); return; }
+    }
+    else if (k === 'Escape' || k === 'Backspace') { TOKEN = ''; SCREEN = 'pin'; PINMODE = 'unlock'; pinBuf = ''; pinErr = ''; paint(); return; }
+    refocusHome();
+}
+
+/* ================= STATION ================= */
+async function enterStation(name) {
+    SCREEN = 'station'; ST = name; zone = 'tiles'; tileIdx = 0; barIdx = 0;
+    gridJump = false;
+    if (!(await reloadStation())) return;
+}
+async function reloadStation() {
+    try {
+        const r = await api('/studio/station?station=' + encodeURIComponent(ST));
+        const b = await r.json();
+        RULES = b.rules || [];
+        PREEMPTS = b.preemptions || [];
+        if (b.rebuild_task_running) watchRebuild(b.rebuild_task_running);
+    } catch (e) { return false; }
+    PROGS = programGroups();
+    tileIdx = Math.min(tileIdx, Math.max(0, PROGS.length - 1));
+    if (!PROGS.length) zone = 'bar';   // fresh station: land on the buttons
+    if (SCREEN === 'station' && !WIZ) paint();
+    return true;
+}
+let PROGS = [];
+function programGroups() {
+    // Shows/tags are the top level; a program's rules ("airings") live
+    // inside it (2026-09-26: the top level of the rules is really
+    // shows/tags, with rules defined inside each). Pure presentation — the rules table is
+    // untouched. Reruns sort right under the run they follow.
+    const map = new Map();
+    RULES.forEach(r => {
+        const k = (r.source_type === 'tag_pool' ? 'tag:' : 'show:') + r.source_ref;
+        let g = map.get(k);
+        if (!g) map.set(k, g = {key: k, isTag: r.source_type === 'tag_pool',
+                                ref: r.source_ref, rules: []});
+        g.rules.push(r);
+    });
+    map.forEach(g => {
+        const out = [];
+        g.rules.filter(r => !r.rerun_of).forEach(p => {
+            out.push(p);
+            g.rules.filter(x => x.rerun_of === p.uuid).forEach(x => out.push(x));
+        });
+        g.rules.forEach(x => { if (!out.includes(x)) out.push(x); });
+        g.rules = out;
+        const b = ruleBits(g.rules[0]);
+        g.show = b.show;
+        // Tag pools keep the old tile's fallback chain (nickname →
+        // matched show → show_title → ref) so a GUID-named tag still
+        // reads like it used to.
+        g.title = g.isTag
+            ? (g.rules[0].label || (b.show && b.show.show_title) || g.rules[0].show_title || g.ref)
+            : ((g.show && g.show.show_title) || g.rules[0].show_title || g.ref);
+        g.paused = g.rules.every(r => !r.enabled);
+        const seq = g.rules.find(r => r.enabled && !r.rerun_of
+            && r.order_mode === 'sequential' && r.next_up)
+            || g.rules.find(r => !r.rerun_of && r.order_mode === 'sequential' && r.next_up);
+        g.nu = seq ? (sxe(seq.next_up)
+            || ('#' + (seq.next_up.index + 1) + ' of ' + seq.next_up.episode_count)) : null;
+        g.nuEp = (seq && seq.next_up && seq.next_up.episode_title) || null;
+    });
+    const list = [...map.values()];
+    // Metadata collisions (Sailor Moon / S / Sailor Stars all titled
+    // "Sailor Moon"): colliding cards fall back to their ref.
+    const cnt = {};
+    list.forEach(g => { cnt[g.title] = (cnt[g.title] || 0) + 1; });
+    list.forEach(g => { if (cnt[g.title] > 1) g.title = String(g.ref).replace(/_/g, ' '); });
+    return list;
+}
+function ruleBits(r) {
+    const isTag = r.source_type === 'tag_pool';
+    const label = r.show_title || r.source_ref;
+    const show = ALLSHOWS.find(x => x.derived_tag === r.source_ref)
+        || ALLSHOWS.find(x => x.derived_tag === label || x.show_title === label);
+    const dur = TAGMETA[label] || TAGMETA[r.source_ref] || (show ? TAGMETA[show.derived_tag] : null);
+    const ord = r.rerun_of
+        ? `rerun${(r.rerun_count || 1) > 1 ? ' ×' + r.rerun_count : ''} · follows ${(RULES.find(x => x.uuid === r.rerun_of) || {}).label
+            || ((ALLSHOWS.find(x => x.derived_tag === r.source_ref) || {}).show_title || r.source_ref)}`
+        : isTag ? (show ? 'shuffle' : 'pool shuffle')
+        : (r.order_mode === 'sequential' ? 'in order' : 'shuffle');
+    const nu = sxe(r.next_up) || (r.next_up ? ('#' + (r.next_up.index + 1) + ' of ' + r.next_up.episode_count) : null);
+    let title = r.label || (show ? (show.show_title || label) : label);
+    // Unlabeled twins of the same show: append the run's current
+    // season (the MEANINGFUL difference between two Buffy rules) or,
+    // failing that, the start time.
+    if (!r.label && RULES.some(x => x !== r && x.uuid !== r.uuid
+            && x.source_ref === r.source_ref && x.kind === r.kind)) {
+        title += r.next_up && r.next_up.season_number != null
+            ? ` (S${r.next_up.season_number})`
+            : ` (${fmtTime(r.start_time)})`;
+    }
+    return {show, label, dur, ord, nu, isTag, title};
+}
+const BARBTNS = () => ['＋ Add a show', 'Tonight', 'Grid', 'Preview', 'Hours',
+                       'Settings', rebuildTask ? 'Rebuilding…' : 'Rebuild'];
+function paintStation() {
+    $('view').innerHTML = `<div class="strip">
+            <div class="stname">${esc(ST)}</div>
+            ${BARBTNS().map((l, i) => `<div class="btn bb${zone === 'bar' && barIdx === i ? ' focus' : ''}">${l}</div>`).join('')}
+            <div class="prog" id="rbProg"></div>
+            ${runsThru(ST) ? `<div class="thru">${esc(runsThru(ST))}</div>` : ''}
+        </div>
+        <div class="tiles">${PROGS.map((g, i) => {
+            const img = g.show ? posterUrl(g.show) : '';
+            const bg = img ? `background-image:url('${img.replace(/'/g,'%27')}')` : '';
+            const nuLine = g.nu
+                ? `next: ${esc(g.nu)}${g.nuEp ? ' · ' + esc(g.nuEp) : ''}`
+                : (g.isTag ? 'tag pool' : '');
+            return `<div class="tile${g.paused ? ' paused' : ''}${zone === 'tiles' && i === tileIdx ? ' focus' : ''}" style="${bg}">
+                <div class="shade"></div>
+                ${g.paused ? '<span class="pchip">PAUSED</span>' : ''}
+                ${g.rules.length > 1 ? `<span class="xchip">×${g.rules.length}</span>` : ''}
+                <div class="body">
+                    <div class="ttl">${esc(g.title)}</div>
+                    <div class="sub">${nuLine}</div>
+                </div></div>`;
+        }).join('')}</div>${PROGS.length ? '' : '<div class="empty">Nothing on the books yet — ＋ Add a show starts the lineup.</div>'}`;
+    setChrome(`Home · <b>${esc(ST)}</b>`, 'OK on a show for its airings<br>Back: your stations');
+    refocusStation();
+}
+function refocusStation() {
+    document.querySelectorAll('.bb').forEach((el, i) =>
+        el.classList.toggle('focus', zone === 'bar' && barIdx === i));
+    const tiles = document.querySelectorAll('.tile');
+    tiles.forEach((el, i) => el.classList.toggle('focus', zone === 'tiles' && i === tileIdx));
+    const foc = zone === 'bar' ? document.querySelectorAll('.bb')[barIdx] : tiles[tileIdx];
+    if (foc && !SHEET) foc.scrollIntoView({block: 'center', behavior: SCROLLB});
+}
+function stationKey(k) {
+    const cols = 6;
+    if (k === 'Escape' || k === 'Backspace') {
+        if (gridJump) { gridJump = false; SCREEN = 'grid'; paint(); return; }
+        ST = null; enterHome(); return;
+    }
+    if (zone === 'bar') {
+        if (k === 'ArrowDown' && PROGS.length) zone = 'tiles';
+        else if (k === 'ArrowRight') barIdx = Math.min(BARBTNS().length - 1, barIdx + 1);
+        else if (k === 'ArrowLeft') barIdx = Math.max(0, barIdx - 1);
+        else if (k === 'Enter') {
+            [() => startAddFlow(), enterTonight, enterGrid, enterPreview, enterHours,
+             openStationSheet, doRebuild][barIdx]();
+            return;
+        }
+    } else {
+        if (k === 'ArrowRight' && tileIdx < PROGS.length - 1) tileIdx++;
+        else if (k === 'ArrowLeft' && tileIdx > 0) tileIdx--;
+        else if (k === 'ArrowDown' && tileIdx + cols < PROGS.length) tileIdx += cols;
+        else if (k === 'ArrowUp') { if (tileIdx - cols >= 0) tileIdx -= cols; else zone = 'bar'; }
+        else if (k === 'Enter' && PROGS[tileIdx]) { openProgramSheet(PROGS[tileIdx]); return; }
+    }
+    refocusStation();
+}
+
+/* ---- global show finder + fleet rebuild (home cards) ---- */
+function startFindFlow() {
+    if (!WSHOWS.length)
+        WSHOWS = ALLSHOWS.filter(s => s.derived_tag)
+            .sort((a, b) => (a.show_title || '').localeCompare(b.show_title || ''));
+    if (!WSHOWS.length) { toast('Library list still loading…'); loadArt(); return; }
+    startWiz({flow: 'find', ret: 'home', steps: [
+        {type: 'shows', tagEntry: false, title: 'Find a show',
+         sub: 'Where does it air, across every station?',
+         apply: src => {
+            // Stay ON the search wall: the searching sheet
+            // pops over it and morphs into the results. Cancel puts
+            // you right back at the list to pick something else.
+            openSheet({title: src.title, meta: 'Searching the dial…',
+                acts: [{label: 'Cancel'}]});
+            runFind(src);
+            return true;
+         }},
+    ]});
+}
+let FINDSEQ = 0;
+async function runFind(src) {
+    const seq = ++FINDSEQ;
+    let b = null;
+    try {
+        const r = await api('/studio/find?q=' + encodeURIComponent(src.ref));
+        b = await r.json();
+        if (seq !== FINDSEQ || !SHEET) return;   // cancelled meanwhile
+        if (!r.ok) { errSheet('Search failed', String(b.detail || '')); return; }
+    } catch (e) { return; }
+    if (seq !== FINDSEQ || !SHEET) return;
+    const ms = b.matches || [];
+    if (!ms.length) {
+        openSheet({title: src.title,
+            meta: 'Not scheduled anywhere — no station has a rule for it yet. Back on the list, pick another.',
+            acts: [{label: 'OK'}]});
+        return;
+    }
+    const acts = ms.map(m => ({label:
+        `CH ${m.channel ?? '—'} ${m.station} — ${dayLabel(m.days)} · ${fmtTime(m.start_time)}${m.rerun_of ? ' · rerun' : ''}${m.enabled ? '' : ' · PAUSED'}`}));
+    acts.push({label: 'Cancel'});
+    openSheet({title: `${src.title} airs here`, meta: `${ms.length} airing${ms.length === 1 ? '' : 's'} fleet-wide · Cancel returns to the list`,
+        acts,
+        cb: async i => {
+            const m = ms[i];
+            if (!m) return;
+            WIZ = null;   // leaving the search wall for the station
+            await enterStation(m.station);
+            const rule = RULES.find(r => r.uuid === m.uuid);
+            if (rule) {
+                tileIdx = Math.max(0, PROGS.findIndex(g =>
+                    g.rules.some(x => x.uuid === m.uuid)));
+                zone = 'tiles'; paint();
+                openRuleSheet(rule);
+            }
+        }});
+}
+function confirmRebuildAll() {
+    openSheet({title: 'Rebuild every station?',
+        meta: 'Each station with rules gets a fresh schedule, one after another. A few minutes fleet-wide; TV keeps playing while it runs.',
+        acts: [{label: 'Rebuild everything'}, {label: 'Cancel'}],
+        cb: i => { if (i === 0) startRebuildAll(); }});
+}
+async function startRebuildAll() {
+    let b = null;
+    try {
+        const r = await api('/studio/rebuild-all', {method: 'POST', body: '{}'});
+        b = await r.json();
+        if (!r.ok) { errSheet('Couldn\'t start', String(b.detail || '')); return; }
+    } catch (e) { return; }
+    toast(`Rebuilding ${b.total} station${b.total === 1 ? '' : 's'}…`);
+    const poll = async () => {
+        let s = null;
+        try { s = await (await api('/studio/rebuild-all/status?task_id=' + b.task_id)).json(); }
+        catch (e) {}
+        if (!s || s.state === 'running') {
+            if (s && s.current && SCREEN === 'home' && !SHEET && !WIZ)
+                toast(`Rebuilding ${s.current}… (${s.done}/${s.total})`);
+            setTimeout(poll, 4000); return;
+        }
+        toast(s.state === 'done'
+            ? `All rebuilt — ${s.total} station${s.total === 1 ? '' : 's'} fresh`
+            : 'Fleet rebuild hit a snag — see the portal');
+        loadExt();
+    };
+    setTimeout(poll, 4000);
+}
+
+/* ---- station settings (couch-editable slice; portal keeps the rest) ---- */
+let STCONF = null;
+async function openStationSheet() {
+    try {
+        const r = await api('/studio/station-conf?station=' + encodeURIComponent(ST));
+        STCONF = await r.json();
+        if (!r.ok) { errSheet('Couldn\'t load settings', String(STCONF.detail || '')); return; }
+    } catch (e) { return; }
+    openSheet({title: ST,
+        meta: `CH ${STCONF.channel_number} · ${STCONF.commercial_free ? 'commercial-free' : 'with commercial breaks'}`,
+        acts: [{label: 'Rename the station…'},
+               {label: 'Change channel number…'},
+               {label: STCONF.commercial_free
+                   ? 'Turn commercial breaks ON'
+                   : 'Go commercial-free'},
+               {label: 'Claims & priorities…'},
+               {label: 'Cancel'}],
+        cb: (i, label) => {
+            if (label.startsWith('Rename')) startStRename();
+            else if (label.startsWith('Change channel')) startStChannel();
+            else if (label.startsWith('Turn commercial') || label.startsWith('Go commercial'))
+                confirmStCommercials();
+            else if (label.startsWith('Claims')) openClaimsSheet();
+        }});
+}
+async function saveStationConf(set, okMsg, newName) {
+    try {
+        const r = await api('/studio/station-conf', {method: 'POST',
+            body: JSON.stringify({station: ST, set})});
+        const b = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
+            errSheet('Couldn\'t save that', det); return;
+        }
+        if (newName) ST = newName;
+        toast(okMsg);
+        await reloadStation();
+        if (SCREEN === 'station') paint();
+    } catch (e) {}
+}
+function startStRename() {
+    startWiz({flow: 'st-rename', steps: [
+        {type: 'text', key: 'name', title: `Rename ${ST}`,
+         sub: 'Everything follows the new name — rules, schedule, history'}]});
+    WIZ.data.name = ST;
+}
+async function startStChannel() {
+    try {
+        const r = await api('/studio/new-station-info');
+        NSINFO = await r.json();
+        // our own channel is fair game to keep
+        NSINFO.taken = (NSINFO.taken || []).filter(c => c !== STCONF.channel_number);
+    } catch (e) { return; }
+    startWiz({flow: 'st-channel', steps: [
+        {type: 'number', key: 'channel', title: `Channel for ${ST}`,
+         sub: `Now CH ${STCONF.channel_number} · taken channels are skipped`}]});
+    WIZ.data.channel = STCONF.channel_number;
+}
+function confirmStCommercials() {
+    const toFree = !STCONF.commercial_free;
+    openSheet({title: toFree ? 'Go commercial-free?' : 'Bring back commercial breaks?',
+        meta: toFree
+            ? 'The grid and every start time stay exactly the same — the break gaps between shows play the station\'s bumpers instead of ads (BRB card if it runs out). Never dead air. Airs as schedules rebuild.'
+            : 'Ad reels return to the break gaps between shows — the classic feel. Timing is unchanged. Airs as schedules rebuild.',
+        acts: [{label: toFree ? 'Commercial-free' : 'Breaks on'}, {label: 'Cancel'}],
+        cb: i => { if (i === 0) saveStationConf({commercial_free: toFree},
+            toFree ? 'Commercial-free' : 'Commercial breaks are back'); }});
+}
+function openClaimsSheet() {
+    const lines = PREEMPTS.map(e =>
+        `${ruleNameOf(e.winner_uuid)} beats ${ruleNameOf(e.loser_uuid)} — ${edgeScope(e)}`);
+    openSheet({title: 'Claims & priorities',
+        meta: lines.length
+            ? 'Your calls, made when overlaps were saved. Editing a rule never reshuffles them.'
+            : 'No overlapping claims on this station — nothing has needed a who-wins call yet.',
+        metaLines: lines.slice(0, 10).concat(
+            lines.length > 10 ? [`…and ${lines.length - 10} more`] : []),
+        acts: [{label: 'OK'}]});
+}
+
+/* ---- program sheet: a show/tag's airings ---- */
+function airingLine(r) {
+    const b = ruleBits(r);
+    const when = r.kind === 'fill' && r.end_time
+        ? `${fmtTime(r.start_time)}–${fmtTime(r.end_time)}`
+        : (r.day_times ? 'per-day times' : fmtTime(r.start_time));
+    const days = r.one_shot_date ? `${fmtDate(r.one_shot_date)} only` : dayLabel(r.days);
+    const tail = r.rerun_of
+        ? `rerun${(r.rerun_count || 1) > 1 ? ' ×' + r.rerun_count : ''}`
+        : b.ord;
+    const nick = r.label ? `“${r.label}” · ` : '';
+    return `${r.rerun_of ? '↳ ' : ''}${nick}${days} · ${when} · ${tail}${r.airs_when_offair ? ' · ☾ airs through sign-off' : ''}${r.enabled ? '' : ' · PAUSED'}`;
+}
+function openProgramSheet(g) {
+    const acts = g.rules.map(r => ({label: airingLine(r)}));
+    acts.push({label: '＋ Add another airing…'});
+    acts.push({label: 'Cancel'});
+    openSheet({title: g.title,
+        meta: `${g.rules.length} airing${g.rules.length === 1 ? '' : 's'}${g.nu ? ' · next ' + g.nu : ''}`,
+        acts,
+        cb: i => {
+            if (i < g.rules.length) { openRuleSheet(g.rules[i]); return; }
+            if (i === g.rules.length) startAddAiring(g, null);
+        }});
+}
+
+/* ---- rule action sheet + actions ---- */
+function openRuleSheet(r, ctx) {
+    const b = ruleBits(r);
+    const acts = [{label: r.enabled ? 'Pause (keeps its place)' : 'Resume'}];
+    // Opened from a grid cell: offer to carve JUST that authored
+    // chunk out of the block and put something else there
+    // (2026-09-26 evening). Snaps to the block's own unit — one cell
+    // of a 60-min chunk means the whole hour, never half an episode.
+    let rep = null;
+    let repBlocked = false;
+    if (ctx && ctx.day && r.enabled) {
+        const st = mins(((r.day_times || {})[ctx.day]) || r.start_time);
+        let dur = Math.max(30, r.duration_minutes || 30);
+        let a = st;
+        if (r.kind === 'fill' && r.end_time) {
+            a = st + Math.floor((mins(ctx.time) - st) / dur) * dur;
+            // Never claim past the block's own end (a fill's last
+            // chunk may be truncated); a sub-30-minute tail has no
+            // standard slot that fits, so no Replace offer there.
+            const rem = mins(r.end_time) - a;
+            if (rem < 30) repBlocked = true;
+            else dur = Math.min(dur, rem);
+        }
+        dur = [240, 180, 120, 90, 60, 30].find(v => v <= dur) || 30;
+        if (!repBlocked) {
+            const at = `${String(Math.floor(a / 60)).padStart(2, '0')}:${String(a % 60).padStart(2, '0')}`;
+            rep = {day: ctx.day, time: at, dur,
+                   replace: {uuid: r.uuid, name: b.title}};
+            acts.unshift({label: `Replace ${fmtTime(at)}–${fmtTime(addMins(at, dur))} with something else…`});
+        }
+    }
+    const isSeq = !r.rerun_of && r.source_type !== 'tag_pool'
+        && r.order_mode === 'sequential';
+    if (isSeq) {
+        acts.push({label: 'Restart from episode 1'});
+        acts.push({label: 'Set next episode…'});
+        acts.push({label: 'Add a rerun slot…'});
+    }
+    if (r.kind === 'fill') acts.push({label: 'Change hours…'});
+    else acts.push({label: 'Change time…'});
+    if (r.one_shot_date) acts.push({label: 'Change date…'});
+    else acts.push({label: 'Change days…'});
+    if (r.annual) acts.push({label: 'Change yearly window…'});
+    // Spacing only steers RANDOM picks — in-order runs play by cursor
+    // (portal greys it out; the couch just doesn't offer it).
+    if (!r.rerun_of && (r.source_type === 'tag_pool'
+            || r.order_mode !== 'sequential'))
+        acts.push({label: 'Repeat spacing…'});
+    if (!r.rerun_of)
+        acts.push({label: r.airs_when_offair
+            ? 'Stop airing during off-air hours'
+            : 'Air even when the station is off-air…'});
+    acts.push({label: r.label ? 'Rename…' : 'Nickname…'});
+    acts.push({label: 'Remove from schedule…', danger: true});
+    acts.push({label: 'Cancel'});
+    const when = r.kind === 'fill' && r.end_time
+        ? `${fmtTime(r.start_time)}–${fmtTime(r.end_time)}` : fmtTime(r.start_time);
+    const daysTxt = r.one_shot_date ? `Only ${fmtDate(r.one_shot_date)}` : dayLabel(r.days);
+    const stackTxt = PREEMPTS.filter(e => e.loser_uuid === r.uuid)
+        .map(e => `Yields to ${ruleNameOf(e.winner_uuid)} (${edgeScope(e)})`)
+        .concat(PREEMPTS.filter(e => e.winner_uuid === r.uuid)
+            .map(e => `Preempting ${ruleNameOf(e.loser_uuid)} (${edgeScope(e)})`))
+        .join('. ');
+    openSheet({title: b.title,
+        meta: `${daysTxt} · ${when}${r.annual ? ` · yearly ${fmtDate(r.active_from)}–${fmtDate(r.active_to)}` : ''}${b.nu ? ' · next ' + b.nu : ''}${stackTxt ? '. ' + stackTxt : ''}`,
+        acts,
+        cb: (i, label) => {
+            if (label.startsWith('Replace ')) startAddFlow({pre: rep});
+            else if (label.startsWith('Pause') || label === 'Resume') ruleToggle(r);
+            else if (label.startsWith('Restart')) ruleRestart(r);
+            else if (label.startsWith('Set next')) startSetCursor(r);
+            else if (label.startsWith('Add a rerun')) startAddRerun(r);
+            else if (label.startsWith('Change hours')) startEditSpan(r);
+            else if (label.startsWith('Change time')) startEditTime(r);
+            else if (label.startsWith('Change date')) startEditDate(r);
+            else if (label.startsWith('Change days')) startEditDays(r);
+            else if (label.startsWith('Change yearly')) startEditWindow(r);
+            else if (label.startsWith('Repeat spacing')) startEditSpacing(r);
+            else if (label.startsWith('Air even') || label.startsWith('Stop airing during')) toggleAirsOffair(r);
+            else if (label.startsWith('Rename') || label.startsWith('Nickname')) startEditLabel(r);
+            else if (label.startsWith('Remove')) confirmDelete(r);
+        }});
+}
+async function ruleToggle(r) {
+    saveWithContests('/studio/rule/toggle', {uuid: r.uuid}, async (res, b) => {
+        if (res.ok) {
+            Object.assign(r, b.rule);
+            toast(r.enabled ? 'Resumed — airs at next rebuild' : 'Paused — position kept');
+            await reloadStation();
+        } else {
+            const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
+            errSheet('Couldn\'t do that', det);
+        }
+        if (SCREEN === 'station') paint();
+    });
+}
+async function ruleRestart(r) {
+    try {
+        const res = await api('/studio/rule/restart', {method: 'POST', body: JSON.stringify({uuid: r.uuid})});
+        const b = await res.json();
+        if (res.ok) { Object.assign(r, b.rule); toast('Back to episode 1'); }
+        else errSheet('Couldn\'t restart', b.detail);
+    } catch (e) {}
+    if (SCREEN === 'station') paint();
+}
+function confirmDelete(r) {
+    const b = ruleBits(r);
+    openSheet({title: `Remove ${b.title}?`,
+        meta: 'It stops airing at the next rebuild. Its episode position is lost — Pause keeps it instead.',
+        acts: [{label: 'Remove it', danger: true}, {label: 'Keep it'}],
+        cb: i => { if (i === 0) ruleDelete(r); }});
+}
+async function ruleDelete(r) {
+    try {
+        const res = await api('/studio/rule/delete', {method: 'POST', body: JSON.stringify({uuid: r.uuid})});
+        const b = await res.json().catch(() => ({}));
+        if (!res.ok) { errSheet('Couldn\'t remove it', b.detail); return; }
+        toast('Removed');
+        await reloadStation();
+        askRebuild();
+    } catch (e) {}
+}
+async function updateRule(uuid, fields, okMsg) {
+    saveWithContests('/studio/rule/update', Object.assign({uuid}, fields), async (res, b) => {
+        if (!res.ok) {
+            const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
+            errSheet('Couldn\'t save', det); return;
+        }
+        toast(okMsg);
+        await reloadStation();
+        const warn = b.warnings || [];
+        if (warn.length) openSheet({title: 'Heads up',
+            meta: warn.slice(0, 2).map(w => w.message).join('  '),
+            acts: [{label: 'OK'}], cb: () => askRebuild()});
+        else askRebuild();
+    });
+}
+
+/* ================= WIZARD ================= */
+const WKDAYS = DOW.slice(0, 5), WEDAYS = DOW.slice(5);
+const DAYOPTS = [
+    {label: 'Every day', value: DOW.slice()},
+    {label: 'Weeknights (Mon–Fri)', value: WKDAYS.slice()},
+    {label: 'Weekends (Sat + Sun)', value: WEDAYS.slice()},
+    {label: 'Saturdays', value: ['saturday']},
+    {label: 'Sundays', value: ['sunday']},
+    {label: 'Pick days…', value: '__custom__'},
+];
+const DAYOPTS_ADD = DAYOPTS.concat([
+    {label: 'One day only — pick a date…', value: '__oneshot__'},
+    {label: 'Every year, a dated window…', value: '__annual__'},
+]);
+const DUROPTS = [
+    {label: '30 minutes', value: 30}, {label: '1 hour', value: 60},
+    {label: '90 minutes', value: 90}, {label: '2 hours', value: 120},
+    {label: '3 hours', value: 180}, {label: '4 hours', value: 240},
+];
+const ORDEROPTS = [
+    {label: 'In order — season 1, episode 1 onward', value: 'sequential'},
+    {label: 'Shuffle', value: 'shuffle'},
+];
+function chipsFor(step) {
+    // A fill's "…until" runs 12:30 AM … midnight (24:00): it's an END,
+    // and 11:30 PM as the last choice read as the last start time.
+    const inc = step.inc || 30, out = [], isEnd = step.after === 'fillEnd';
+    for (let m = isEnd ? inc : 0; m < 1440; m += inc)
+        out.push(`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`);
+    if (step.midnight || isEnd) out.push('24:00');
+    return out;
+}
+function stepDefault(step) {
+    if (step.type === 'time') {
+        const chips = chipsFor(step);
+        const want = step.def || '20:00';
+        const wi = chips.findIndex(c => mins(c) >= mins(want));
+        return wi < 0 ? 0 : wi;
+    }
+    if (step.type === 'opts' && step.def != null) {
+        const i = step.opts.findIndex(o => o.value === step.def);
+        return i < 0 ? 0 : i;
+    }
+    return 0;
+}
+function setStep() {
+    const st = WIZ.steps[WIZ.si];
+    if (st.type === 'text') WIZ.osk = {row: 1, col: 0, caps: false, mode: 'abc'};
+    if (st.type === 'shows' || st.type === 'tags')
+        WIZ.srch = {q: '', zone: 'res', kr: 0, kc: 0};
+    if (st.type === 'date') {
+        let d = parseISO(WIZ.data[st.key]) || parseISO(st.def) || new Date();
+        d.setHours(0, 0, 0, 0);
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        if (st.min === 'today' && d < today) d = today;
+        WIZ.cal = d;
+        WIZ.wi = d.getDate() - 1;
+    } else {
+        WIZ.wi = stepDefault(st);
+    }
+}
+function startWiz(w) {
+    WIZ = Object.assign({si: 0, wi: 0, data: {}, ret: 'station'}, w);
+    setStep();
+    paint();
+}
+function DAYSTEP() {
+    return {type: 'opts', key: 'days', isDays: true,
+            title: 'Which days?', opts: DAYOPTS_ADD};
+}
+function startAddFlow(opts) {
+    // opts.source — skip the search (the program card / routing knows
+    //   the show already); opts.pre = {day, time, carve} from a grid
+    //   cell (prefills day+time; carve = the cell is off-air and the
+    //   user OK'd putting it back on the air); opts.nudgeLabel — ask
+    //   for a nickname (separate-run adds).
+    opts = opts || {};
+    if (!WSHOWS.length)
+        WSHOWS = ALLSHOWS.filter(s => s.derived_tag)
+            .sort((a, b) => (a.show_title || '').localeCompare(b.show_title || ''));
+    if (!TAGLIST.length)
+        TAGLIST = Object.keys(TAGMETA).sort((a, b) => a.localeCompare(b));
+    if (!WSHOWS.length) { toast('Library list still loading…'); loadArt(); return; }
+    const kindStep = {type: 'opts', key: 'kind', title: 'How does it air?', opts: [
+            {label: 'At a set time — an appointment slot', value: 'slot'},
+            {label: 'Fill a stretch of the day', value: 'fill'}],
+         apply: v => {
+            // Re-picking the kind rebuilds the tail of the flow.
+            WIZ.steps.length = WIZ.si + 1;
+            const meta = TAGMETA[WIZ.data.source.tag];
+            const pre = WIZ.pre;
+            const dur = {type: 'opts', key: 'duration',
+                title: v === 'fill' ? 'Episode block length' : 'How long is the slot?',
+                sub: v === 'fill' ? 'Each airing inside the stretch'
+                                  : 'What it claims on the schedule each airing',
+                opts: DUROPTS,
+                // Replacing a chunk: default to the hole being carved.
+                def: (pre && pre.dur && [30, 60, 90, 120, 180, 240].includes(pre.dur)) ? pre.dur
+                    : ([30, 60, 90, 120, 180, 240].includes(meta) ? meta : 60)};
+            if (v === 'fill')
+                WIZ.steps.push(...(pre ? [] : [DAYSTEP()]),
+                    {type: 'time', key: 'start_time', title: 'Fill from…', def: (pre && pre.time) || '00:00'},
+                    {type: 'time', key: 'end_time', after: 'fillEnd', title: '…until', def: '06:00'},
+                    dur);
+            else if (pre)
+                WIZ.steps.push(dur);   // day + time came from the grid cell
+            else
+                WIZ.steps.push(DAYSTEP(),
+                    {type: 'time', key: 'start_time', title: 'What time?', def: '20:00'},
+                    dur);
+            if (WIZ.data.source.type === 'show')
+                WIZ.steps.push({type: 'opts', key: 'order', title: 'Play order', opts: ORDEROPTS,
+                    // Anchor is a create-time concept (portal parity):
+                    // in-order runs get to pick where the run starts.
+                    apply: ov => {
+                        WIZ.steps.length = WIZ.si + 1;
+                        delete WIZ.data.anchor;
+                        if (ov === 'sequential')
+                            WIZ.steps.push({type: 'opts', key: 'anchor',
+                                title: 'Start the run where?',
+                                sub: 'Set next episode can move it anytime',
+                                opts: [
+                                    {label: 'Continue where the show left off', value: 'continue'},
+                                    {label: 'Start from the first episode', value: 'from_start'}]});
+                        if (WIZ.nudgeLabel) WIZ.steps.push(NICKSTEP());
+                    }});
+            else if (WIZ.nudgeLabel) WIZ.steps.push(NICKSTEP());
+         }};
+    const steps = [];
+    if (!opts.source)
+        steps.push({type: 'shows', tagEntry: true,
+            title: opts.pre
+                ? (opts.pre.replace
+                    ? `${CAP(opts.pre.day)} ${fmtTime(opts.pre.time)} — what replaces ${opts.pre.replace.name}?`
+                    : `${CAP(opts.pre.day)} ${fmtTime(opts.pre.time)} — what airs here?`)
+                : 'Add to the schedule',
+            sub: `A show for ${ST} — or open the tag pools`,
+            // Picking a show that's already on the books routes through
+            // the same-run / rerun / separate-run question instead of
+            // blindly minting a twin (2026-09-26).
+            apply: src => {
+                const g = PROGS.find(x => x.ref === src.ref
+                    && x.isTag === (src.type === 'tag_pool'));
+                const prims = g ? g.rules.filter(r => !r.rerun_of
+                    && r.source_type !== 'tag_pool'
+                    && r.order_mode === 'sequential' && !r.one_shot_date) : [];
+                if (!prims.length) return false;
+                const pre = WIZ.pre;
+                WIZ = null; SCREEN = 'station'; paint();
+                startAddAiring(g, pre);
+                return true;   // handled — don't advance the wizard
+            }});
+    steps.push(kindStep);
+    startWiz({flow: 'add', steps});
+    WIZ.pre = opts.pre || null;
+    WIZ.nudgeLabel = !!opts.nudgeLabel;
+    if (opts.source) WIZ.data.source = opts.source;
+    if (opts.pre) {
+        WIZ.data.days = [opts.pre.day];
+        WIZ.data.start_time = opts.pre.time;
+    }
+    paint();
+}
+function NICKSTEP() {
+    return {type: 'text', key: 'label', allowEmpty: true,
+        title: 'Nickname this run?',
+        sub: 'Tells the runs apart — e.g. "Classic Run" · empty skips'};
+}
+function startAddAiring(g, pre) {
+    // The routing fork: another airing of a show that already has an
+    // in-order run either EXTENDS that run (one cursor), RERUNS it,
+    // or starts a SEPARATE run with its own cursor.
+    const prims = g.rules.filter(r => !r.rerun_of
+        && r.source_type !== 'tag_pool'
+        && r.order_mode === 'sequential' && !r.one_shot_date);
+    if (!prims.length) {
+        startAddFlow({source: srcOfGroup(g), pre});
+        return;
+    }
+    const acts = [], routes = [];
+    prims.forEach(p => {
+        const nm = ruleBits(p).title;
+        acts.push({label: `More days for “${nm}” — same episodes`});
+        routes.push({k: 'extend', p});
+        acts.push({label: `A rerun of “${nm}”`});
+        routes.push({k: 'rerun', p});
+    });
+    acts.push({label: 'A separate run — its own place in the episodes'});
+    routes.push({k: 'new'});
+    acts.push({label: 'Cancel'});
+    routes.push({k: 'x'});
+    openSheet({title: `Add another ${g.title} airing`,
+        meta: 'Same run keeps one place in the episodes as it plays across the week; a separate run keeps its own.',
+        acts,
+        cb: i => {
+            const r = routes[i];
+            if (!r || r.k === 'x') return;
+            if (r.k === 'extend') startExtendRun(r.p, pre);
+            else if (r.k === 'rerun') startAddRerun(r.p, pre);
+            else startAddFlow({source: srcOfGroup(g), pre, nudgeLabel: true});
+        }});
+}
+function srcOfGroup(g) {
+    return g.isTag
+        ? {type: 'tag_pool', ref: g.ref, title: g.ref, tag: g.ref}
+        : {type: 'show', ref: g.ref, title: g.title, tag: g.ref};
+}
+function startExtendRun(p, pre) {
+    if (!pre) { startEditDays(p); return; }   // card path: the days editor
+    if ((p.days || []).includes(pre.day)) {
+        errSheet('Already airs that day',
+            `“${ruleBits(p).title}” already has a ${CAP(pre.day)} showing — a rule airs once per day. Pick a rerun or a separate run instead.`);
+        return;
+    }
+    const days = DOW.filter(d => p.days.includes(d) || d === pre.day);
+    const dt = Object.assign({}, p.day_times || {});
+    if (pre.time !== p.start_time) dt[pre.day] = pre.time;
+    const fields = {days};
+    if (Object.keys(dt).length) fields.day_times = dt;
+    openSheet({title: `${CAP(pre.day)} ${fmtTime(pre.time)} for “${ruleBits(p).title}”?`,
+        meta: 'Same run — the episodes flow across the week in order, one cursor.',
+        acts: [{label: 'Add the day'}, {label: 'Cancel'}],
+        cb: async i => {
+            if (i !== 0) return;
+            if (pre.carve) fields.offair_answer = 'carve';
+            // Replace-slot routing kept its promise: the click WAS
+            // the who-wins answer, even when it routes to extend.
+            if (pre.replace)
+                fields.preemptions = [{other_uuid: pre.replace.uuid, take: true}];
+            updateRule(p.uuid, fields, `${CAP(pre.day)} added to the run`);
+        }});
+}
+function addMins(t, m) {
+    const v = Math.min(mins(t) + (m || 30), 1440);
+    return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
+}
+function startEditTime(r) {
+    // Multi-day slot rules edit per day — each day shows its current
+    // effective time as the default. Single-day and one-shot rules
+    // keep the one-step flow.
+    if (r.kind !== 'fill' && !r.one_shot_date && (r.days || []).length > 1) {
+        startWiz({flow: 'edit-times', rule: r, steps: r.days.map(x =>
+            ({type: 'time', key: 'dt_' + x,
+              title: `${CAP(x)} — what time?`,
+              sub: `Now ${fmtTime((r.day_times || {})[x] || r.start_time)}`,
+              def: (r.day_times || {})[x] || r.start_time}))});
+        return;
+    }
+    startWiz({flow: 'edit-time', rule: r, steps: [
+        {type: 'time', key: 'start_time', title: `New time for ${ruleBits(r).title}`,
+         sub: `Now ${fmtTime(r.start_time)}`, def: r.start_time}]});
+}
+function startEditDays(r) {
+    startWiz({flow: 'edit-days', rule: r, steps: [
+        {type: 'opts', key: 'days', title: `New days for ${ruleBits(r).title}`,
+         sub: `Now ${dayLabel(r.days)}`, opts: DAYOPTS}]});
+}
+function startEditSpan(r) {
+    startWiz({flow: 'edit-span', rule: r, steps: [
+        {type: 'time', key: 'start_time', title: `${ruleBits(r).title} — fill from…`,
+         sub: `Now ${fmtTime(r.start_time)}–${fmtTime(r.end_time)}`, def: r.start_time},
+        {type: 'time', key: 'end_time', after: 'fillEnd', title: '…until', def: r.end_time}]});
+}
+function startEditDate(r) {
+    startWiz({flow: 'edit-date', rule: r, steps: [
+        {type: 'date', key: 'one_shot_date', min: 'today',
+         title: `New date for ${ruleBits(r).title}`,
+         sub: `Now ${fmtDate(r.one_shot_date)}`, def: r.one_shot_date}]});
+}
+// The HOUSE keyboard — same staggered qwerty + Shift toggle as the
+// music channel's oskPrompt, plus a ?123 symbols mode for station
+// names (2026-09-26: station names need special characters).
+// No / or \ — names become conf filenames.
+const _CH = str => str.split('').map(c => ({t: 'ch', c}));
+function oskRows() {
+    const sym = WIZ && WIZ.osk && WIZ.osk.mode === 'sym';
+    if (sym) return [
+        _CH('1234567890'),
+        _CH("!?&'\".,:;-"),
+        _CH('()+=#@_%'),
+        _CH('$*~^|·').concat([{t: 'back', label: '⌫'}]),
+        [{t: 'cancel', label: 'Cancel'}, {t: 'mode', label: 'ABC'},
+         {t: 'space', label: 'space'}, {t: 'done', label: 'Done'}],
+    ];
+    return [
+        _CH('1234567890'),
+        _CH('qwertyuiop'),
+        _CH('asdfghjkl'),
+        [{t: 'shift', label: '⇧ Shift'}].concat(_CH('zxcvbnm'),
+            [{t: 'back', label: '⌫'}]),
+        [{t: 'cancel', label: 'Cancel'}, {t: 'mode', label: '?123'},
+         {t: 'space', label: 'space'}, {t: 'done', label: 'Done'}],
+    ];
+}
+let NSINFO = null;   // {taken, reserved, suggested} for the channel picker
+async function startNewStationFlow() {
+    try {
+        const r = await api('/studio/new-station-info');
+        NSINFO = await r.json();
+        if (!r.ok) { errSheet('Couldn\'t start', NSINFO.detail); return; }
+    } catch (e) { return; }
+    startWiz({flow: 'new-station', ret: 'home', steps: [
+        {type: 'text', key: 'name', title: 'Name the station',
+         sub: 'Arrows + OK type · Shift for capitals'},
+        {type: 'number', key: 'channel', title: 'Channel number',
+         sub: 'Left/Right nudge · Up/Down jump 10 — taken channels are skipped'},
+        {type: 'opts', key: 'commercial_free', title: 'Commercial breaks?', opts: [
+            {label: 'Break for commercials — the classic feel', value: false},
+            {label: 'Commercial-free', value: true}]},
+    ]});
+    WIZ.data.name = '';
+    WIZ.data.channel = NSINFO.suggested;
+}
+function chFree(v) {
+    return v >= 2 && v <= 999
+        && !(NSINFO.taken || []).includes(v)
+        && !(NSINFO.reserved || []).includes(v);
+}
+function chStep(v, dir) {
+    let n = v + dir;
+    while (n >= 2 && n <= 999 && !chFree(n)) n += dir;
+    return chFree(n) ? n : v;
+}
+async function createStation(d) {
+    try {
+        const res = await api('/studio/station/create', {method: 'POST',
+            body: JSON.stringify({name: d.name, channel: d.channel,
+                                  commercial_free: d.commercial_free})});
+        const b = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
+            errSheet('Couldn\'t create it', det);
+            return;
+        }
+        toast(`${d.name} is on the air — CH ${d.channel}`);
+        enterStation(d.name);
+    } catch (e) {}
+}
+async function startSetCursor(r) {
+    let eps = [], curIdx = 0;
+    try {
+        const res = await api('/studio/rule/episodes?uuid=' + encodeURIComponent(r.uuid));
+        const b = await res.json();
+        if (!res.ok) { errSheet('No episode list', typeof b.detail === 'string' ? b.detail : ''); return; }
+        eps = b.episodes || []; curIdx = b.current_index || 0;
+    } catch (e) { return; }
+    if (!eps.length) { toast('Sequence is empty'); return; }
+    const seasons = [...new Set(eps.map(e => e.season_number))];
+    startWiz({flow: 'set-cursor', rule: r, steps: [
+        {type: 'opts', key: 'season', title: `Which season of ${ruleBits(r).title}?`,
+         sub: `Next up now: ${sxe(r.next_up) || '#' + (curIdx + 1)}`,
+         def: eps[curIdx] && eps[curIdx].season_number,
+         opts: seasons.map(sn => ({label: sn != null ? `Season ${sn}` : 'Unnumbered',
+                                   value: sn})),
+         apply: sn => {
+            WIZ.steps.push({type: 'opts', key: 'index', title: 'Start from…',
+                opts: eps.filter(e => e.season_number === sn).map(e => ({
+                    label: `${sxe(e) || '#' + (e.index + 1)}${e.episode_title ? ' · ' + e.episode_title : ''}`,
+                    value: e.index}))});
+         }},
+    ]});
+}
+function startAddRerun(r, pre) {
+    const countStep = {type: 'opts', key: 'rerun_count', title: 'How much gets rerun?',
+         sub: 'Back-to-back in one block, oldest first', opts: [
+            {label: 'Just the latest episode', value: 1},
+            {label: 'The last 2 episodes', value: 2},
+            {label: 'The last 3 episodes', value: 3},
+            {label: 'The last 4 episodes', value: 4}]};
+    if (pre) {
+        // Grid cell picked the day + time already — two clicks left.
+        startWiz({flow: 'add-rerun', rule: r, steps: [countStep]});
+        WIZ.pre = pre;
+        WIZ.data.days = [pre.day];
+        WIZ.data.start_time = pre.time;
+        paint();
+        return;
+    }
+    startWiz({flow: 'add-rerun', rule: r, steps: [
+        {type: 'opts', key: 'days', isDays: true,
+         title: `Rerun ${ruleBits(r).title} on which days?`,
+         sub: 'Follows the main run — never advances it',
+         opts: DAYOPTS},
+        {type: 'time', key: 'start_time', title: 'What time?', def: r.start_time},
+        countStep,
+    ]});
+}
+function toggleAirsOffair(r) {
+    const on = !r.airs_when_offair;
+    openSheet({title: on ? 'Wake the station for this show?'
+                         : 'Yield to off-air hours again?',
+        meta: on
+            ? 'Wherever this rule lands on signed-off hours, the station powers up just for it, then goes back dark. Everywhere else nothing changes.'
+            : 'The rule stays scheduled, but signed-off hours win again — it won\'t play during them.',
+        acts: [{label: on ? 'Air through sign-off' : 'Yield to sign-off'},
+               {label: 'Cancel'}],
+        cb: i => { if (i === 0) updateRule(r.uuid,
+            {airs_when_offair: on},
+            on ? 'Airs even off-air — ☾' : 'Yields to sign-off'); }});
+}
+function startEditSpacing(r) {
+    const cur = r.min_days_between_repeats;
+    const curTxt = cur == null ? 'the default (7 days)'
+        : cur === 0 ? 'off' : `${cur} days`;
+    startWiz({flow: 'edit-spacing', rule: r, steps: [
+        {type: 'opts', key: 'spacing',
+         title: 'How soon can an episode repeat?',
+         sub: `Shuffle skips anything aired inside the window · now ${curTxt}`,
+         def: cur == null ? undefined : cur,
+         opts: [
+            {label: 'Default — 7 days', value: null},
+            {label: 'Off — repeats allowed anytime', value: 0},
+            {label: '3 days', value: 3},
+            {label: '7 days', value: 7},
+            {label: '14 days', value: 14},
+            {label: '30 days', value: 30}]},
+    ]});
+}
+function startEditLabel(r) {
+    startWiz({flow: 'edit-label', rule: r, steps: [
+        {type: 'text', key: 'label', allowEmpty: true,
+         title: `Nickname for ${ruleBits(r).title}`,
+         sub: 'e.g. "Classic Run" · leave empty to clear'}]});
+    WIZ.data.label = r.label || '';
+}
+function startEditWindow(r) {
+    startWiz({flow: 'edit-window', rule: r, steps: [
+        {type: 'date', key: 'active_from', title: 'Window starts…',
+         sub: `Now ${fmtDate(r.active_from)} – ${fmtDate(r.active_to)}`, def: r.active_from},
+        {type: 'date', key: 'active_to', after: 'windowEnd', title: '…window ends',
+         def: r.active_to}]});
+}
+const SKBROWS = ['abcdef', 'ghijkl', 'mnopqr', 'stuvwx', 'yz1234', '567890']
+    .map(r => r.split('').map(c => ({t: 'ch', c})))
+    .concat([[{t: 'space', label: 'space'}, {t: 'back', label: '⌫'}]]);
+function srchList(st) {
+    const q = (WIZ.srch.q || '').toLowerCase();
+    if (st.type === 'tags')
+        return TAGLIST.filter(t => !q || t.toLowerCase().includes(q));
+    const list = WSHOWS.filter(x => !q
+        || (x.show_title || x.derived_tag || '').toLowerCase().includes(q));
+    // Shows already on this station float to the front — the grid's
+    // add-here flow is usually reaching for one of them. (Add flows
+    // only: the global finder runs from Home where PROGS is stale.)
+    if (WIZ.flow !== 'add') return list;
+    const onSt = new Set(PROGS.filter(g => !g.isTag).map(g => g.ref));
+    if (!onSt.size) return list;
+    return [...list.filter(x => onSt.has(x.derived_tag)),
+            ...list.filter(x => !onSt.has(x.derived_tag))];
+}
+function srchOnStation(x) {
+    return WIZ && WIZ.flow === 'add'
+        && PROGS.some(g => !g.isTag && g.ref === x.derived_tag);
+}
+function srchCols(st) { return st.type === 'tags' ? 3 : 5; }
+function srchDoor(st) { return !!(st.tagEntry && !WIZ.srch.q); }
+function srchResultsHtml(st) {
+    const list = srchList(st);
+    const sel = WIZ.srch.zone === 'res' ? WIZ.wi : -1;
+    if (st.type === 'tags') {
+        return `<div class="tagsgrid">${list.map((t, i) =>
+            `<div class="tcell${i === sel ? ' focus' : ''}">${esc(t)}
+                <div class="om">${TAGMETA[t] ? TAGMETA[t] + '-min' : 'pool'}</div></div>`).join('')}</div>`;
+    }
+    const door = srchDoor(st)
+        ? `<div class="wtile tagentry${sel === 0 ? ' focus' : ''}">
+             <div class="tel">TAG POOLS<br><span style="font-weight:500;font-size:1.574vh;color:var(--dim)">Sitcom · Drama · genres…</span></div></div>`
+        : '';
+    const off = srchDoor(st) ? 1 : 0;
+    return `<div class="wall">${door}${list.map((x, i) => {
+        const img = posterUrl(x);
+        const bg = img ? `background-image:url('${img.replace(/'/g, '%27')}')` : '';
+        return `<div class="wtile${i + off === sel ? ' focus' : ''}" style="${bg}">
+            <div class="shade"></div>${srchOnStation(x) ? '<div class="onst">ON THIS STATION</div>' : ''}<div class="ttl">${esc(x.show_title || x.derived_tag)}</div></div>`;
+    }).join('')}</div>`;
+}
+function srchRerender(st) {
+    const q = $('sq'), r = $('sres'), c = $('scnt');
+    if (q) q.innerHTML = `${esc(WIZ.srch.q)}<span class="cur">▏</span>`;
+    if (r) r.innerHTML = srchResultsHtml(st);
+    if (c) c.textContent = `${srchList(st).length} match${srchList(st).length === 1 ? '' : 'es'}`;
+}
+function srchRefocus(st) {
+    document.querySelectorAll('.skbk').forEach((el, i) => {
+        const flat = [];
+        SKBROWS.forEach((row, ri) => row.forEach((k, ci) => flat.push([ri, ci])));
+        el.classList.toggle('focus', WIZ.srch.zone === 'kb'
+            && flat[i] && flat[i][0] === WIZ.srch.kr && flat[i][1] === WIZ.srch.kc);
+    });
+    const items = document.querySelectorAll('.sres .wtile, .sres .tcell');
+    items.forEach((el, i) => el.classList.toggle('focus',
+        WIZ.srch.zone === 'res' && i === WIZ.wi));
+    const foc = WIZ.srch.zone === 'res' ? items[WIZ.wi] : null;
+    if (foc) foc.scrollIntoView({block: 'center', behavior: SCROLLB});
+}
+function paintWiz() {
+    const st = WIZ.steps[WIZ.si];
+    let body = '';
+    if (st.type === 'shows' || st.type === 'tags') {
+        body = `<div class="srchwrap">
+            <div class="srail">
+                <div class="sq" id="sq">${esc(WIZ.srch.q)}<span class="cur">▏</span></div>
+                <div class="skb">${SKBROWS.map(row => row.map(k =>
+                    `<div class="skbk${k.t !== 'ch' ? ' wide' : ''}">${k.t === 'ch' ? k.c : k.label}</div>`).join('')).join('')}</div>
+                <div class="scnt" id="scnt">${srchList(st).length} matches</div>
+            </div>
+            <div class="sres" id="sres">${srchResultsHtml(st)}</div>
+        </div>`;
+    } else if (st.type === 'date') {
+        const c = WIZ.cal, y = c.getFullYear(), m = c.getMonth();
+        const first = new Date(y, m, 1).getDay();
+        const ndays = new Date(y, m + 1, 0).getDate();
+        body = `<div class="cal"><div class="calhead">${MONF[m]} ${y}</div><div class="calgrid">`
+            + ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(w => `<div class="calwd">${w}</div>`).join('')
+            + Array.from({length: first}, () => '<div class="calblank"></div>').join('')
+            + Array.from({length: ndays}, (_, i) =>
+                `<div class="wf calcell${i === WIZ.wi ? ' focus' : ''}">${i + 1}</div>`).join('')
+            + `</div></div>`;
+    } else if (st.type === 'text') {
+        const txt = WIZ.data[st.key] || '';
+        const o = WIZ.osk;
+        body = `<div class="oskfield">${esc(txt)}<span class="cur">▏</span></div>
+            <div class="osk2">${oskRows().map((row, ri) =>
+                `<div class="osk2row${ri === 2 ? ' r-asdf' : ''}">${row.map((key, ci) => {
+                    const lbl = key.t === 'ch'
+                        ? (o.caps && key.c >= 'a' && key.c <= 'z' ? key.c.toUpperCase() : key.c)
+                        : key.label;
+                    const cls = key.t === 'shift' ? ' k-wide' + (o.caps ? ' on' : '')
+                        : key.t === 'back' ? ' k-wide'
+                        : key.t === 'space' ? ' k-space'
+                        : key.t === 'mode' ? ' k-wide'
+                        : (key.t === 'cancel' || key.t === 'done') ? ' k-act' : '';
+                    return `<div class="oskkey${key.t === 'done' ? ' go' : ''}${cls}${ri === o.row && ci === o.col ? ' focus' : ''}">${esc(lbl)}</div>`;
+                }).join('')}</div>`).join('')}</div>`;
+    } else if (st.type === 'number') {
+        body = `<div class="numwrap">
+            <div class="sch" style="font-size:2.037vh">CHANNEL</div>
+            <div class="bignum wf${WIZ.wi === 0 ? ' focus' : ''}" style="border-radius:1.4vh;padding:1vh 3vh">${WIZ.data[st.key]}</div>
+            <div class="numsub">OK locks it in</div></div>`;
+    } else if (st.type === 'opts') {
+        body = `<div class="optlist">${st.opts.map((o, i) =>
+            `<div class="wf opt${i === WIZ.wi ? ' focus' : ''}">${esc(o.label)}${o.meta ? `<div class="om">${esc(o.meta)}</div>` : ''}</div>`).join('')}</div>`;
+    } else if (st.type === 'days') {
+        const sel = WIZ.data.days || [];
+        body = `<div class="optlist">${DOW.map((d, i) =>
+            `<div class="wf opt${sel.includes(d) ? ' on' : ''}${i === WIZ.wi ? ' focus' : ''}">${sel.includes(d) ? '✓ ' : ''}${CAP(d)}</div>`).join('')}
+            <div class="wf opt go${WIZ.wi === 7 ? ' focus' : ''}">Done</div></div>`;
+    } else if (st.type === 'time') {
+        const chips = chipsFor(st);
+        body = `<div class="tgrid">${chips.map((c, i) =>
+            `<div class="wf chip${i === WIZ.wi ? ' focus' : ''}">${fmtTime(c)}</div>`).join('')}</div>`;
+    }
+    $('view').innerHTML = `<div class="wizhead">
+        <div class="wiztitle">${esc(st.title || '')}</div>
+        <div class="wizsub">${esc(st.sub || '')} · step ${WIZ.si + 1} of ${WIZ.steps.length}</div>
+    </div>${body}`;
+    const crumbNames = {hours: 'Station hours', add: 'Add a show',
+        once: 'Just this once', find: 'Find a show',
+        'st-rename': 'Station', 'st-channel': 'Station', 'st-logo': 'Station'};
+    const crumb = WIZ.flow === 'new-station'
+        ? 'Home · <b>New station</b>'
+        : WIZ.flow === 'find'
+        ? 'Home · <b>Find a show</b>'
+        : `${esc(ST)} · <b>${crumbNames[WIZ.flow] || 'Edit'}</b>`;
+    setChrome(crumb, 'OK picks · Back steps back');
+    refocusWiz();
+}
+function refocusWiz() {
+    const els = document.querySelectorAll('.wf');
+    els.forEach((el, i) => el.classList.toggle('focus', i === WIZ.wi));
+    if (els[WIZ.wi]) els[WIZ.wi].scrollIntoView({block: 'center', behavior: SCROLLB});
+}
+function maybeInsertPerDay() {
+    // Leaving the days step of an ADD (slot kind, 2+ weekly days):
+    // offer per-day start times — one rule, one cursor, a different
+    // clock per day (2026-09-26: e.g. wed 3pm, thu 7pm, sun 1pm).
+    if (!WIZ || WIZ.flow !== 'add' || WIZ._askedPerDay) return;
+    const st = WIZ.steps[WIZ.si];
+    const doneDays = (st.type === 'opts' && st.key === 'days') || st.type === 'days';
+    if (!doneDays) return;
+    if (WIZ.data.kind !== 'slot' || WIZ.data.one_shot_date) return;
+    if ((WIZ.data.days || []).length < 2) return;
+    WIZ._askedPerDay = true;
+    WIZ.steps.splice(WIZ.si + 1, 0, {type: 'opts', key: '_perday', ins: 'days',
+        title: 'Same time every day?', opts: [
+            {label: 'Same time each day', value: false},
+            {label: 'A different time per day…', value: true}],
+        apply: v => {
+            if (!v) return;
+            const perDay = (WIZ.data.days || []).map(x =>
+                ({type: 'time', key: 'dt_' + x, ins: 'days',
+                  title: `${CAP(x)} — what time?`, def: '20:00'}));
+            const ti = WIZ.steps.findIndex(x => x.type === 'time' && x.key === 'start_time');
+            if (ti > WIZ.si) WIZ.steps.splice(ti, 1, ...perDay);
+            else WIZ.steps.splice(WIZ.si + 1, 0, ...perDay);
+        }});
+}
+function wizAdvance() {
+    maybeInsertPerDay();
+    if (WIZ.si >= WIZ.steps.length - 1) { wizFinish(); return; }
+    WIZ.si++;
+    setStep();
+    paint();
+}
+function wizBack() {
+    const st = WIZ.steps[WIZ.si];
+    if (st.type === 'tags' && WIZ._showsStep) {
+        // The tag grid replaced the show wall in place — swap it back.
+        WIZ.steps.splice(WIZ.si, 1, WIZ._showsStep);
+        WIZ._showsStep = null;
+        setStep(); paint(); return;
+    }
+    if (WIZ.si > 0) {
+        WIZ.si--;
+        setStep();
+        paint();
+    } else {
+        const ret = WIZ.ret; WIZ = null;
+        if (ret === 'hours') { enterHours(); return; }
+        if (ret === 'home') { enterHome(); return; }
+        if (ret === 'tonight') { enterTonight(); return; }
+        SCREEN = 'station'; paint();
+    }
+}
+function oskRefresh(key) {
+    const f = document.querySelector('.oskfield');
+    if (f) f.innerHTML = `${esc(WIZ.data[key] || '')}<span class="cur">▏</span>`;
+}
+function oskRefocus() {
+    document.querySelectorAll('.osk2 .oskkey.focus').forEach(e => e.classList.remove('focus'));
+    const rows = document.querySelectorAll('.osk2row');
+    const el = rows[WIZ.osk.row] && rows[WIZ.osk.row].children[WIZ.osk.col];
+    if (el) el.classList.add('focus');
+}
+function oskApplyCaps() {
+    const rows = document.querySelectorAll('.osk2row');
+    oskRows().forEach((row, ri) => row.forEach((key, ci) => {
+        const el = rows[ri] && rows[ri].children[ci];
+        if (!el) return;
+        if (key.t === 'ch' && key.c >= 'a' && key.c <= 'z')
+            el.textContent = WIZ.osk.caps ? key.c.toUpperCase() : key.c;
+        if (key.t === 'shift') el.classList.toggle('on', WIZ.osk.caps);
+    }));
+}
+function wizKey(k) {
+    const st = WIZ.steps[WIZ.si];
+    if (st.type === 'text') {
+        // Backspace edits while there's text; only an empty field
+        // (or Escape) steps back — the remote's Back key stays safe
+        // while typing.
+        const txt = WIZ.data[st.key] || '';
+        if (k === 'Backspace' && txt) { WIZ.data[st.key] = txt.slice(0, -1); oskRefresh(st.key); return; }
+        if (k === 'Escape' || k === 'Backspace') { wizBack(); return; }
+        if (/^[0-9]$/.test(k)) {
+            if (txt.length < 40) { WIZ.data[st.key] = txt + k; oskRefresh(st.key); }
+            return;
+        }
+        const o = WIZ.osk;
+        const R = oskRows();
+        if (k === 'ArrowRight') o.col = Math.min(R[o.row].length - 1, o.col + 1);
+        else if (k === 'ArrowLeft') o.col = Math.max(0, o.col - 1);
+        else if (k === 'ArrowDown') { o.row = Math.min(R.length - 1, o.row + 1); o.col = Math.min(o.col, R[o.row].length - 1); }
+        else if (k === 'ArrowUp') { o.row = Math.max(0, o.row - 1); o.col = Math.min(o.col, R[o.row].length - 1); }
+        else if (k === 'Enter') {
+            const key = R[o.row][o.col];
+            if (key.t === 'ch') {
+                if (txt.length < 40) {
+                    const c = (o.caps && key.c >= 'a' && key.c <= 'z') ? key.c.toUpperCase() : key.c;
+                    WIZ.data[st.key] = txt + c; oskRefresh(st.key);
+                }
+                return;
+            }
+            if (key.t === 'shift') { o.caps = !o.caps; oskApplyCaps(); return; }
+            if (key.t === 'mode') { o.mode = o.mode === 'sym' ? 'abc' : 'sym'; o.caps = false; o.col = Math.min(o.col, oskRows()[o.row].length - 1); paint(); return; }
+            if (key.t === 'back') { WIZ.data[st.key] = txt.slice(0, -1); oskRefresh(st.key); return; }
+            if (key.t === 'space') { if (txt && txt.length < 40) { WIZ.data[st.key] = txt + ' '; oskRefresh(st.key); } return; }
+            if (key.t === 'cancel') { wizBack(); return; }
+            const v = txt.trim();
+            if (!v && !st.allowEmpty) { toast('Give it a name'); return; }
+            WIZ.data[st.key] = v; wizAdvance(); return;
+        }
+        oskRefocus(); return;
+    }
+    if (k === 'Escape' || k === 'Backspace') { wizBack(); return; }
+    if (st.type === 'number') {
+        if (k === 'ArrowRight') WIZ.data[st.key] = chStep(WIZ.data[st.key], 1);
+        else if (k === 'ArrowLeft') WIZ.data[st.key] = chStep(WIZ.data[st.key], -1);
+        else if (k === 'ArrowUp') {
+            let v = WIZ.data[st.key] + 10;
+            if (!chFree(v)) v = chStep(v, 1);
+            if (chFree(v)) WIZ.data[st.key] = v;
+        } else if (k === 'ArrowDown') {
+            let v = WIZ.data[st.key] - 10;
+            if (!chFree(v)) v = chStep(v, -1);
+            if (chFree(v)) WIZ.data[st.key] = v;
+        } else if (k === 'Enter') {
+            if (chFree(WIZ.data[st.key])) wizAdvance();
+            else toast('That channel is taken');
+            return;
+        }
+        const bn = document.querySelector('.bignum');
+        if (bn) bn.textContent = WIZ.data[st.key];
+        return;
+    }
+    if (st.type === 'shows' || st.type === 'tags') {
+        const S = WIZ.srch;
+        const list = srchList(st);
+        const off = srchDoor(st) ? 1 : 0;
+        const n = list.length + off;
+        const cols = srchCols(st);
+        const type = ch => {
+            if (S.q.length < 30) { S.q += ch; WIZ.wi = 0; srchRerender(st); srchRefocus(st); }
+        };
+        if (/^[0-9]$/.test(k)) { type(k); return; }
+        if (k === 'Backspace' && S.q) { S.q = S.q.slice(0, -1); WIZ.wi = 0; srchRerender(st); srchRefocus(st); return; }
+        if (S.zone === 'kb') {
+            const kn = SKBROWS[S.kr].length;
+            if (k === 'ArrowRight') {
+                if (S.kc < kn - 1) S.kc++;
+                else if (n) { S.zone = 'res'; WIZ.wi = Math.min(WIZ.wi, n - 1); }
+            }
+            else if (k === 'ArrowLeft' && S.kc > 0) S.kc--;
+            else if (k === 'ArrowDown') { S.kr = Math.min(SKBROWS.length - 1, S.kr + 1); S.kc = Math.min(S.kc, SKBROWS[S.kr].length - 1); }
+            else if (k === 'ArrowUp') { S.kr = Math.max(0, S.kr - 1); S.kc = Math.min(S.kc, SKBROWS[S.kr].length - 1); }
+            else if (k === 'Enter') {
+                const key = SKBROWS[S.kr][S.kc];
+                if (key.t === 'ch') { type(key.c); return; }
+                if (key.t === 'space') { if (S.q) type(' '); return; }
+                S.q = S.q.slice(0, -1); WIZ.wi = 0; srchRerender(st); srchRefocus(st); return;
+            }
+            srchRefocus(st); return;
+        }
+        if (k === 'ArrowRight' && WIZ.wi < n - 1) WIZ.wi++;
+        else if (k === 'ArrowLeft') {
+            if (WIZ.wi % cols === 0 || !n) { S.zone = 'kb'; }
+            else WIZ.wi--;
+        }
+        else if (k === 'ArrowDown' && WIZ.wi + cols < n) WIZ.wi += cols;
+        else if (k === 'ArrowUp' && WIZ.wi - cols >= 0) WIZ.wi -= cols;
+        else if (k === 'Enter') {
+            if (st.type === 'shows' && srchDoor(st) && WIZ.wi === 0) {
+                WIZ._showsStep = st;
+                WIZ.steps.splice(WIZ.si, 1, {type: 'tags', title: 'Tag pools',
+                    sub: `Pick a pool for ${ST}`});
+                setStep(); paint(); return;
+            }
+            const pick = list[WIZ.wi - off];
+            if (!pick) return;
+            WIZ.data.source = st.type === 'tags'
+                ? {type: 'tag_pool', ref: pick, title: pick, tag: pick}
+                : {type: 'show', ref: pick.derived_tag,
+                   title: pick.show_title || pick.derived_tag, tag: pick.derived_tag};
+            if (st.apply && st.apply(WIZ.data.source)) return;
+            wizAdvance(); return;
+        }
+        srchRefocus(st); return;
+    }
+    if (st.type === 'date') {
+        if (['ArrowRight','ArrowLeft','ArrowDown','ArrowUp'].includes(k)) {
+            const delta = k === 'ArrowRight' ? 1 : k === 'ArrowLeft' ? -1
+                        : k === 'ArrowDown' ? 7 : -7;
+            const nd = new Date(WIZ.cal); nd.setDate(nd.getDate() + delta);
+            const today = new Date(); today.setHours(0, 0, 0, 0);
+            if (st.min === 'today' && nd < today) return;
+            const sameMonth = nd.getMonth() === WIZ.cal.getMonth()
+                && nd.getFullYear() === WIZ.cal.getFullYear();
+            WIZ.cal = nd; WIZ.wi = nd.getDate() - 1;
+            if (sameMonth) refocusWiz(); else paint();
+            return;
+        }
+        if (k === 'Enter') {
+            const v = isoOf(WIZ.cal);
+            if (st.after === 'windowEnd' && WIZ.data.active_from
+                    && v < WIZ.data.active_from) {
+                toast('Ends before it starts — pick a later date'); return;
+            }
+            WIZ.data[st.key] = v; wizAdvance(); return;
+        }
+    } else if (st.type === 'opts') {
+        if (k === 'ArrowDown') WIZ.wi = Math.min(st.opts.length - 1, WIZ.wi + 1);
+        else if (k === 'ArrowUp') WIZ.wi = Math.max(0, WIZ.wi - 1);
+        else if (k === 'Enter') {
+            const o = st.opts[WIZ.wi];
+            if (st.isDays) {
+                // re-picking wipes anything a previous pick inserted
+                for (let i = WIZ.steps.length - 1; i > WIZ.si; i--)
+                    if (WIZ.steps[i].ins === 'days') WIZ.steps.splice(i, 1);
+                delete WIZ.data.one_shot_date;
+                delete WIZ.data.active_from; delete WIZ.data.active_to;
+                WIZ.data.annual = false;
+                WIZ._askedPerDay = false;
+                delete WIZ.data.day_times;
+            }
+            if (o.value === '__custom__') {
+                WIZ.steps.splice(WIZ.si + 1, 0, {type: 'days', ins: 'days',
+                    title: 'Pick the days', sub: 'OK toggles a day · Done continues'});
+                WIZ.data.days = [];
+                WIZ.si++; setStep(); paint(); return;
+            }
+            if (o.value === '__oneshot__') {
+                WIZ.data.days = [];
+                WIZ.steps.splice(WIZ.si + 1, 0, {type: 'date', key: 'one_shot_date',
+                    ins: 'days', min: 'today', title: 'Which date?',
+                    sub: 'A single dated airing'});
+                WIZ.si++; setStep(); paint(); return;
+            }
+            if (o.value === '__annual__') {
+                WIZ.data.annual = true;
+                WIZ.steps.splice(WIZ.si + 1, 0,
+                    {type: 'date', key: 'active_from', ins: 'days',
+                     title: 'Window starts…', sub: 'Runs every year (holidays etc.)'},
+                    {type: 'date', key: 'active_to', ins: 'days', after: 'windowEnd',
+                     title: '…window ends', sub: 'Runs every year'},
+                    {type: 'opts', key: 'days', ins: 'days', isDays: true,
+                     title: 'Which days inside the window?', opts: DAYOPTS});
+                WIZ.si++; setStep(); paint(); return;
+            }
+            WIZ.data[st.key] = Array.isArray(o.value) ? o.value.slice() : o.value;
+            if (st.apply) st.apply(o.value);
+            wizAdvance(); return;
+        }
+    } else if (st.type === 'days') {
+        if (k === 'ArrowDown') WIZ.wi = Math.min(7, WIZ.wi + 1);
+        else if (k === 'ArrowUp') WIZ.wi = Math.max(0, WIZ.wi - 1);
+        else if (k === 'Enter') {
+            if (WIZ.wi === 7) {
+                if (!(WIZ.data.days || []).length) { toast('Pick at least one day'); return; }
+                // canonical order
+                WIZ.data.days = DOW.filter(d => WIZ.data.days.includes(d));
+                // this step stands in for the preset — skip straight on
+                wizAdvance(); return;
+            }
+            const d = DOW[WIZ.wi], sel = WIZ.data.days || (WIZ.data.days = []);
+            const at = sel.indexOf(d);
+            if (at >= 0) sel.splice(at, 1); else sel.push(d);
+            paint(); return;
+        }
+    } else if (st.type === 'time') {
+        const chips = chipsFor(st), cols = 6, n = chips.length;
+        if (k === 'ArrowRight' && WIZ.wi < n - 1) WIZ.wi++;
+        else if (k === 'ArrowLeft' && WIZ.wi > 0) WIZ.wi--;
+        else if (k === 'ArrowDown' && WIZ.wi + cols < n) WIZ.wi += cols;
+        else if (k === 'ArrowUp' && WIZ.wi - cols >= 0) WIZ.wi -= cols;
+        else if (k === 'Enter') {
+            const v = chips[WIZ.wi];
+            if (st.after === 'fillEnd' && mins(v) <= mins(WIZ.data.start_time)) {
+                toast(`Must end after ${fmtTime(WIZ.data.start_time)} — overnight is two fills`);
+                return;
+            }
+            WIZ.data[st.key] = v; wizAdvance(); return;
+        }
+    }
+    refocusWiz();
+}
+function wizFinish() {
+    const d = WIZ.data, flow = WIZ.flow, rule = WIZ.rule, editRow = WIZ.editRow,
+        pre = WIZ.pre, once = WIZ.once;
+    WIZ = null;
+    if (flow === 'add') {
+        SCREEN = 'station'; paint();
+        const dts = {};
+        (d.days || []).forEach(x => { if (d['dt_' + x]) dts[x] = d['dt_' + x]; });
+        if (Object.keys(dts).length) {
+            d.day_times = dts;
+            d.start_time = dts[d.days[0]];
+        }
+        const when = d.one_shot_date ? `only ${fmtDate(d.one_shot_date)}`
+            : d.annual ? `${dayLabel(d.days)} · yearly ${fmtDate(d.active_from)}–${fmtDate(d.active_to)}`
+            : dayLabel(d.days);
+        const time = d.kind === 'fill'
+            ? `${fmtTime(d.start_time)}–${fmtTime(d.end_time)}`
+            : (d.day_times
+                ? d.days.map(x => `${CAP(x.slice(0, 3))} ${fmtTime(dts[x])}`).join(' · ')
+                : fmtTime(d.start_time));
+        const ord = (d.source.type === 'show'
+            ? (d.order === 'sequential' ? 'in order' : 'shuffle') : 'pool shuffle')
+            + (d.anchor === 'from_start' ? ' from ep 1' : '');
+        if (pre && pre.carve) d._carve = pre;
+        // Replace-just-this-slot: picking Replace WAS the who-wins
+        // answer vs the block being carved, so its contest rides the
+        // save pre-answered (fill owners never contest — slots
+        // outrank fill chunks structurally).
+        if (pre && pre.replace) d._replace = pre.replace;
+        // Preview BEFORE the confirm, so displacement notes are part
+        // of what the user approves — the confirm IS the consent.
+        (async () => {
+            let note = '';
+            try {
+                const res = await api('/studio/rule/preview',
+                    {method: 'POST', body: JSON.stringify(buildRulePayload(d))});
+                const b = await res.json();
+                const ws = b.warnings || [];
+                if (ws.length) note = ' ⚠ ' + ws.slice(0, 2).map(w => w.message).join(' ');
+            } catch (e) {}
+            const carveTxt = d._carve ? ' · puts these hours back on the air' : '';
+            const repTxt = d._replace
+                ? ` · replaces ${d._replace.name} just here — the rest of its block stays` : '';
+            openSheet({title: `Add to ${ST}?`,
+                meta: `${d.source.title} · ${when} · ${time} · ${d.duration}-min · ${ord}${carveTxt}${repTxt}${note}`,
+                acts: [{label: 'Add & rebuild now'}, {label: 'Add — rebuild later'}, {label: 'Cancel'}],
+                cb: i => { if (i < 2) createRule(d, i === 0, !!note); }});
+        })();
+    } else if (flow === 'edit-time') {
+        SCREEN = 'station'; paint();
+        updateRule(rule.uuid, {start_time: d.start_time}, 'Time changed');
+    } else if (flow === 'edit-times') {
+        SCREEN = 'station'; paint();
+        const dts = {};
+        rule.days.forEach(x => { dts[x] = d['dt_' + x]; });
+        const uniq = [...new Set(Object.values(dts))];
+        const fields = uniq.length === 1
+            ? {start_time: uniq[0], day_times: null}
+            : {start_time: dts[rule.days[0]], day_times: dts};
+        updateRule(rule.uuid, fields, 'Times changed');
+    } else if (flow === 'edit-days') {
+        SCREEN = 'station'; paint();
+        updateRule(rule.uuid, {days: d.days}, 'Days changed');
+    } else if (flow === 'edit-span') {
+        SCREEN = 'station'; paint();
+        updateRule(rule.uuid, {start_time: d.start_time, end_time: d.end_time}, 'Hours changed');
+    } else if (flow === 'edit-date') {
+        SCREEN = 'station'; paint();
+        updateRule(rule.uuid, {one_shot_date: d.one_shot_date}, 'Date changed');
+    } else if (flow === 'set-cursor') {
+        SCREEN = 'station'; paint();
+        (async () => {
+            try {
+                const res = await api('/studio/rule/set-cursor', {method: 'POST',
+                    body: JSON.stringify({uuid: rule.uuid, index: d.index})});
+                const b = await res.json().catch(() => ({}));
+                if (!res.ok) { errSheet('Couldn\'t move the cursor', typeof b.detail === 'string' ? b.detail : ''); return; }
+                toast('Next up moved');
+                await reloadStation();
+            } catch (e) {}
+        })();
+    } else if (flow === 'add-rerun') {
+        SCREEN = 'station'; paint();
+        openSheet({title: `Rerun of ${ruleBits(rule).title}?`,
+            meta: `${dayLabel(d.days)} · ${fmtTime(d.start_time)} · ${d.rerun_count > 1 ? `the last ${d.rerun_count} episodes back-to-back` : "always the main run's latest episode"} — never advances the main run`,
+            acts: [{label: 'Add the rerun'}, {label: 'Cancel'}],
+            cb: async i => {
+                if (i !== 0) return;
+                saveWithContests('/studio/rule/create', {
+                    station_name: ST, source_type: 'show',
+                    source_ref: rule.source_ref, days: d.days,
+                    start_time: d.start_time,
+                    duration_minutes: rule.duration_minutes,
+                    order_mode: 'shuffle', kind: 'slot',
+                    ...(pre && pre.carve ? {offair_answer: 'carve'} : {}),
+                    ...(pre && pre.replace ? {preemptions:
+                        [{other_uuid: pre.replace.uuid, take: true}]} : {}),
+                    rerun_of: rule.uuid,
+                    rerun_count: d.rerun_count || 1,
+                }, async (res, b) => {
+                    if (!res.ok) {
+                        const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
+                        errSheet('Couldn\'t add it', det); return;
+                    }
+                    toast('Rerun slot added');
+                    await reloadStation();
+                    askRebuild();
+                });
+            }});
+    } else if (flow === 'once') {
+        SCREEN = 'tonight'; paint();
+        openSheet({title: `${d.source.title} — just this once?`,
+            meta: `${once.dayTxt} · ${fmtTime(once.time)} · instead of ${once.instead} — one time only, then back to normal.`,
+            acts: [{label: 'Make the change'}, {label: 'Cancel'}],
+            cb: i => { if (i === 0) saveOnce(d, once); }});
+    } else if (flow === 'edit-spacing') {
+        SCREEN = 'station'; paint();
+        updateRule(rule.uuid, {min_days_between_repeats: d.spacing},
+                   d.spacing == null ? 'Spacing back to the default'
+                       : d.spacing === 0 ? 'Repeats allowed anytime'
+                       : `Repeats spaced ${d.spacing} days`);
+    } else if (flow === 'st-rename') {
+        SCREEN = 'station'; paint();
+        const nm = (d.name || '').trim();
+        if (!nm || nm === ST) { toast('Name unchanged'); }
+        else openSheet({title: `Rename to “${nm}”?`,
+            meta: 'Rules, schedule and history all follow the new name.',
+            acts: [{label: 'Rename it'}, {label: 'Cancel'}],
+            cb: i => { if (i === 0) saveStationConf({network_name: nm}, `Now “${nm}”`, nm); }});
+    } else if (flow === 'st-channel') {
+        SCREEN = 'station'; paint();
+        openSheet({title: `Move ${ST} to CH ${d.channel}?`,
+            meta: 'The dial updates everywhere at the next rebuild/retune.',
+            acts: [{label: 'Move it'}, {label: 'Cancel'}],
+            cb: i => { if (i === 0) saveStationConf({channel_number: d.channel},
+                `CH ${d.channel} it is`); }});
+    } else if (flow === 'st-logo') {
+        SCREEN = 'station'; paint();
+        saveStationConf({channel_logo: d.logo},
+            d.logo ? 'Logo changed' : 'Logo removed');
+    } else if (flow === 'edit-label') {
+        SCREEN = 'station'; paint();
+        updateRule(rule.uuid, {label: d.label || ''},
+                   d.label ? 'Nicknamed' : 'Nickname cleared');
+    } else if (flow === 'edit-window') {
+        SCREEN = 'station'; paint();
+        updateRule(rule.uuid, {active_from: d.active_from, active_to: d.active_to}, 'Window changed');
+    } else if (flow === 'new-station') {
+        SCREEN = 'home'; paint();
+        openSheet({title: `Launch ${d.name}?`,
+            meta: `CH ${d.channel} · ${d.commercial_free ? 'commercial-free' : 'with commercial breaks'} · starts empty — add shows next`,
+            acts: [{label: 'Create the station'}, {label: 'Cancel'}],
+            cb: i => { if (i === 0) createStation(d); }});
+    } else if (flow === 'hours') {
+        finishHoursFlow(d, editRow);
+    }
+}
+function buildRulePayload(d) {
+    const payload = {station_name: ST, source_type: d.source.type,
+        source_ref: d.source.ref, days: d.days || [],
+        start_time: d.start_time, duration_minutes: d.duration,
+        order_mode: d.order || 'shuffle', kind: d.kind};
+    if (d.kind === 'fill') payload.end_time = d.end_time;
+    if (d._replace)
+        payload.preemptions = [{other_uuid: d._replace.uuid, take: true}];
+    if (d.anchor === 'from_start') payload.anchor = 'from_start';
+    if (d.label) payload.label = d.label;
+    if (d.day_times) payload.day_times = d.day_times;
+    if (d.one_shot_date) payload.one_shot_date = d.one_shot_date;
+    if (d.annual) {
+        payload.annual = true;
+        payload.active_from = d.active_from;
+        payload.active_to = d.active_to;
+    }
+    return payload;
+}
+async function createRule(d, rebuildNow, warnedAlready) {
+    // Carve consent rides the save itself — the server clears the
+    // authored off-air cells AFTER the rule lands (atomic; review
+    // 2026-09-27: pre-carving left the hours cleared with no rule
+    // when the save then failed or was cancelled).
+    const payload = buildRulePayload(d);
+    if (d._carve) payload.offair_answer = 'carve';
+    saveWithContests('/studio/rule/create', payload, async (res, b) => {
+        if (!res.ok) {
+            const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
+            errSheet('Couldn\'t add it', det); return;
+        }
+        toast(`${d.source.title} added`);
+        await reloadStation();
+        // Info notes included — a slot landing inside a day-part fill
+        // is fine-by-design but the couch should still hear it
+        // (2026-09-26: it used to stay silent). Skipped when the
+        // confirm sheet already carried the same notes.
+        const warn = warnedAlready ? [] : (b.warnings || []);
+        if (warn.length) openSheet({title: 'Heads up',
+            meta: warn.slice(0, 2).map(w => w.message).join('  '),
+            acts: [{label: 'OK'}],
+            cb: () => { if (rebuildNow) doRebuild(); }});
+        else if (rebuildNow) doRebuild();
+    });
+}
+
+/* ================= TONIGHT ================= */
+async function enterTonight() {
+    try {
+        const r = await api('/studio/lineup?station=' + encodeURIComponent(ST) + '&hours=14');
+        const b = await r.json();
+        BLOCKS = b.blocks || [];
+    } catch (e) { return; }
+    SCREEN = 'tonight';
+    const now = Date.now();
+    tonIdx = Math.max(0, BLOCKS.findIndex(x =>
+        new Date(x.start) <= now && now < new Date(x.end)));
+    paint();
+}
+function paintTonight() {
+    const now = Date.now();
+    const rows = BLOCKS.map((x, i) => {
+        const cur = new Date(x.start) <= now && now < new Date(x.end);
+        const epi = (x.show && x.title && x.title !== x.show) ? x.title : '';
+        const sub = [x.sxe, epi].filter(Boolean).join(' · ');
+        return `<div class="lrow${cur ? ' now' : ''}${i === tonIdx ? ' focus' : ''}">
+            <div class="lt">${fmtClock(x.start)}</div>
+            <div><div class="lttl">${esc(x.show || x.title)}</div>${sub ? `<div class="lsub">${esc(sub)}</div>` : ''}</div>
+            ${cur ? '<span class="lchip">ON NOW</span>' : ''}</div>`;
+    }).join('');
+    $('view').innerHTML = `<div class="wizhead">
+            <div class="wiztitle">Tonight on ${esc(ST)}</div>
+            <div class="wizsub">The schedule as it will air</div></div>
+        <div class="lrows">${rows || '<div class="empty">Nothing scheduled in the next 14 hours.</div>'}</div>`;
+    setChrome(`${esc(ST)} · <b>Tonight</b>`, 'OK: why is this on · Up/Down scroll<br>Back returns');
+    refocusTonight();
+}
+function refocusTonight() {
+    const els = document.querySelectorAll('.lrow');
+    els.forEach((el, i) => el.classList.toggle('focus', i === tonIdx));
+    if (els[tonIdx]) els[tonIdx].scrollIntoView({block: 'center', behavior: SCROLLB});
+}
+function tonightKey(k) {
+    if (k === 'Escape' || k === 'Backspace') { SCREEN = 'station'; paint(); return; }
+    if (k === 'ArrowDown') tonIdx = Math.min(BLOCKS.length - 1, tonIdx + 1);
+    else if (k === 'ArrowUp') tonIdx = Math.max(0, tonIdx - 1);
+    else if (k === 'Enter' && BLOCKS[tonIdx]) { openBlockSheet(BLOCKS[tonIdx]); return; }
+    refocusTonight();
+}
+
+/* ---- "Why is this on?" + "Just this once" (Tier 3, 2026-09-26) ---- */
+async function openBlockSheet(b) {
+    let why = null;
+    try {
+        const r = await api('/studio/why?station=' + encodeURIComponent(ST)
+            + '&at=' + encodeURIComponent(b.start));
+        if (r.ok) why = await r.json();
+    } catch (e) {}
+    const lines = (why && why.lines) || ['The decision trail is unavailable right now.'];
+    const owner = (why && why.owner) || {};
+    const canOnce = new Date(b.start).getTime() > Date.now() + 11 * 60000;
+    const acts = [];
+    if (canOnce) acts.push({label: 'Something else, just this once…'});
+    if (owner.is_once) acts.push({label: 'Remove the one-time change', danger: true});
+    if (owner.rule_uuid && PROGS.some(g => g.rules.some(r => r.uuid === owner.rule_uuid)))
+        acts.push({label: 'Go to the show'});
+    acts.push({label: 'OK'});
+    openSheet({title: b.show || b.title, metaLines: lines, acts,
+        cb: (i, label) => {
+            if (label.startsWith('Something else')) startOnceFlow(b);
+            else if (label.startsWith('Remove the one-time')) confirmOnceDelete(b, owner.override_id);
+            else if (label === 'Go to the show') {
+                SCREEN = 'station'; zone = 'tiles';
+                tileIdx = Math.max(0, PROGS.findIndex(g =>
+                    g.rules.some(r => r.uuid === owner.rule_uuid)));
+                paint();
+                const rule = RULES.find(r => r.uuid === owner.rule_uuid);
+                if (rule) openRuleSheet(rule);
+            }
+        }});
+}
+function startOnceFlow(b) {
+    if (!WSHOWS.length)
+        WSHOWS = ALLSHOWS.filter(s => s.derived_tag)
+            .sort((x, y) => (x.show_title || '').localeCompare(y.show_title || ''));
+    if (!TAGLIST.length)
+        TAGLIST = Object.keys(TAGMETA).sort((x, y) => x.localeCompare(y));
+    const st = new Date(b.start), en = new Date(b.end);
+    const ctx = {
+        date: b.start.slice(0, 10),
+        time: `${String(st.getHours()).padStart(2, '0')}:${String(st.getMinutes()).padStart(2, '0')}`,
+        dur: Math.max(30, Math.round((en - st) / 60000)),
+        instead: b.show || b.title,
+        dayTxt: st.toLocaleDateString([], {weekday: 'long', month: 'short', day: 'numeric'}),
+    };
+    startWiz({flow: 'once', ret: 'tonight', steps: [
+        {type: 'shows', tagEntry: true,
+         title: `${ctx.dayTxt} ${fmtTime(ctx.time)} — just this once, what airs?`,
+         sub: `Instead of ${ctx.instead} · one time only, then back to normal`},
+    ]});
+    WIZ.once = ctx;
+}
+function confirmOnceDelete(b, oid) {
+    openSheet({title: 'Remove the one-time change?',
+        meta: `${b.show || b.title} goes back to whatever the regular schedule puts here.`,
+        acts: [{label: 'Remove it', danger: true}, {label: 'Keep it'}],
+        cb: async i => {
+            if (i !== 0) return;
+            try {
+                const r = await api('/studio/once/delete',
+                    {method: 'POST', body: JSON.stringify({id: oid})});
+                const bd = await r.json().catch(() => ({}));
+                if (!r.ok) { errSheet('Couldn\'t remove it', String(bd.detail || '')); return; }
+                toast('Removed — schedule healing…');
+                watchOnce(bd.task_id);
+            } catch (e) {}
+        }});
+}
+async function saveOnce(d, ctx) {
+    try {
+        const r = await api('/studio/once', {method: 'POST', body: JSON.stringify({
+            station: ST, date: ctx.date, start_time: ctx.time,
+            duration_minutes: ctx.dur,
+            source_type: d.source.type, source_ref: d.source.ref,
+            label: d.source.title,
+        })});
+        const b = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
+            errSheet('Couldn\'t set it', det); return;
+        }
+        toast('One-time change saved — updating the schedule…');
+        const ws = (b.warnings || []).map(w => w.message).filter(Boolean);
+        if (ws.length)
+            openSheet({title: 'Heads up', meta: ws.slice(0, 2).join('  '),
+                acts: [{label: 'OK'}]});
+        watchOnce(b.task_id);
+    } catch (e) {}
+}
+function watchOnce(taskId) {
+    if (!taskId) { enterTonight(); return; }
+    const poll = async () => {
+        let s = null;
+        try {
+            s = await (await api('/studio/once/status?task_id=' + taskId)).json();
+        } catch (e) {}
+        const state = s && (s.state || (s.run && s.run.state));
+        if (!state || state === 'running') { setTimeout(poll, 2000); return; }
+        toast(state === 'done' || state === 'finished' ? 'Schedule updated' : 'Schedule update finished');
+        if (SCREEN === 'tonight') enterTonight();
+    };
+    setTimeout(poll, 2000);
+}
+
+/* ================= WEEK PREVIEW (dry-run) ================= */
+let PREV = null;   // null = building · {days:[{key,label,blocks}], di, bi}
+async function enterPreview() {
+    SCREEN = 'preview'; PREV = null; paint();
+    let tid = null;
+    try {
+        const r = await api('/studio/preview-schedule', {method: 'POST',
+            body: JSON.stringify({station: ST, days: 7})});
+        const b = await r.json();
+        if (r.ok) tid = b.task_id;
+    } catch (e) {}
+    if (!tid) {
+        SCREEN = 'station'; paint();
+        errSheet('Couldn\'t start the preview', 'The station manager may be busy — try again.');
+        return;
+    }
+    const poll = async () => {
+        if (SCREEN !== 'preview') return;   // user backed out — drop it
+        let s = null;
+        try {
+            s = await (await api('/studio/preview-schedule/status?task_id=' + tid)).json();
+        } catch (e) {}
+        if (!s || !s.state || s.state === 'running') { setTimeout(poll, 2000); return; }
+        if (s.state !== 'done') {
+            SCREEN = 'station'; paint();
+            errSheet('Preview failed', String(s.error || '').slice(0, 200));
+            return;
+        }
+        const by = {};
+        (((s.result || {}).blocks) || []).forEach(x => {
+            const key = String(x.start).slice(0, 10);
+            (by[key] = by[key] || []).push(x);
+        });
+        const days = Object.keys(by).sort().map(k => ({key: k, blocks: by[k],
+            label: new Date(k + 'T12:00:00').toLocaleDateString([],
+                {weekday: 'long', month: 'short', day: 'numeric'})}));
+        PREV = {days, di: 0, bi: 0};
+        paint();
+    };
+    poll();
+}
+function paintPreview() {
+    if (!PREV) {
+        $('view').innerHTML = `<div class="wizhead">
+                <div class="wiztitle">Previewing the week on ${esc(ST)}</div>
+                <div class="wizsub">Running the real schedule builder against a copy — nothing goes live</div></div>
+            <div class="empty">Building the week… this takes a minute.</div>`;
+        setChrome(`${esc(ST)} · <b>Preview</b>`, 'Back cancels');
+        return;
+    }
+    const day = PREV.days[PREV.di] || {label: '', blocks: []};
+    const rows = day.blocks.map((x, i) =>
+        `<div class="lrow${i === PREV.bi ? ' focus' : ''}">
+            <div class="lt">${fmtClock(x.start)}</div>
+            <div><div class="lttl">${x.offair ? 'Off the air' : esc(x.title || '?')}</div>
+            <div class="lsub">until ${fmtClock(x.end)}</div></div></div>`).join('');
+    $('view').innerHTML = `<div class="wizhead">
+            <div class="wiztitle">${esc(day.label)} — as it would air</div>
+            <div class="wizsub">Dry run · day ${PREV.di + 1} of ${PREV.days.length} · ◀ ▶ changes the day</div></div>
+        <div class="lrows">${rows || '<div class="empty">Nothing in this window.</div>'}</div>`;
+    setChrome(`${esc(ST)} · <b>Preview</b>`, '◀ ▶ day · Up/Down scroll · Back returns');
+    refocusPreview();
+}
+function refocusPreview() {
+    const els = document.querySelectorAll('.lrow');
+    els.forEach((el, i) => el.classList.toggle('focus', i === PREV.bi));
+    if (els[PREV.bi]) els[PREV.bi].scrollIntoView({block: 'center', behavior: SCROLLB});
+}
+function previewKey(k) {
+    if (k === 'Escape' || k === 'Backspace') { PREV = null; SCREEN = 'station'; paint(); return; }
+    if (!PREV) return;
+    const n = (PREV.days[PREV.di] || {blocks: []}).blocks.length;
+    if (k === 'ArrowDown') PREV.bi = Math.min(Math.max(0, n - 1), PREV.bi + 1);
+    else if (k === 'ArrowUp') PREV.bi = Math.max(0, PREV.bi - 1);
+    else if (k === 'ArrowRight') { PREV.di = Math.min(PREV.days.length - 1, PREV.di + 1); PREV.bi = 0; paintPreview(); return; }
+    else if (k === 'ArrowLeft') { PREV.di = Math.max(0, PREV.di - 1); PREV.bi = 0; paintPreview(); return; }
+    refocusPreview();
+}
+
+/* ================= WEEK GRID ================= */
+const GPAL = ['#46b6e8','#e06c6c','#5dcaa5','#b18cf0','#f0997b','#7fcdec','#c9d86b','#e88bb5'];
+let gDay = 0, gRow = 40;   // grid cursor: day column, half-hour row
+let gridJump = false;      // OK'd a grid cell: Back from the rule returns HERE
+const gColor = u => { const i = RULES.findIndex(r => r.uuid === u); return GPAL[(i < 0 ? 0 : i) % GPAL.length]; };
+function cellOwner(d, i) {
+    // Mirrors the portal grid + the generator's precedence: fills
+    // under slots; same-kind contests resolved by the recorded
+    // claim-stack edges (latest answer wins a pair).
+    const min = i * 30;
+    const claim = r => {
+        if (!r.enabled || !(r.days || []).includes(d)) return false;
+        const st = mins(((r.day_times || {})[d]) || r.start_time);
+        const en = (r.kind === 'fill' && r.end_time)
+            ? mins(r.end_time) : st + r.duration_minutes;
+        return min >= st && min < en;
+    };
+    const all = RULES.filter(claim);
+    if (!all.length) return null;
+    const slots = all.filter(r => r.kind !== 'fill');
+    let pool = slots.length ? slots : all;
+    if (pool.length > 1) {
+        const present = new Set(pool.map(r => r.uuid));
+        const beat = {};
+        PREEMPTS.forEach(e => {
+            if (!present.has(e.winner_uuid) || !present.has(e.loser_uuid)) return;
+            if (e.days && !e.days.includes(d)) return;
+            if (e.start_minute != null && e.end_minute != null
+                && !(e.start_minute <= min && min < e.end_minute)) return;
+            beat[[e.winner_uuid, e.loser_uuid].sort().join()] = e.loser_uuid;
+        });
+        const losers = new Set(Object.values(beat));
+        const alive = pool.filter(r => !losers.has(r.uuid));
+        pool = alive.length ? alive : pool;
+        // Specificity rung (2026-09-27, mirrors the generator): with
+        // no explicit who-wins edge, the NARROWER fill wins its
+        // overlap — a carve beats the all-day background it sits in.
+        if (pool.length > 1 && pool.every(r => r.kind === 'fill' && r.end_time)) {
+            const span = r => mins(r.end_time)
+                - mins(((r.day_times || {})[d]) || r.start_time);
+            pool = [...pool].sort((a, b) => span(b) - span(a));
+        }
+    }
+    return pool[pool.length - 1];
+}
+function offAt(d, i) {
+    const min = i * 30;
+    return ((HRS && HRS.rows) || []).some(r =>
+        r.days.includes(d) && min >= mins(r.start_time)
+        && min < (r.end_time === '24:00' ? 1440 : mins(r.end_time)));
+}
+function darkAt(d, i) {
+    // implicit dark: nothing scheduled at all (server-computed, conf-aware)
+    const min = i * 30;
+    return ((HRS && HRS.dark_rows) || []).some(r =>
+        r.days.includes(d) && min >= mins(r.start_time)
+        && min < (r.end_time === '24:00' ? 1440 : mins(r.end_time)));
+}
+async function enterGrid() {
+    try {
+        const r = await api('/studio/hours?station=' + encodeURIComponent(ST));
+        HRS = await r.json();
+    } catch (e) { HRS = {rows: []}; }
+    SCREEN = 'grid';
+    gridJump = false;
+    const now = new Date();
+    gDay = (now.getDay() + 6) % 7;   // DOW starts Monday
+    gRow = now.getHours() * 2 + (now.getMinutes() >= 30 ? 1 : 0);
+    paint();
+}
+function paintGrid() {
+    const now = new Date();
+    const nowRow = now.getHours() * 2 + (now.getMinutes() >= 30 ? 1 : 0);
+    // Row 1 = day headers; half-hour i lives on grid row i+2.
+    let html = '<div class="ggrid"><div class="ghbar"></div><div style="grid-row:1"></div>'
+        + DOW.map((d, di) => `<div class="gh" style="grid-column:${di + 2};grid-row:1">${CAP(d.slice(0, 3))}</div>`).join('');
+    for (let i = 0; i < 48; i += 2) {
+        const t = `${String(i / 2).padStart(2, '0')}:00`;
+        html += `<div class="gtm" style="grid-row:${i + 2}/${i + 4}">${fmtTime(t)}</div>`;
+    }
+    // Per-cell chips, each carrying its name — the web grid's look,
+    // TV-sized (2026-09-26: each cell carries its name, as on the
+    // web, rather than giant merged blocks).
+    DOW.forEach((d, di) => {
+        for (let i = 0; i < 48; i++) {
+            // Off-air outranks EVERY rule at generation (the _dark
+            // gate), so the grid paints it on top too — a fill "under"
+            // dark hours never airs there and shouldn't look like it.
+            if (offAt(d, i)) {
+                html += `<div class="gc off" style="grid-column:${di + 2};grid-row:${i + 2}">off-air</div>`;
+                continue;
+            }
+            const own = cellOwner(d, i);
+            if (own) {
+                html += `<div class="gc${own.kind === 'fill' ? ' fillk' : ''}" style="grid-column:${di + 2};grid-row:${i + 2};background:${gColor(own.uuid)}">${esc(ruleBits(own).title)}</div>`;
+            } else if (darkAt(d, i)) {
+                // Empty time IS dark time (2026-09-26) — shown
+                // dimmer than authored sign-off; conf-content cells
+                // (the base grid) stay unmarked because they air.
+                // Still one OK away from being scheduled.
+                html += `<div class="gc offi" style="grid-column:${di + 2};grid-row:${i + 2}">off air</div>`;
+            }
+        }
+    });
+    html += `<div id="gcur" style="grid-column:${gDay + 2};grid-row:${gRow + 2}"></div>`;
+    $('view').innerHTML = html + '</div>';
+    setChrome(`${esc(ST)} · <b>Grid</b>`, 'OK: the airing in a cell — or add to an empty one<br>Back returns');
+    refocusGrid();
+}
+function refocusGrid() {
+    const c = $('gcur');
+    if (!c) return;
+    c.style.gridColumn = String(gDay + 2);
+    c.style.gridRow = String(gRow + 2);
+    c.scrollIntoView({block: 'center', behavior: SCROLLB});
+}
+function gridKey(k) {
+    if (k === 'Escape' || k === 'Backspace') { SCREEN = 'station'; paint(); return; }
+    if (k === 'ArrowRight') gDay = Math.min(6, gDay + 1);
+    else if (k === 'ArrowLeft') gDay = Math.max(0, gDay - 1);
+    else if (k === 'ArrowDown') gRow = Math.min(47, gRow + 1);
+    else if (k === 'ArrowUp') gRow = Math.max(0, gRow - 1);
+    else if (k === 'Enter') {
+        const d = DOW[gDay];
+        const t = `${String(Math.floor(gRow / 2)).padStart(2, '0')}:${gRow % 2 ? '30' : '00'}`;
+        const own = offAt(d, gRow) ? null : cellOwner(d, gRow);
+        if (own) {
+            SCREEN = 'station'; zone = 'tiles';
+            tileIdx = Math.max(0, PROGS.findIndex(g =>
+                g.rules.some(r => r.uuid === own.uuid)));
+            gridJump = true;   // Back retraces to the grid, cursor intact
+            paint();
+            // Cell context rides along so the sheet can offer
+            // "replace just this slot" (2026-09-26 evening).
+            openRuleSheet(own, {day: d, time: t});
+            return;
+        }
+        // Empty or off-air cell: schedule something right here
+        // (2026-09-26: clicking a cell with no rules, or one
+        // currently off-air, adds a rule to it).
+        const off = offAt(d, gRow);
+        openSheet({title: `${CAP(d)} · ${fmtTime(t)}`,
+            meta: off
+                ? 'Signed off right now — adding a show puts these hours back on the air.'
+                : 'Nothing scheduled — the station is off the air here until something fills it.',
+            acts: [{label: off ? 'Add a show — back on the air here' : 'Add a show here…'},
+                   {label: 'Cancel'}],
+            cb: i => {
+                if (i !== 0) return;
+                gridJump = true;
+                startAddFlow({pre: {day: d, time: t, carve: off}});
+            }});
+        return;
+    }
+    refocusGrid();
+}
+
+/* ================= HOURS ================= */
+async function enterHours() {
+    try {
+        const r = await api('/studio/hours?station=' + encodeURIComponent(ST));
+        HRS = await r.json();
+    } catch (e) { return; }
+    SCREEN = 'hours'; hrsIdx = 0;
+    paint();
+}
+function paintHours() {
+    const rows = (HRS.rows || []).map((r, i) =>
+        `<div class="opt hr${i + 1 === hrsIdx ? ' focus' : ''}">${dayLabel(r.days)} · ${fmtTime(r.start_time)} – ${fmtTime(r.end_time)}
+            <div class="om">off the air${r.signoff ? ' · sign-off video first' : ''} · OK to clear</div></div>`).join('');
+    const darks = (HRS.dark_rows || []).map((r, i) =>
+        `<div class="opt hr dimrow${1 + (HRS.rows || []).length + i === hrsIdx ? ' focus' : ''}">${dayLabel(r.days)} · ${fmtTime(r.start_time)} – ${fmtTime(r.end_time)}
+            <div class="om">off the air — nothing scheduled here yet</div></div>`).join('');
+    $('view').innerHTML = `<div class="wizhead">
+            <div class="wiztitle">Station hours — ${esc(ST)}</div>
+            <div class="wizsub">${(HRS.rows || []).length ? 'Off-air ranges from the station\'s weekly grid' : 'No sign-off hours set'}${(HRS.dark_rows || []).length ? ' · empty time is dark time' : ''}</div></div>
+        <div class="optlist" style="margin:0">
+            <div class="opt go hr${hrsIdx === 0 ? ' focus' : ''}">＋ Set off-air hours</div>
+            ${rows}${darks}</div>`;
+    setChrome(`${esc(ST)} · <b>Hours</b>`, 'OK selects · Back returns');
+    refocusHours();
+}
+function refocusHours() {
+    const els = document.querySelectorAll('.hr');
+    els.forEach((el, i) => el.classList.toggle('focus', i === hrsIdx));
+    if (els[hrsIdx]) els[hrsIdx].scrollIntoView({block: 'center', behavior: SCROLLB});
+}
+function hoursKey(k) {
+    const nr = (HRS.rows || []).length;
+    const n = 1 + nr + (HRS.dark_rows || []).length;
+    if (k === 'Escape' || k === 'Backspace') { SCREEN = 'station'; paint(); return; }
+    if (k === 'ArrowDown') hrsIdx = Math.min(n - 1, hrsIdx + 1);
+    else if (k === 'ArrowUp') hrsIdx = Math.max(0, hrsIdx - 1);
+    else if (k === 'Enter') {
+        if (hrsIdx === 0) { startHoursFlow(); return; }
+        if (hrsIdx > nr) {
+            const dr = HRS.dark_rows[hrsIdx - 1 - nr];
+            openSheet({title: `${dayLabel(dr.days)} · ${fmtTime(dr.start_time)} – ${fmtTime(dr.end_time)}`,
+                meta: 'Nothing is scheduled here, so the station is off the air — empty time is dark time. ＋ Add a show or click an empty Grid cell to fill it.',
+                acts: [{label: 'OK'}]});
+            return;
+        }
+        const row = HRS.rows[hrsIdx - 1];
+        openSheet({title: `${dayLabel(row.days)} · ${fmtTime(row.start_time)} – ${fmtTime(row.end_time)}`,
+            meta: 'Off the air' + (row.signoff ? ' · sign-off video first' : ''),
+            acts: [{label: 'Change the hours…'},
+                   {label: 'Clear — back on the air'},
+                   {label: 'Cancel'}],
+            cb: (i) => {
+                if (i === 0) { startHoursFlow(row); return; }
+                if (i !== 1) return;
+                openSheet({title: 'Back on the air?',
+                    meta: `Those hours return to open air — a rule or the fallback pool fills them; with neither configured they stay dark until something claims them.`,
+                    acts: [{label: 'Clear these hours'}, {label: 'Cancel'}],
+                    cb: j => { if (j === 0) hoursClear(row); }});
+            }});
+        return;
+    }
+    refocusHours();
+}
+function startHoursFlow(editRow) {
+    const inc = (HRS && HRS.increment_minutes) || 30;
+    startWiz({flow: 'hours', ret: 'hours', editRow: editRow || null, steps: [
+        {type: 'opts', key: 'days', title: 'Off-air on which days?',
+         sub: editRow ? `Editing ${dayLabel(editRow.days)} ${fmtTime(editRow.start_time)} – ${fmtTime(editRow.end_time)}` : '', opts: DAYOPTS},
+        {type: 'time', key: 'start_time', title: 'Off the air from…', inc,
+         def: editRow ? editRow.start_time : '23:00'},
+        {type: 'time', key: 'end_time', title: '…back on at', inc,
+         def: editRow ? editRow.end_time : '06:00', midnight: true},
+        {type: 'opts', key: 'signoff', title: 'Sign-off video?',
+         def: editRow ? editRow.signoff : undefined, opts: [
+            {label: 'Play the sign-off video, then dark', value: true},
+            {label: 'Just go dark', value: false}]},
+    ]});
+}
+function finishHoursFlow(d, editRow) {
+    SCREEN = 'hours'; paint();
+    const overnight = d.end_time !== '24:00' && mins(d.end_time) <= mins(d.start_time);
+    openSheet({title: editRow ? 'Change these hours?' : 'Set these hours?',
+        meta: `${dayLabel(d.days)} · off at ${fmtTime(d.start_time)}, back at ${fmtTime(d.end_time)}${overnight ? ' (overnight — set as evening + morning ranges)' : ''}${d.signoff ? ' · sign-off video first' : ''}`,
+        acts: [{label: editRow ? 'Change hours' : 'Set hours'}, {label: 'Cancel'}],
+        cb: i => { if (i === 0) hoursSet(d, overnight, editRow); }});
+}
+async function hoursPost(body) {
+    const res = await api('/studio/hours/edit', {method: 'POST', body: JSON.stringify(body)});
+    const b = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
+        errSheet('Programming is in the way', det);
+        return null;
+    }
+    return b;
+}
+async function hoursSet(d, overnight, editRow) {
+    // Editing = clear the old range, then set the new one.
+    if (editRow) {
+        const cleared = await hoursPost({station: ST, action: 'clear',
+            days: editRow.days, start_time: editRow.start_time,
+            end_time: editRow.end_time});
+        if (!cleared) { enterHours(); return; }
+    }
+    const base = {station: ST, action: 'set', days: d.days, signoff: d.signoff};
+    let shadowed = [], displaced = 0, ok;
+    const take = b => {
+        if (b && b.shadowed_rules) shadowed = shadowed.concat(b.shadowed_rules);
+        if (b && b.displaced_cells) displaced += b.displaced_cells;
+        return !!b;
+    };
+    if (!overnight) {
+        ok = take(await hoursPost(Object.assign({}, base,
+            {start_time: d.start_time, end_time: d.end_time})));
+    } else {
+        ok = take(await hoursPost(Object.assign({}, base,
+            {start_time: d.start_time, end_time: '24:00'})));
+        if (ok) ok = take(await hoursPost(Object.assign({}, base,
+            {start_time: '00:00', end_time: d.end_time, signoff: false})));
+    }
+    if (!ok) { enterHours(); return; }
+    toast(editRow ? 'Hours changed' : 'Hours set');
+    await enterHours();
+    if (shadowed.length || displaced) {
+        const parts = [];
+        if (shadowed.length) parts.push(
+            'These stay scheduled but won\'t play during the dark hours: '
+            + shadowed.slice(0, 3).map(x => `${x.name} (${x.windows_txt})`).join('; ')
+            + (shadowed.length > 3 ? ` +${shadowed.length - 3} more` : ''));
+        if (displaced) parts.push(
+            `Replaced ${displaced} authored grid cell${displaced === 1 ? '' : 's'} in the range.`);
+        openSheet({title: 'While off the air',
+            meta: parts.join('  '),
+            acts: [{label: 'OK'}], cb: () => askRebuild()});
+    } else askRebuild();
+}
+async function hoursClear(row) {
+    const ok = await hoursPost({station: ST, action: 'clear', days: row.days,
+        start_time: row.start_time, end_time: row.end_time});
+    if (!ok) { enterHours(); return; }
+    toast('Cleared — back on the air');
+    await enterHours();
+    askRebuild();
+}
+
+/* ================= rebuild ================= */
+async function doRebuild() {
+    if (rebuildTask) return;
+    try {
+        const res = await api('/studio/rebuild', {method: 'POST', body: JSON.stringify({station: ST})});
+        const b = await res.json();
+        if (res.ok && b.task_id) { watchRebuild(b.task_id); toast('Rebuilding the schedule…'); }
+        else toast(b.note || b.detail || 'Nothing to rebuild');
+    } catch (e) {}
+    if (SCREEN === 'station' && !WIZ && !SHEET) paint();
+}
+function watchRebuild(taskId) {
+    rebuildTask = taskId;
+    clearInterval(rebuildPoll);
+    rebuildPoll = setInterval(async () => {
+        try {
+            const s = await (await fetch('/programming/overrides/regen-status?task_id=' + encodeURIComponent(rebuildTask))).json();
+            if (s.state && s.state !== 'running') {
+                clearInterval(rebuildPoll); rebuildTask = null;
+                toast(s.error ? 'Rebuild failed' : 'Schedule rebuilt ✓', 3000);
+                if (SCREEN === 'station' && !WIZ && !SHEET) reloadStation();
+            }
+        } catch (e) {}
+    }, 3000);
+    if (SCREEN === 'station' && !WIZ && !SHEET) paint();
+}
+
+/* ================= boot + keys ================= */
+function paint() {
+    if (WIZ) paintWiz();
+    else if (SCREEN === 'pin') paintPin();
+    else if (SCREEN === 'home') paintHome();
+    else if (SCREEN === 'tonight') paintTonight();
+    else if (SCREEN === 'preview') paintPreview();
+    else if (SCREEN === 'grid') paintGrid();
+    else if (SCREEN === 'hours') paintHours();
+    else paintStation();
+    paintSheet();
+    if (window.krevonPageReady) window.krevonPageReady();
+}
+document.addEventListener('keydown', e => {
+    const k = e.key;
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','Backspace'].includes(k) || /^[0-9]$/.test(k)) e.preventDefault();
+    if (SHEET) sheetKey(k);
+    else if (WIZ) wizKey(k);
+    else if (SCREEN === 'pin') pinKey(k);
+    else if (SCREEN === 'home') homeKey(k);
+    else if (SCREEN === 'tonight') tonightKey(k);
+    else if (SCREEN === 'preview') previewKey(k);
+    else if (SCREEN === 'grid') gridKey(k);
+    else if (SCREEN === 'hours') hoursKey(k);
+    else stationKey(k);
+});
+tickClock();
+setInterval(tickClock, 15000);
+(async () => {
+    // Native-gate handoff (Mac player 2026-09-25): the player's own
+    // PIN overlay already unlocked Studio and passed the master token
+    // in the URL — skip the in-page PIN pad entirely. The pad remains
+    // the fallback for players/browsers without the native gate.
+    const urlTok = new URLSearchParams(location.search).get('token');
+    if (urlTok) {
+        TOKEN = urlTok;
+        try {
+            const r = await fetch('/studio/overview', {headers: {'X-Studio-Token': TOKEN}});
+            if (r.ok) { enterHome(); return; }
+        } catch (e) {}
+        TOKEN = '';
+    }
+    try {
+        const st = await (await fetch('/studio/status')).json();
+        PINMODE = st.pin_set ? 'unlock' : 'setup1';
+        if (st.page_ver) PAGEVER = st.page_ver;
+    } catch (e) { PINMODE = 'unlock'; pinErr = 'Server unreachable'; }
+    paint();
+})();
+</script>
+</body>
+</html>

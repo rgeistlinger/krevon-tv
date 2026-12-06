@@ -1,0 +1,1722 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Schedule - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        /* Editable schedule row states */
+        tr.block-editable { cursor: pointer; }
+        tr.block-editable:hover td { background: rgba(124,156,255,0.08); }
+        tr.block-locked td { opacity: 0.55; }
+        tr.block-locked td:first-child { border-left: 3px solid #888; }
+        tr.block-editable td:first-child { border-left: 3px solid var(--p-accent); }
+
+        /* Block-edit modal */
+        #block-edit-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.6);
+            z-index: 9999;
+            align-items: flex-start;
+            justify-content: center;
+            overflow-y: auto;
+            padding: 2em 1em;
+        }
+        #block-edit-modal.visible { display: flex; }
+        #block-edit-modal .modal-card {
+            background: var(--p-popover);
+            color: var(--p-text);
+            border: 2px solid var(--p-accent);
+            border-radius: 6px;
+            width: 100%;
+            max-width: 820px;
+            padding: 1.2em 1.4em 1.4em;
+            box-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+        }
+        #block-edit-modal h3 { margin-top: 0; color: var(--p-accent); }
+        #block-edit-modal .block-info {
+            background: var(--p-surface-2);
+            padding: 0.6em 0.9em;
+            border-radius: 4px;
+            margin-bottom: 0.9em;
+            font-size: 0.92em;
+            line-height: 1.5;
+        }
+        #block-edit-modal .picker-controls {
+            display: flex;
+            gap: 0.6em;
+            margin-bottom: 0.6em;
+            flex-wrap: wrap;
+        }
+        #block-edit-modal .picker-controls input,
+        #block-edit-modal .picker-controls select {
+            flex: 1;
+            min-width: 140px;
+            background: var(--p-surface-2);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            padding: 0.4em 0.6em;
+            border-radius: 3px;
+        }
+        #block-edit-modal .picker-table-wrap {
+            max-height: 340px;
+            overflow-y: auto;
+            border: 1px solid var(--p-border);
+            border-radius: 3px;
+            margin-bottom: 0.8em;
+        }
+        #block-edit-modal table.picker-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9em;
+        }
+        #block-edit-modal table.picker-table th {
+            position: sticky;
+            top: 0;
+            background: var(--p-surface-2);
+            text-align: left;
+            padding: 0.4em 0.6em;
+            border-bottom: 1px solid var(--p-border-strong);
+        }
+        #block-edit-modal table.picker-table td {
+            padding: 0.4em 0.6em;
+            border-bottom: 1px solid var(--p-surface-2);
+        }
+        #block-edit-modal table.picker-table tr { cursor: pointer; }
+        #block-edit-modal table.picker-table tr:hover td { background: rgba(124,156,255,0.12); }
+        #block-edit-modal .dur-close { color: var(--p-success); }
+        #block-edit-modal .dur-over { color: var(--p-danger); }
+        #block-edit-modal .modal-actions {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.6em;
+        }
+        #block-edit-modal .modal-error {
+            color: var(--p-danger);
+            font-size: 0.9em;
+            flex: 1;
+        }
+
+        /* Schedule is the biggest surface in the portal — sidebar + 7
+           day columns want the whole viewport. Drop the cap so the grid
+           stretches edge-to-edge on wide displays. */
+        .app-shell .p-content { max-width: none; }
+        /* Legacy pure-g wrapper left in place by createPageLayout on
+           unconverted pages — flatten it so the ops card / layout
+           stretch full width. */
+        .p-content > .pure-g,
+        .p-content > .pure-g > .pure-u-1 { max-width: none !important; width: 100%; }
+
+        /* Right-click context menu (built dynamically by schedule_editor.js) */
+        #schedule-context-menu {
+            display: none; position: fixed; z-index: 9998;
+            background: var(--p-popover); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.3em 0;
+            min-width: 200px; max-width: 320px;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+            font-size: 0.88em; color: var(--p-text);
+        }
+        #schedule-context-menu .ctx-item {
+            padding: 0.45em 0.9em; cursor: pointer; user-select: none;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        #schedule-context-menu .ctx-item:hover { background: var(--p-surface-2); color: var(--p-accent); }
+        #schedule-context-menu .ctx-item.disabled {
+            color: #555; cursor: not-allowed;
+        }
+        #schedule-context-menu .ctx-item.disabled:hover { background: transparent; color: #555; }
+        #schedule-context-menu .ctx-divider {
+            height: 1px; background: var(--p-border); margin: 0.3em 0;
+        }
+
+        /* Sticky save bar above the editor — keeps Save / Clear All /
+           dirty indicator visible while scrolling the 24-row grid. */
+        #schedule-toolbar {
+            position: sticky; top: 0; z-index: 50;
+            display: flex; align-items: center; gap: 0.7em; flex-wrap: wrap;
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-bottom: none;
+            border-radius: 10px 10px 0 0;
+            padding: 0.65em 0.95em;
+            margin-bottom: -1px;  /* hug the editor shell below */
+        }
+        #schedule-toolbar #schedule-clear-all-btn {
+            background: transparent;
+            color: var(--p-danger);
+            border: 1px solid rgba(248,113,113,0.35);
+        }
+        #schedule-toolbar #schedule-clear-all-btn:hover {
+            background: rgba(248,113,113,0.08);
+            border-color: var(--p-danger);
+            color: var(--p-danger);
+        }
+        /* AZURE de-pill: dot+word */
+        #schedule-toolbar #schedule-dirty-pill {
+            display: inline-flex; align-items: center; gap: 0.5em;
+            color: var(--p-accent); padding: 0;
+            font-size: 0.78em; font-weight: 600;
+        }
+        #schedule-toolbar #schedule-dirty-pill::before {
+            content: ''; width: 7px; height: 7px; border-radius: 50%;
+            background: currentColor; flex-shrink: 0;
+        }
+        #schedule-toolbar #schedule-save-note {
+            color: var(--p-text-muted); font-size: 0.85em;
+        }
+        #schedule-toolbar #schedule-station-config-link {
+            color: var(--p-accent); font-size: 0.85em; text-decoration: none;
+        }
+        #schedule-toolbar #schedule-station-config-link:hover { text-decoration: underline; }
+
+        /* Weekly schedule editor — Studio-style sidebar + grid. The
+           .p-layout + .p-layout-sidebar primitives from portal.css now
+           own layout + visual shell. Only the editor-specific flexing
+           lives here. */
+        #schedule-editor-shell.non-standard #schedule-sidebar { display: none; }
+        #schedule-sidebar {
+            display: flex; flex-direction: column;
+            /* Phase 11D: fill the full viewport vertically so the
+               flex-grow on #sidebar-chips actually has space to
+               expand into. The parent .p-layout-sidebar has
+               align-self:start (natural content height) and
+               max-height tied to the viewport — overriding height
+               makes the sidebar always claim all the vertical
+               space it can, so Shows fills whatever Sequences
+               doesn't. */
+            height: calc(100vh - var(--p-header-h, 60px) - 2em);
+        }
+        #schedule-sidebar h3 {
+            margin: 0 0 0.55em 0;
+            color: var(--p-text-faint);
+            font-size: 0.72em;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            font-weight: 600;
+        }
+        #sidebar-cursor {
+            display: none; align-items: center; gap: 0.4em;
+            background: var(--p-accent-soft);
+            border: 1px solid var(--p-accent);
+            border-radius: 6px;
+            padding: 0.4em 0.55em;
+            margin-bottom: 0.6em;
+            flex-wrap: wrap;
+        }
+        #sidebar-cursor .cursor-label { color: var(--p-accent); font-size: 0.78em; font-weight: 600; }
+        #sidebar-cursor .cursor-clear {
+            background: transparent; border: none; color: var(--p-accent); cursor: pointer;
+            font-size: 1.1em; padding: 0 0.2em; line-height: 1;
+        }
+        #sidebar-cursor .cursor-clear:hover { color: var(--p-text); }
+        #sidebar-cursor .cursor-hint {
+            width: 100%; color: var(--p-text-muted); font-size: 0.72em; margin-top: 0.15em;
+        }
+        /* Sidebar scope pills (2026-05-10) — narrow the chip list
+           to a category. Visual pattern matches the existing
+           p-tabs widget elsewhere in the portal so the affordance
+           reads consistently. */
+        .sidebar-scope-pills {
+            display: flex;
+            gap: 0.2em;
+            margin-bottom: 0.5em;
+            flex-wrap: nowrap;
+        }
+        .sidebar-scope-pill {
+            background: var(--p-surface-2);
+            color: var(--p-text-muted);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;  /* AZURE de-pill: squared, matches .p-tab */
+            padding: 0.2em 0.55em;
+            font-family: inherit;
+            font-size: 0.74em;
+            cursor: pointer;
+            line-height: 1.25;
+            white-space: nowrap;
+            flex: 1 1 auto;
+            min-width: 0;
+            text-align: center;
+            transition: background 0.12s, color 0.12s, border-color 0.12s;
+        }
+        .sidebar-scope-pill:hover {
+            background: var(--p-surface);
+            color: var(--p-text);
+        }
+        .sidebar-scope-pill.active {
+            background: var(--p-accent);
+            color: #fff;
+            border-color: var(--p-accent);
+        }
+        #sidebar-genre-filter, #sidebar-text-filter {
+            width: 100%; box-sizing: border-box;
+            background: var(--p-surface-2);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            padding: 0.4em 0.6em;
+            border-radius: 6px;
+            font-family: inherit; font-size: 0.88em;
+            margin-bottom: 0.45em;
+        }
+        #sidebar-genre-filter:focus, #sidebar-text-filter:focus {
+            outline: none;
+            border-color: var(--p-accent);
+            box-shadow: 0 0 0 3px var(--p-accent-ring);
+        }
+        #sidebar-chips {
+            flex: 1 1 0; overflow-y: auto; min-height: 4em;
+            border-top: 1px solid var(--p-border);
+            padding-top: 0.5em;
+            display: flex; flex-direction: column; gap: 1px;
+        }
+        /* Phase 11D: draggable splitter between Shows and Sequences.
+           Operator picks the ratio they want to see — persisted in
+           localStorage as a CSS variable on #schedule-sidebar. */
+        #sidebar-splitter {
+            flex: 0 0 6px;
+            margin: 0.4em 0 0.2em;
+            background: var(--p-border);
+            border-radius: 3px;
+            cursor: ns-resize;
+            position: relative;
+            transition: background 0.12s ease;
+        }
+        #sidebar-splitter:hover,
+        #sidebar-splitter.dragging {
+            background: var(--p-accent);
+        }
+        #sidebar-splitter::before {
+            /* tiny grip dots */
+            content: '';
+            position: absolute;
+            top: 50%; left: 50%;
+            width: 30px; height: 2px;
+            transform: translate(-50%, -50%);
+            background: rgba(255,255,255,0.18);
+            border-radius: 1px;
+        }
+        #sidebar-sequences {
+            /* Phase 11D: small default so Shows (the primary panel)
+               gets the lion's share of vertical space. Operator
+               can drag the splitter UP to grow Sequences when
+               they need to see more of them. localStorage-saved
+               --seq-height overrides on subsequent loads. */
+            flex: 0 0 var(--seq-height, 9em);
+            overflow-y: auto;
+            min-height: 4em;
+            border-top: 1px solid var(--p-border);
+            padding-top: 0.5em;
+        }
+        .seq-entry {
+            display: flex; align-items: center; gap: 0.45em;
+            padding: 0.5em 0.6em; margin: 0.15em 0;
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: 6px;
+            cursor: pointer; font-size: 0.92em; line-height: 1.25;
+            color: var(--p-text-muted);
+        }
+        .seq-entry:hover {
+            background: var(--p-surface-2);
+            border-color: var(--p-border);
+            color: var(--p-text);
+        }
+        .seq-entry[draggable="true"] { cursor: grab; }
+        .seq-entry.dragging { opacity: 0.4; cursor: grabbing; }
+        .seq-entry.armed {
+            background: var(--p-accent-soft);
+            border-color: var(--p-accent);
+            color: var(--p-text);
+            box-shadow: inset 2px 0 0 var(--p-accent);
+        }
+        .seq-entry .seq-tag-dot {
+            width: 10px; height: 10px; border-radius: 3px;
+            flex: 0 0 auto;
+        }
+        .seq-entry .seq-entry-name {
+            flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .seq-entry .seq-entry-name strong { color: var(--p-text); font-weight: 500; }
+        .seq-entry .seq-entry-count {
+            /* AZURE de-pill: plain mono count */
+            color: var(--p-accent);
+            font-size: 0.8em; font-weight: 500;
+            font-family: var(--p-font-mono);
+        }
+        .sidebar-section-label {
+            color: var(--p-text-faint);
+            font-size: 0.72em;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            font-weight: 600;
+            margin: 0.75em 0 0.35em;
+        }
+        .sidebar-section-label:first-child { margin-top: 0; }
+        .sidebar-empty {
+            color: var(--p-text-faint);
+            font-style: italic; font-size: 0.85em;
+            padding: 0.5em 0.2em;
+        }
+
+        /* Tag chip — dot + label row, like the mockup. Bumped 2026-05-02
+           after feedback: dense packing made it easy to drag the
+           wrong one when grabbing. Slightly bigger font + more vertical
+           padding gives each chip a more forgiving tap target. */
+        .tag-chip {
+            display: flex; align-items: center; gap: 0.55em;
+            background: transparent;
+            color: var(--p-text-muted);
+            border: 1px solid transparent;
+            border-radius: 6px;
+            padding: 0.55em 0.6em;
+            margin: 0;
+            font-size: 1em;
+            cursor: grab; user-select: none;
+            white-space: nowrap; overflow: hidden;
+        }
+        .tag-chip:hover {
+            background: var(--p-surface-2);
+            color: var(--p-text);
+        }
+        .tag-chip.armed {
+            background: var(--p-accent-soft);
+            color: var(--p-accent);
+            border-color: var(--p-accent);
+        }
+        .tag-chip.dragging { opacity: 0.4; }
+        .tag-chip .chip-dot {
+            width: 10px; height: 10px; border-radius: 3px;
+            flex: 0 0 auto;
+            background: var(--p-text-muted);
+        }
+        .tag-chip .chip-label {
+            flex: 1 1 auto;
+            overflow: hidden; text-overflow: ellipsis;
+        }
+        .tag-chip .chip-icon { font-size: 0.85em; opacity: 0.85; }
+        body.chip-dragging { cursor: grabbing; }
+
+        /* ------- Week grid (portal v2, matches mockup) ------- */
+        .week-grid-wrap {
+            flex: 1;
+            /* Phase 11D: overflow MUST be visible so the THEAD's
+               position:sticky can escape to the page scroll
+               context. Mixing axes (overflow-x: auto +
+               overflow-y: visible) doesn't work — browsers
+               compute that as auto/auto. Operators are on wide
+               desktops; the weekly grid fits without sideways
+               scroll. */
+            overflow: visible;
+            border: 1px solid var(--p-border); border-radius: 10px;
+            background: var(--p-surface);
+        }
+        /* Phase 11D: portal-wide .p-grid-wrap defaults to
+           overflow:hidden, which creates a scroll-container that
+           bounds position:sticky. Override locally so the day-row
+           THEAD can stick to the viewport when the page scrolls. */
+        #schedule-editor-shell .p-grid-wrap {
+            overflow: visible;
+        }
+        table.week-grid {
+            border-collapse: separate; border-spacing: 0;
+            font-size: 0.9em; width: 100%;
+            /* Fixed layout — column widths come from the first row only
+               (hour column + 7 equal day columns), so a cell with
+               "Golden_Girls late_night" doesn't make its column wider
+               than a cell that just says "Firefly." */
+            table-layout: fixed;
+        }
+        /* 7 equal day columns filling whatever space remains after the
+           hour label column (set explicitly on tbody th). */
+        table.week-grid col.day-col { width: calc((100% - 4.2em) / 7); }
+        table.week-grid col.hour-col { width: 4.2em; }
+        table.week-grid th,
+        table.week-grid td {
+            padding: 0; text-align: center; vertical-align: middle;
+            border-bottom: 1px solid var(--p-border);
+            border-right: 1px solid var(--p-border);
+            overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        table.week-grid th:last-child,
+        table.week-grid td:last-child { border-right: none; }
+        table.week-grid tr:last-child td { border-bottom: none; }
+
+        /* Day headers (Mon, Tue, …) */
+        table.week-grid thead th {
+            background: var(--p-surface-2);
+            color: var(--p-text);
+            font-weight: 600;
+            font-size: 1.08em;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            padding: 0.8em 0;
+            position: sticky; top: 0; z-index: 2;
+        }
+        table.week-grid thead th.day-header { cursor: pointer; user-select: none; }
+        table.week-grid thead th.day-header:hover {
+            background: var(--p-surface-3); color: var(--p-text);
+        }
+        table.week-grid thead th.day-header.drag-over {
+            outline: 2px dashed var(--p-success);
+            outline-offset: -2px;
+            background: rgba(74,222,128,0.1);
+        }
+
+        /* Hour + half-hour labels (12am, :30, 1am, ...) — mono,
+           white, right-aligned. All rows are equal-height for a
+           clean uniform 30-min grid (no visual hierarchy between
+           :00 and :30 — both are first-class atomic cells). */
+        table.week-grid tbody th {
+            background: var(--p-surface);
+            color: var(--p-text);
+            font-family: var(--p-font-mono);
+            font-weight: 500;
+            font-size: 1.05em;
+            text-align: right;
+            padding: 0 0.7em;
+            width: 4.8em;
+            line-height: 2.4;
+            border-right-color: var(--p-border-strong);
+            position: sticky; left: 0; z-index: 1;
+        }
+        table.week-grid tbody th.hour-header { cursor: pointer; user-select: none; }
+        table.week-grid tbody th.hour-header:hover {
+            background: var(--p-surface-2); color: var(--p-text);
+        }
+        table.week-grid tbody th.hour-header.drag-over {
+            outline: 2px dashed var(--p-success);
+            outline-offset: -2px;
+            background: rgba(74,222,128,0.1);
+        }
+
+        /* Cells */
+        table.week-grid td.grid-cell {
+            height: 2.4em; cursor: pointer;
+            background: transparent; color: var(--p-text);
+            padding: 0.2em 0.4em;
+            user-select: none; position: relative; line-height: 1.15;
+            overflow: hidden;
+            transition: background 0.08s ease;
+        }
+        table.week-grid td.grid-cell:hover {
+            background: var(--p-surface-2);
+            outline: 1px solid var(--p-accent);
+            outline-offset: -1px;
+            z-index: 3;
+        }
+        table.week-grid.cursor-armed td.grid-cell:hover {
+            outline: 2px solid var(--p-accent); cursor: copy;
+        }
+        table.week-grid td.grid-cell.drag-over {
+            outline: 2px dashed var(--p-success); outline-offset: -2px;
+            background: rgba(74,222,128,0.08);
+        }
+        /* Phase 11D: chain-on-hover highlight. Hovering ANY cell of
+           a multi-cell chain marks every sibling cell of that chain
+           with .chain-hover so the operator can see the full span at
+           a glance. Soft accent-tinted outline so it reads as a
+           "related cells" cue, not a selection. */
+        table.week-grid td.grid-cell.chain-hover {
+            outline: 1px solid var(--p-accent);
+            outline-offset: -2px;
+            background: color-mix(in srgb, var(--p-accent) 14%,
+                color-mix(in srgb, var(--cell-tag-color, var(--p-accent)) 18%, transparent));
+            z-index: 2;
+        }
+
+        /* Tag-filled cells — soft tint + 3px left accent stripe,
+           driven by --cell-tag-color set inline by schedule_editor.js
+           from the tag's configured color. */
+        table.week-grid td.grid-cell.has-tag {
+            background: color-mix(in srgb, var(--cell-tag-color, var(--p-accent)) 18%, transparent);
+            box-shadow: inset 3px 0 0 var(--cell-tag-color, var(--p-accent));
+        }
+        table.week-grid td.grid-cell.has-tag:hover {
+            background: color-mix(in srgb, var(--cell-tag-color, var(--p-accent)) 28%, transparent);
+        }
+
+        /* Phase B drag handle (KREVON_SPAN_CELLS.md). Bottom edge of
+           every tag head cell. Lets the operator extend/shrink the
+           authored span by dragging vertically. Hidden until cell hover
+           or active drag. */
+        .cell-resize-handle {
+            position: absolute;
+            left: 0; right: 0; bottom: 0;
+            height: 6px;
+            cursor: ns-resize;
+            background: linear-gradient(to bottom, transparent,
+                var(--cell-tag-color, var(--p-accent)));
+            opacity: 0;
+            transition: opacity 0.12s ease;
+            z-index: 4;
+        }
+        table.week-grid td.grid-cell.has-tag:hover .cell-resize-handle,
+        body.resizing-chain .cell-resize-handle {
+            opacity: 0.55;
+        }
+        .cell-resize-handle:hover { opacity: 0.9 !important; }
+        body.resizing-chain { cursor: ns-resize !important; user-select: none; }
+        body.resizing-chain * { cursor: ns-resize !important; }
+        /* Live range highlight while the resize handle is being
+           dragged. Every cell that will be in the chain after drop
+           gets a strong accent outline + soft tint. The head cell
+           additionally gets a left-edge stripe so the operator can
+           tell the chain anchor at a glance. */
+        table.week-grid td.grid-cell.drag-target {
+            outline: 2px solid var(--p-accent) !important;
+            outline-offset: -2px;
+            background: color-mix(in srgb, var(--p-accent) 22%, transparent) !important;
+            z-index: 5;
+        }
+        table.week-grid td.grid-cell.drag-target-head {
+            box-shadow: inset 4px 0 0 var(--p-accent) !important;
+        }
+
+        .resize-drag-tooltip {
+            /* SOLID popover bg (--p-popover), not --p-surface-2
+               which is a translucent glassmorphism var. */
+            background: var(--p-popover, #1a2238);
+            color: var(--p-text, #e8ecf3);
+            border: 1px solid var(--p-accent, #6ea8fe);
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+            z-index: 10000;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        table.week-grid td.grid-cell.off-air {
+            background: transparent; color: var(--p-text-faint);
+        }
+        table.week-grid td.grid-cell.off-air .cell-empty {
+            color: var(--p-border-strong); font-size: 1.1em;
+        }
+        /* §17 / 11C.2: continuation cells are part of a previous
+           head's span. Distinct visual: greyed background, ↑ arrow
+           + head's tag name in italic. Inherits the head's tag tint
+           via --cell-tag-color when set, but at lower intensity. */
+        table.week-grid td.grid-cell.continued {
+            background: color-mix(in srgb, var(--cell-tag-color, var(--p-surface-2)) 8%, var(--p-surface-2));
+            color: var(--p-text-muted);
+            font-size: 0.78em;
+            font-style: italic;
+            box-shadow: inset 3px 0 0 color-mix(in srgb, var(--cell-tag-color, var(--p-border)) 60%, transparent);
+            opacity: 0.75;
+        }
+        table.week-grid td.grid-cell.continued .cell-cont-arrow {
+            display: inline-block;
+            font-weight: 500;
+            letter-spacing: 0.02em;
+        }
+        table.week-grid td.grid-cell.signoff {
+            background: color-mix(in srgb, var(--p-warning) 14%, transparent);
+            color: var(--p-warning); font-weight: 600;
+            font-size: 0.78em; letter-spacing: 0.08em;
+            box-shadow: inset 3px 0 0 var(--p-warning);
+        }
+        /* §17 / 11C.2: explicit offair (vs implicit empty) */
+        table.week-grid td.grid-cell.explicit-offair {
+            background: color-mix(in srgb, var(--p-text-faint) 6%, transparent);
+            color: var(--p-text-faint);
+            font-size: 0.72em; letter-spacing: 0.04em;
+        }
+        table.week-grid td.grid-cell .cell-event-label {
+            display: inline-block;
+            font-weight: 500;
+        }
+        /* Multi-cell head badge ("↓ 60m" tucked into the head cell
+           so the operator sees at a glance that this content claims
+           multiple cells). */
+        .cell-span-badge {
+            display: inline-block;
+            margin-left: 0.4em;
+            padding: 0 0.35em;
+            border-radius: 3px;
+            background: color-mix(in srgb, var(--cell-tag-color, var(--p-accent)) 25%, transparent);
+            color: var(--p-text);
+            font-size: 0.72em;
+            font-weight: 500;
+            letter-spacing: 0.02em;
+            opacity: 0.85;
+            vertical-align: middle;
+        }
+        /* §17 / 11C.6: cross-midnight chain indicator on the head */
+        .cell-crossday-badge {
+            display: inline-block;
+            margin-left: 0.3em;
+            padding: 0 0.35em;
+            border-radius: 3px;
+            background: color-mix(in srgb, var(--p-warning, #ff9357) 22%, transparent);
+            color: var(--p-warning, #ff9357);
+            font-size: 0.7em;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            vertical-align: middle;
+        }
+        /* Continuation cell whose head is on the previous day:
+           highlight the bottom of the previous day's last row + top
+           of this day's first row with a subtle warning border so
+           the visual link is obvious. */
+        table.week-grid td.grid-cell.cross-day-cont {
+            border-left: 2px dotted var(--p-warning, #ff9357);
+        }
+        table.week-grid td.grid-cell.cross-day-head {
+            border-bottom: 2px dotted var(--p-warning, #ff9357);
+        }
+        /* §17 / 11C: all rows are equal-height 30-min cells. The
+           :30 rows used to be visually shorter; that pairing is
+           less useful now that 30-min cells are first-class atomic
+           units. Half-hour rows just get a dashed top border so
+           the operator can still see the hour boundary at a glance. */
+        table.week-grid tr.cell-row.half-row td.grid-cell {
+            border-top: 1px dashed color-mix(in srgb, var(--p-border) 40%, transparent);
+        }
+        table.week-grid tbody th.hour-header.half-hour {
+            font-size: 1em;
+            font-weight: 400;
+            color: var(--p-text);
+            opacity: 0.7;
+            border-top: 1px dashed color-mix(in srgb, var(--p-border) 40%, transparent);
+        }
+        table.week-grid tr.cell-row:not(.half-row) td.grid-cell {
+            border-top: 1px solid var(--p-border);
+        }
+        table.week-grid td.grid-cell.selected {
+            outline: 2px solid var(--p-accent); outline-offset: -2px;
+            box-shadow: 0 0 0 4px var(--p-accent-ring);
+            z-index: 4;
+        }
+        table.week-grid td.grid-cell.has-tag.selected {
+            /* Preserve the left stripe when selected. */
+            box-shadow:
+                inset 3px 0 0 var(--cell-tag-color, var(--p-accent)),
+                0 0 0 4px var(--p-accent-ring);
+        }
+
+        table.week-grid td.grid-cell.split { padding: 0; }
+        .split-cell { display: flex; flex-direction: column; height: 100%; min-height: 2.4em; }
+        .split-half {
+            flex: 1; padding: 0.2em 0.4em;
+            display: flex; align-items: center; justify-content: center;
+            background: color-mix(in srgb, var(--half-color, var(--p-accent)) 18%, transparent);
+            box-shadow: inset 3px 0 0 var(--half-color, var(--p-accent));
+        }
+        .split-half + .split-half {
+            border-top: 1px solid var(--p-border);
+        }
+        /* Narrow the text a touch when 3 or 4 stripes share the cell
+           so the tag names still fit without truncating. */
+        .split-cell.split-3 .split-half { font-size: 0.96em; padding: 0.1em 0.4em; }
+        .split-cell.split-4 .split-half { font-size: 0.92em; padding: 0.05em 0.4em; }
+        .split-cell.split-3 .cell-tag-primary,
+        .split-cell.split-3 .cell-tag-secondary { font-size: 0.88em; }
+        .split-cell.split-4 .cell-tag-primary,
+        .split-cell.split-4 .cell-tag-secondary { font-size: 0.82em; }
+        .cell-tag-primary { font-weight: 500; font-size: 0.92em; }
+        .cell-tag-secondary { font-weight: 500; font-size: 0.88em; opacity: 0.95; }
+
+        .cell-seq-chip {
+            /* AZURE de-pill: quiet colored text */
+            display: inline-block;
+            color: var(--p-accent);
+            font-size: 0.7em; font-weight: 500; letter-spacing: 0.02em;
+            margin-left: 0.3em; vertical-align: middle;
+            max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+        }
+        .cell-unknown-marker {
+            position: absolute; top: 3px; right: 4px;
+            width: 6px; height: 6px; border-radius: 50%; background: var(--p-warning);
+        }
+
+        .grid-legend {
+            display: flex; gap: 1em; margin-top: 0.8em;
+            font-size: 0.86em; color: var(--p-text-muted); flex-wrap: wrap;
+        }
+        .grid-legend .sw {
+            display: inline-block; width: 14px; height: 14px;
+            vertical-align: middle; margin-right: 0.3em;
+            border: 1px solid var(--p-border); border-radius: 3px;
+        }
+
+        /* Slot edit modal — portal v2 palette (was dark-magenta Studio style). */
+        #cell-edit-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0, 0, 0, 0.65); z-index: 9999;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto; padding: 3em 1em;
+        }
+        #cell-edit-modal.visible { display: flex; }
+        #cell-edit-modal .modal-card {
+            background: var(--p-popover);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            border-radius: 10px;
+            width: 100%; max-width: 480px;
+            padding: 1.25em 1.4em 1.3em;
+            box-shadow: var(--p-shadow-lg, 0 8px 32px rgba(0, 0, 0, 0.55));
+        }
+        #cell-edit-modal h3 { margin: 0 0 0.9em 0; color: var(--p-text); font-size: 1.05em; font-weight: 600; }
+        #cell-edit-modal .mode-pill {
+            display: flex; align-items: center; gap: 0.5em; margin-bottom: 0.9em;
+            font-size: 0.9em;
+        }
+        #cell-edit-modal .mode-pill > .label { color: var(--p-text-muted); margin-right: 0.3em; }
+        #cell-edit-modal .mode-pill .mode-group {
+            display: inline-flex;
+            background: var(--p-surface-2);
+            border-radius: 7px;
+            border: 1px solid var(--p-border-strong);
+            overflow: hidden;
+        }
+        #cell-edit-modal .mode-btn {
+            background: transparent; color: var(--p-text-muted); border: none;
+            padding: 0.35em 0.95em; cursor: pointer;
+            font-family: inherit; font-size: 0.88em;
+        }
+        #cell-edit-modal .mode-btn + .mode-btn { border-left: 1px solid var(--p-border); }
+        #cell-edit-modal .mode-btn:hover { background: var(--p-surface-3); color: var(--p-text); }
+        #cell-edit-modal .mode-btn.active {
+            background: var(--p-accent); color: var(--p-accent-fg);
+        }
+        #cell-edit-modal .field { margin-bottom: 0.75em; }
+        #cell-edit-modal .field label {
+            display: block; color: var(--p-text-muted); font-size: 0.82em; margin-bottom: 0.3em;
+        }
+        #cell-edit-modal .field input,
+        #cell-edit-modal .field select,
+        #cell-edit-modal .field textarea {
+            width: 100%;
+            background: var(--p-surface-2);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            padding: 0.45em 0.6em;
+            border-radius: 6px;
+            font-family: inherit; font-size: 0.9em;
+            box-sizing: border-box;
+        }
+        #cell-edit-modal .field input:focus,
+        #cell-edit-modal .field select:focus,
+        #cell-edit-modal .field textarea:focus {
+            outline: none;
+            border-color: var(--p-accent);
+            box-shadow: 0 0 0 3px var(--p-accent-ring);
+        }
+        #cell-edit-modal .field-row {
+            display: grid; grid-template-columns: 1fr 1fr; gap: 0.65em;
+        }
+        #cell-edit-modal .checkbox-row {
+            display: flex; align-items: center; gap: 0.5em;
+            margin: 0.5em 0;
+        }
+        #cell-edit-modal .checkbox-row input[type="checkbox"] {
+            width: 1.05em; height: 1.05em; margin: 0;
+            appearance: auto !important; -webkit-appearance: auto !important;
+            accent-color: var(--p-accent);
+        }
+        #cell-edit-modal .checkbox-row label {
+            color: var(--p-text); font-size: 0.9em; margin: 0;
+        }
+        #cell-edit-modal details summary {
+            cursor: pointer; color: var(--p-accent); font-size: 0.88em;
+            user-select: none; padding: 0.3em 0;
+        }
+        #cell-edit-modal details[open] summary { margin-bottom: 0.4em; }
+        #cell-edit-modal .empty-note {
+            color: var(--p-text-faint); font-style: italic; padding: 0.4em 0; font-size: 0.9em;
+        }
+        #cell-edit-modal input.invalid-tag {
+            border-color: var(--p-danger) !important;
+            box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.2);
+        }
+        #cell-edit-modal #cell-edit-error {
+            background: rgba(248,113,113,0.1);
+            color: var(--p-danger);
+            border: 1px solid rgba(248,113,113,0.35);
+            border-radius: 6px;
+            padding: 0.55em 0.8em; margin-top: 0.6em;
+            font-size: 0.85em;
+        }
+        #cell-edit-modal #cell-edit-warning {
+            background: rgba(255,147,87,0.08);
+            color: var(--p-warning);
+            border: 1px solid rgba(255,147,87,0.3);
+            border-radius: 6px;
+            padding: 0.6em 0.8em; margin-top: 0.6em;
+            font-size: 0.85em;
+        }
+        #cell-edit-modal #cell-edit-warning strong { color: var(--p-warning); }
+        #cell-edit-modal .modal-footer {
+            display: flex; align-items: center; gap: 0.6em;
+            margin-top: 1.1em; padding-top: 0.9em;
+            border-top: 1px solid var(--p-border);
+        }
+        #cell-edit-modal .modal-footer .grow { flex: 1; }
+        #cell-edit-modal .btn-clear {
+            background: transparent; color: var(--p-danger);
+            border: 1px solid rgba(248,113,113,0.35);
+            padding: 0.45em 1em;
+            border-radius: 7px; cursor: pointer; font-family: inherit;
+            font-size: 0.88em;
+        }
+        #cell-edit-modal .btn-clear:hover { background: rgba(248,113,113,0.08); }
+        #cell-edit-modal .btn-cancel {
+            background: transparent; color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            padding: 0.45em 1em;
+            border-radius: 7px; cursor: pointer; font-family: inherit;
+            font-size: 0.88em;
+        }
+        #cell-edit-modal .btn-cancel:hover { background: var(--p-surface-2); }
+        #cell-edit-modal .btn-apply {
+            background: var(--p-accent); color: var(--p-accent-fg);
+            border: 1px solid var(--p-accent);
+            padding: 0.45em 1.25em;
+            border-radius: 7px; cursor: pointer; font-family: inherit;
+            font-size: 0.88em; font-weight: 600;
+        }
+        #cell-edit-modal .btn-apply:hover { background: var(--p-accent-hover); }
+    </style>
+</head>
+
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <!-- Weekly slot grid editor (moved from station_editor.html
+         2026-04-22). Self-contained module exposing
+         window.ScheduleEditor — load(name) / save() / etc. -->
+    <script>
+        // Append the portal asset version to the schedule_editor.js
+        // load so changes ship without browsers serving a stale
+        // cached copy. Same convention common.js uses for its
+        // theme + image assets.
+        document.write(
+            '<scr' + 'ipt src="/static/schedule_editor.js?v='
+            + (window.PORTAL_ASSET_VERSION || 'dev')
+            + '"></scr' + 'ipt>'
+        );
+    </script>
+    <script>
+        // Schedule page. The weekly slot grid is schedule_editor.js
+        // (window.ScheduleEditor); this script owns what sits around it:
+        // the station picker, Generate / Wipe with their progress panel,
+        // the search across every schedule, and the parked panel of
+        // committed blocks with its one-block editor.
+        (() => {
+            const $ = (id) => document.getElementById(id);
+            const kc = () => window.krevonCommon;
+            const two = (n) => String(n).padStart(2, '0');
+            const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g,
+                (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+            // A block that starts sooner than this is left alone; the
+            // server refuses edits inside the same window.
+            const LOCK_AHEAD_SECONDS = 60;
+            const POLL_MS = 2000;
+
+            const page = {
+                stations: [],        // /summary rows
+                station: 'all',      // picked network_name, or 'all'
+                blocks: [],          // rows shown in the parked blocks panel
+                editingAt: null,     // index into page.blocks the editor has open
+                catalogs: {},        // network_name -> catalog entries, per visit
+                poller: null,        // interval of the Generate / Wipe being followed
+            };
+
+            // "2026-11-28 18:00" in local time; unparseable input comes back as is.
+            function stamp(value) {
+                if (!value) return '';
+                const d = new Date(value);
+                if (Number.isNaN(d.getTime())) return value;
+                return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+            }
+            const clock = (value) => stamp(value).slice(11);
+            const forInput = (d) => stamp(d).replace(' ', 'T');
+
+            function runtime(seconds) {
+                if (seconds == null || Number.isNaN(Number(seconds))) return '';
+                const total = Math.round(Number(seconds));
+                const h = Math.floor(total / 3600);
+                const m = Math.floor(total / 60) % 60;
+                const s = total % 60;
+                return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
+            }
+
+            // A plain portal table: headings, then rows of cells (HTML).
+            function table(headings, rows, attrsOf) {
+                const head = headings.map((h) => `<th${h.width ? ` style="width:${h.width};"` : ''}>${h.label}</th>`).join('');
+                const body = rows.map((cells, i) => `<tr${attrsOf ? attrsOf(i) : ''}>${cells.join('')}</tr>`).join('');
+                return `<table class="pure-table pure-table-horizontal" style="width:100%;margin-top:1em;"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+            }
+            const cell = (label, html) => `<td data-label="${label}">${html}</td>`;
+
+            // The legacy grid can be switched off fleet-wide (Lineup rules
+            // took over in 2026-09). Then the page is a closed sign whose
+            // button asks the capability-gated features API to switch it
+            // back on. If the features API can't be read, the grid shows.
+            async function gridSwitchedOff() {
+                let features = null;
+                try { features = (await (await fetch('/system/features')).json()).features; } catch (_) { return false; }
+                if (!features || features.legacy_grid !== false) return false;
+                document.body.innerHTML = await kc().createPageLayout('Schedule', `
+                    <div class="p-page-title"><div><h1>Grid (legacy)</h1></div></div>
+                    <div class="p-card" style="max-width:680px">
+                        <h2 class="p-card-title">The legacy grid editor is turned off</h2>
+                        <p>This fleet schedules through <a href="/static/lineup.html">Lineup</a> —
+                        recurring programming lives there as rules, and one-off changes live on the
+                        <a href="/static/programming.html">Overrides</a> page.</p>
+                        <p style="opacity:.75">An admin can turn the grid back on under
+                        Server → Features (“Legacy Grid Editor”) or with the button below.
+                        Turning it back on changes nothing on air.</p>
+                        <button class="pure-button" id="gridReenable">Re-enable the grid editor</button>
+                    </div>`);
+                $('gridReenable').onclick = async () => {
+                    const r = await fetch('/system/features', {
+                        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ legacy_grid: true }),
+                    });
+                    if (r.ok) location.reload();
+                    else alert('Not allowed — an admin account is needed to re-enable the grid.');
+                };
+                return true;
+            }
+
+            // The shared progress panel, with ids of its own on this page.
+            function opsLogHtml() {
+                const ids = { 'log-frame': 'ops-log-frame', 'log-header-text': 'ops-log-title',
+                              'log-dismiss': 'ops-log-dismiss', 'log-content': 'ops-log' };
+                return Object.keys(ids).reduce(
+                    (html, from) => html.replace(`id="${from}"`, `id="${ids[from]}"`),
+                    kc().createLogDisplay());
+            }
+
+            document.addEventListener('DOMContentLoaded', async () => {
+                kc().initTheme();
+                if (await gridSwitchedOff()) return;
+                const opsLog = opsLogHtml();
+
+                const content = `
+                <nav class="p-subnav" aria-label="Schedule sections">
+                    <a href="/static/lineup.html" class="p-subnav-link">Lineup</a>
+                    <a href="/static/schedule.html" class="p-subnav-link active">Grid (legacy)</a>
+                    <a href="/static/programming.html" class="p-subnav-link">Overrides</a>
+                    <a href="/static/sequences.html" class="p-subnav-link">Sequences</a>
+                    <a href="/static/auto_extend.html" class="p-subnav-link">Auto-Extend</a>
+                    <a href="/static/scheduling_audit.html" class="p-subnav-link">Audit</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>Schedule</h1>
+                        <p class="desc">Paint the weekly slot grid for a standard station, then regenerate on-air blocks. Playlist stations don't use this grid — they shuffle their folder automatically; pick a playlist station from the dropdown and use Generate / Wipe directly.</p>
+                    </div>
+                </div>
+
+
+                <!-- Ops card: pick station + duration, generate or wipe. -->
+                <div class="p-ops-card">
+                    <label for="sched-station" class="p-ops-label">Station</label>
+                    <select id="sched-station" class="p-select" style="min-width: 220px;"></select>
+                    <label for="sched-span" class="p-ops-label">Generate</label>
+                    <select id="sched-span" class="p-select" style="min-width: 120px;">
+                        <option value="month">A month</option>
+                        <option value="week">A week</option>
+                        <option value="day">A day</option>
+                    </select>
+                    <button id="sched-generate-btn" class="p-btn p-btn-default p-btn-sm">Generate Schedule</button>
+                    <button id="sched-wipe-btn" class="p-btn p-btn-danger p-btn-sm">Wipe Schedule</button>
+                    <div class="p-ops-meta">
+                        <span id="schedule-last-regen-hint" class="p-help" style="font-size:0.9em;">Ready</span>
+                    </div>
+                </div>
+
+                <!-- Progress of a Generate / Wipe run, under the ops card. -->
+                ${opsLog}
+
+                <!-- Find an airing across every station's schedule.
+                     Folded away until needed; the grid is the main job. -->
+                <details id="sched-find" class="p-card" style="margin-bottom: 1em; padding: 0.7em 1em;">
+                    <summary style="cursor: pointer; font-weight: 500; color: var(--p-text-muted); font-size: 0.92em;">Search all schedules</summary>
+                    <div style="display: flex; gap: 0.5em; margin-top: 0.8em; flex-wrap: wrap;">
+                        <input type="text" id="sched-find-text" placeholder="Title, episode, date…" class="p-input" style="flex: 1; min-width: 260px; max-width: 460px;">
+                        <button id="sched-find-go" class="p-btn p-btn-default p-btn-sm">Search</button>
+                        <button id="sched-find-reset" class="p-btn p-btn-ghost p-btn-sm">Clear</button>
+                    </div>
+                    <div id="sched-find-out" style="margin-top: 1em;" hidden></div>
+                </details>
+
+                <!-- Weekly slot editor. Sticky action bar, then a
+                     sidebar+grid layout. The grid footer doubles as
+                     the multi-select action row. Appears only once a
+                     standard-type station is selected. -->
+                <div id="weekly-editor-section" style="display:none;">
+                    <!-- Sticky toolbar — Save / Clear All / dirty indicator.
+                         Pins to viewport top so the user always knows their
+                         state and can save without scrolling back. -->
+                    <div id="schedule-toolbar">
+                        <button id="schedule-save-btn" class="p-btn p-btn-default p-btn-sm" disabled onclick="window.ScheduleEditor.save()">Saved</button>
+                        <button id="schedule-cancel-btn" class="p-btn p-btn-outline p-btn-sm" type="button" style="display:none;" onclick="window.ScheduleEditor.discardChanges()" title="Discard all unsaved changes and reload from server">Cancel Changes</button>
+                        <button id="schedule-clear-all-btn" class="p-btn p-btn-danger p-btn-sm" type="button" onclick="window.ScheduleEditor.clearAll()" title="Wipe every slot back to off-air">Clear All</button>
+                        <span id="schedule-dirty-pill" style="display:none;">Unsaved changes</span>
+                        <span id="schedule-save-note"></span>
+                        <span style="flex:1;"></span>
+                        <a href="#" id="schedule-station-config-link">Edit station configuration →</a>
+                    </div>
+
+                    <div id="schedule-editor-shell" class="p-layout">
+                        <aside id="schedule-sidebar" class="p-layout-sidebar">
+                            <div id="sidebar-cursor"></div>
+                            <!-- Scope pills (2026-05-10): scope the
+                                 chip list to a specific category.
+                                 Default ALL shows every section
+                                 (genres + tags + shows) — same as
+                                 the pre-pills behavior. Clicking
+                                 a pill collapses everything else.
+                                 SEQUENCES section below is always
+                                 visible regardless of scope (it's
+                                 a different operation entirely). -->
+                            <div id="sidebar-scope-pills" class="sidebar-scope-pills">
+                                <button type="button" class="sidebar-scope-pill active" data-scope="all">All</button>
+                                <button type="button" class="sidebar-scope-pill" data-scope="genres">Genres</button>
+                                <button type="button" class="sidebar-scope-pill" data-scope="tags">Tags</button>
+                                <button type="button" class="sidebar-scope-pill" data-scope="shows">Shows</button>
+                            </div>
+                            <select id="sidebar-genre-filter" class="p-select" style="width: 100%; margin-bottom: 0.45em;">
+                                <option value="">All Genres</option>
+                            </select>
+                            <input type="text" id="sidebar-text-filter" class="p-input" style="width: 100%; margin-bottom: 0.55em;" placeholder="Filter…">
+                            <div id="sidebar-chips"></div>
+                            <div id="sidebar-splitter" title="Drag to resize"></div>
+                            <div id="sidebar-sequences"></div>
+                        </aside>
+                        <div class="p-layout-main">
+                            <div class="p-grid-wrap">
+                                <div class="week-grid-wrap">
+                                    <div id="week-grid"></div>
+                                </div>
+                                <!-- Grid footer — doubles as the selection
+                                     action row. Hint text on the left, bulk
+                                     actions on the right. schedule_editor.js
+                                     toggles #selection-toolbar.active when
+                                     cells are multi-selected. -->
+                                <div id="selection-toolbar" class="p-grid-footer">
+                                    <div id="grid-footer-hint">
+                                        Click a cell to select · double-click to edit · drag chips onto cells
+                                        · <span class="p-kbd">⎋</span> unload
+                                        · <span class="p-kbd">⌘Z</span> undo
+                                    </div>
+                                    <div id="grid-footer-single" style="display:none; align-items:center; gap:0.6em;">
+                                        <span style="color:var(--p-accent); font-weight:500;">1 cell selected</span>
+                                        <span class="p-kbd">⌘C</span> copy
+                                        <span class="p-kbd">⌘V</span> paste
+                                        <span class="p-kbd">⌫</span> clear
+                                        <span class="p-kbd">⏎</span> edit
+                                        <span class="p-kbd">←↑↓→</span> move
+                                        <span class="p-kbd">⎋</span> deselect
+                                    </div>
+                                    <div id="grid-footer-selection" style="display:none; align-items:center; gap:0.6em;">
+                                        <span id="selection-count" style="color:var(--p-accent); font-weight:500;">0 cells selected</span>
+                                        <span class="p-kbd">⏎</span> edit
+                                        <span class="p-kbd">⎋</span> clear
+                                    </div>
+                                    <div class="p-grid-footer-actions">
+                                        <button type="button" id="grid-footer-edit-btn" class="p-btn p-btn-outline p-btn-sm" style="display:none;" onclick="window.ScheduleEditor.editCurrentSelection()">Edit Selected</button>
+                                        <button type="button" id="grid-footer-clear-btn" class="p-btn p-btn-ghost p-btn-sm" style="display:none;" onclick="window.ScheduleEditor.clearSelection()">Clear</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <details class="p-help" style="margin-top: 0.8em; padding: 0.3em 0;">
+                                <summary style="cursor: pointer;">Keyboard &amp; drag help</summary>
+                                <div class="grid-legend" style="margin-top: 0.5em;">
+                                    <span>Click a chip to load the cursor, then click cells to paint (Esc unloads).</span>
+                                    <span>•</span>
+                                    <span>Drop a 2nd tag on a filled cell → splits 50/50.</span>
+                                    <span>•</span>
+                                    <span>Click a cell to open its edit panel.</span>
+                                    <span>•</span>
+                                    <span>Shift+click = rectangular multi-select · Cmd/Ctrl+click = toggle individual cells.</span>
+                                    <span>•</span>
+                                    <span>Click a day header or hour label to select a whole column / row.</span>
+                                    <span>•</span>
+                                    <span>Right-click a cell or header for Copy / Paste / Clear shortcuts.</span>
+                                </div>
+                            </details>
+                        </div>
+                    </div>
+
+                    <!-- Slot edit modal — Studio-style (Tag / Event / Empty toggle) -->
+                    <div id="cell-edit-modal" role="dialog" aria-modal="true">
+                        <div class="modal-card">
+                            <h3 id="cell-edit-title">Edit Slot</h3>
+
+                            <div class="mode-pill">
+                                <span class="label">Type</span>
+                                <div class="mode-group">
+                                    <button type="button" class="mode-btn active" data-mode="tag">Tag</button>
+                                    <button type="button" class="mode-btn" data-mode="event">Event</button>
+                                    <button type="button" class="mode-btn" data-mode="empty">Empty</button>
+                                </div>
+                            </div>
+
+                            <!-- Tag mode -->
+                            <div id="mode-panel-tag">
+                                <div class="field">
+                                    <label>Tag <small style="color:#888;" id="cell-tags-help">(the tag this 30-min slot draws content from)</small></label>
+                                    <div id="cell-tag-fields"></div>
+                                </div>
+                                <div class="field">
+                                    <label for="cell-sequence-input">Sequence <small style="color:#888;">(optional)</small></label>
+                                    <input type="text" id="cell-sequence-input" list="cell-sequence-options" autocomplete="off" placeholder="Sequence name (optional)">
+                                </div>
+                                <!-- §17: Random within tag removed (single tag per cell now) -->
+                                <input type="hidden" id="cell-random-tags" value="">
+                                <details id="cell-advanced-details">
+                                    <summary>Advanced</summary>
+                                    <div class="field-row">
+                                        <div class="field">
+                                            <label for="cell-sequence-start">Seq Start (0–1)</label>
+                                            <input type="text" id="cell-sequence-start" placeholder="0.0">
+                                        </div>
+                                        <div class="field">
+                                            <label for="cell-sequence-end">Seq End (0–1)</label>
+                                            <input type="text" id="cell-sequence-end" placeholder="1.0">
+                                        </div>
+                                    </div>
+                                    <div class="field-row">
+                                        <div class="field">
+                                            <label for="cell-marathon-chance">Marathon Chance</label>
+                                            <input type="text" id="cell-marathon-chance" placeholder="0.0–1.0">
+                                            <small style="color:#888;">Roll once per slot. On a hit, the same show extends for N hours back-to-back.</small>
+                                        </div>
+                                        <div class="field">
+                                            <label for="cell-marathon-count">Marathon Hours</label>
+                                            <input type="text" id="cell-marathon-count" placeholder="e.g. 3">
+                                        </div>
+                                    </div>
+                                    <div class="field-row">
+                                        <div class="field">
+                                            <label for="cell-break-strategy">Break Strategy</label>
+                                            <select id="cell-break-strategy">
+                                                <option value="">Default</option>
+                                                <option value="standard">standard</option>
+                                                <option value="end">end</option>
+                                                <option value="center">center</option>
+                                            </select>
+                                        </div>
+                                        <!-- §17: per-cell slot length override removed.
+                                             Stations are fixed 30-min cells. Multi-cell
+                                             content uses continuation chains driven by
+                                             tag normal_duration_minutes. -->
+                                        <input type="hidden" id="cell-schedule-increment" value="">
+                                    </div>
+                                    <div class="field">
+                                        <label for="cell-start-bump">Start Bump <small style="color:#888;">(path to video)</small></label>
+                                        <input type="text" id="cell-start-bump" placeholder="bumps/intro.mp4">
+                                    </div>
+                                    <div class="field">
+                                        <label for="cell-end-bump">End Bump <small style="color:#888;">(path to video)</small></label>
+                                        <input type="text" id="cell-end-bump" placeholder="bumps/outro.mp4">
+                                    </div>
+                                    <div class="field-row">
+                                        <div class="field">
+                                            <label for="cell-bump-dir">Bump Dir</label>
+                                            <input type="text" id="cell-bump-dir" placeholder="e.g. bumps/AfterHours">
+                                        </div>
+                                        <div class="field">
+                                            <label for="cell-commercial-dir">Commercial Dir</label>
+                                            <input type="text" id="cell-commercial-dir" placeholder="e.g. commercials/80s">
+                                        </div>
+                                    </div>
+                                    <div class="field">
+                                        <label for="cell-scramble">Video Scramble FX</label>
+                                        <select id="cell-scramble">
+                                            <option value="">Default</option>
+                                            <option value="false">Disabled</option>
+                                            <option value="horizontal_line">horizontal_line</option>
+                                            <option value="diagonal_lines">diagonal_lines</option>
+                                            <option value="static_overlay">static_overlay</option>
+                                            <option value="pixel_block">pixel_block</option>
+                                            <option value="color_inversion">color_inversion</option>
+                                            <option value="severe_noise">severe_noise</option>
+                                            <option value="wavy">wavy</option>
+                                            <option value="random_block">random_block</option>
+                                            <option value="chunky_scramble">chunky_scramble</option>
+                                            <option value="spicy">spicy</option>
+                                        </select>
+                                    </div>
+                                </details>
+                            </div>
+
+                            <!-- Event mode -->
+                            <div id="mode-panel-event" style="display:none;">
+                                <div class="field">
+                                    <label for="cell-event-select">Event</label>
+                                    <select id="cell-event-select">
+                                        <option value="signoff">Sign Off (cinematic + off-air pattern)</option>
+                                        <option value="offair">Off-Air (no cinematic, just dark)</option>
+                                    </select>
+                                </div>
+                                <div class="empty-note" id="cell-event-help">Sign Off plays the station's sign-off video once, then off-air takes over. Off-Air is just dark — channel goes silent without the cinematic.</div>
+                            </div>
+
+                            <!-- Empty mode -->
+                            <div id="mode-panel-empty" style="display:none;">
+                                <div class="empty-note">Clears this slot. The schedule generator will treat it as off-air.</div>
+                            </div>
+
+                            <datalist id="cell-tag-options"></datalist>
+                            <datalist id="cell-sequence-options"></datalist>
+
+                            <div id="cell-edit-warning" style="display:none;"></div>
+                            <div id="cell-edit-error" style="display:none;"></div>
+
+                            <div class="modal-footer">
+                                <button type="button" id="cell-clear-btn" class="btn-clear">Clear</button>
+                                <span class="grow"></span>
+                                <button type="button" class="btn-cancel" onclick="window.ScheduleEditor.closeCellEditModal()">Cancel</button>
+                                <button type="button" class="btn-apply" onclick="window.ScheduleEditor.applyCellEdit()">Apply</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <!-- Committed blocks of the picked station over a time
+                     range, each future block swappable through the
+                     block editor below. Parked out of sight since
+                     2026-05-10: the grid above is where
+                     programming is authored now, and this panel will
+                     become a different view later. It still refreshes
+                     after Generate / Wipe so it is ready when it comes
+                     back; to bring it back, drop the hidden attribute
+                     and the inline display rule. (This markup lives in
+                     a JS template literal: no backticks in here.) -->
+                <section id="sched-blocks" hidden style="display:none;">
+                    <div class="sched-blocks-range">
+                        <label for="sched-blocks-from">From</label>
+                        <input type="datetime-local" id="sched-blocks-from">
+                        <label for="sched-blocks-to">To</label>
+                        <input type="datetime-local" id="sched-blocks-to">
+                        <button id="sched-blocks-show" class="p-btn p-btn-primary">Show blocks</button>
+                    </div>
+                    <h2 id="sched-blocks-heading" hidden>Scheduled blocks</h2>
+                    <div id="sched-blocks-list"></div>
+                </section>
+                <div id="block-edit-modal" role="dialog" aria-modal="true">
+                    <div class="modal-card">
+                        <h3>Edit Scheduled Block</h3>
+                        <div id="block-edit-info" class="block-info"></div>
+                        <div class="picker-controls">
+                            <input type="text" id="block-edit-search" placeholder="Search title or tag...">
+                            <select id="block-edit-tag-filter"><option value="">All tags</option></select>
+                        </div>
+                        <div class="picker-table-wrap">
+                            <table class="picker-table">
+                                <thead>
+                                    <tr>
+                                        <th>Title</th>
+                                        <th>Tag</th>
+                                        <th style="width:5.5em;">Duration</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="block-edit-picker-body"></tbody>
+                            </table>
+                        </div>
+                        <div class="modal-actions">
+                            <div id="block-edit-error" class="modal-error"></div>
+                            <button id="block-edit-cancel" class="p-btn p-btn-outline">Cancel</button>
+                        </div>
+                    </div>
+                </div>
+                `;
+
+                document.body.innerHTML = await kc().createPageLayout('Schedule', content);
+                wireOps();
+                wireFind();
+                wireBlockEditor();
+                await fillStationPicker();
+            });
+
+            // ---- Station picker -------------------------------------
+
+            // Every station with a schedule, playlist stations included:
+            // they have no slot grid (schedule_editor.js says so in place
+            // of it) but Generate / Wipe work for them. ?station=NAME
+            // (links from Stations and the station editor) preselects one.
+            async function fillStationPicker() {
+                page.stations = await kc().fetchStationSummary();
+                const scheduled = page.stations.filter((s) => s._has_schedule);
+                const picker = $('sched-station');
+                picker.innerHTML = [`<option value="all">All Channels (${scheduled.length})</option>`]
+                    .concat(scheduled.map((s) => `<option value="${esc(s.network_name)}">${esc(s.network_name)}</option>`))
+                    .join('');
+                const wanted = new URLSearchParams(location.search).get('station');
+                const known = scheduled.some((s) => s.network_name === wanted);
+                page.station = known ? wanted : 'all';
+                picker.value = page.station;
+                showLog(false);
+                // Let the rest of the page finish wiring before loading.
+                if (known) setTimeout(() => picker.dispatchEvent(new Event('change')), 0);
+            }
+
+            async function onStationPicked() {
+                page.station = $('sched-station').value || 'all';
+                const one = page.station !== 'all';
+                showLog(false);
+                $('sched-blocks-list').innerHTML = '';
+                $('sched-blocks-heading').hidden = true;
+
+                // The grid and the date range belong to one station.
+                $('weekly-editor-section').style.display = one ? '' : 'none';
+                if (!one) {
+                    $('sched-blocks-from').value = '';
+                    $('sched-blocks-to').value = '';
+                    return;
+                }
+                $('schedule-station-config-link').href =
+                    `/static/station_editor.html?station=${encodeURIComponent(page.station)}`;
+                if (window.ScheduleEditor) await window.ScheduleEditor.load(page.station);
+
+                // Blocks panel range: the next 24 hours from the top of this hour.
+                const from = new Date();
+                from.setMinutes(0, 0, 0);
+                $('sched-blocks-from').value = forInput(from);
+                $('sched-blocks-to').value = forInput(new Date(from.getTime() + 24 * 3600 * 1000));
+            }
+
+            // ---- Generate / Wipe ------------------------------------
+
+            function showLog(visible) {
+                const frame = $('ops-log-frame');
+                if (!visible) kc().setLogContent($('ops-log'), '', { status: 'idle' });
+                frame.style.display = visible ? '' : 'none';
+            }
+            const writeLog = (text, status, title) =>
+                kc().setLogContent($('ops-log'), text, { status, statusTitle: title });
+
+            // Disable a button while its run is going; returns the undo.
+            function busy(btn, label) {
+                const before = btn.textContent;
+                btn.disabled = true;
+                btn.textContent = label;
+                btn.style.opacity = '0.6';
+                btn.style.cursor = 'not-allowed';
+                return () => {
+                    btn.disabled = false;
+                    btn.textContent = before;
+                    btn.style.opacity = '';
+                    btn.style.cursor = '';
+                };
+            }
+
+            // Start a server task and show its log until it ends.
+            // `job` = { start, status(taskId), title, firstLine, failLine }.
+            async function runTask(btn, busyLabel, job) {
+                if (btn.disabled) return;
+                writeLog(job.firstLine, 'running', job.title);
+                showLog(true);
+                const release = busy(btn, busyLabel);
+                const finish = (status, text) => {
+                    clearInterval(page.poller);
+                    page.poller = null;
+                    writeLog(text, status, status === 'done' ? 'Done' : 'Error');
+                    release();
+                };
+                let taskId;
+                try {
+                    const resp = await fetch(job.start, { method: 'POST' });
+                    const body = await resp.json().catch(() => ({}));
+                    taskId = body.task_id;
+                    if (!resp.ok || !taskId) return finish('error', body.detail || job.failLine);
+                } catch (_) {
+                    return finish('error', job.failLine);
+                }
+                clearInterval(page.poller);
+                page.poller = setInterval(async () => {
+                    let st;
+                    try { st = await (await fetch(job.status(taskId))).json(); } catch (_) { return; }
+                    if (st.error) return finish('error', st.error);
+                    // preflight_failed: the scheduler refused (missing tag
+                    // metadata); its REFUSED line is the last of the log.
+                    const ended = ['done', 'error', 'preflight_failed'].includes(st.status);
+                    if (!ended) return writeLog(st.log || '', 'running', job.title);
+                    finish(st.status === 'done' ? 'done' : 'error', st.log || '');
+                    await loadBlocks();
+                }, POLL_MS);
+            }
+
+            function wireOps() {
+                $('sched-station').addEventListener('change', onStationPicked);
+                $('ops-log-dismiss').addEventListener('click', () => { $('ops-log-frame').style.display = 'none'; });
+
+                $('sched-generate-btn').addEventListener('click', function () {
+                    const span = $('sched-span').value;
+                    const who = page.station === 'all' ? 'all stations' : page.station;
+                    runTask(this, `Generating ${span}…`, {
+                        start: `/build/schedule/add_time/${span}/${page.station}`,
+                        status: (id) => `/build/schedule/add_time/status/${id}`,
+                        title: `Generating ${span} for ${who}`,
+                        firstLine: `Starting add ${span} for ${who}…`,
+                        failLine: `Could not start generating ${span} for ${who}.`,
+                    });
+                });
+
+                $('sched-wipe-btn').addEventListener('click', function () {
+                    const all = page.station === 'all';
+                    const who = all ? 'all stations' : page.station;
+                    const after = 'You will need to click Generate Schedule afterward to fill the grid back in.';
+                    const question = all
+                        ? `Wipe schedules for ALL stations? This deletes every existing block. ${after}`
+                        : `Wipe the schedule for ${page.station}? This deletes every existing block for this station. ${after}`;
+                    if (!confirm(question)) return;
+                    runTask(this, 'Wiping…', {
+                        start: `/build/schedule/reset/${page.station}`,
+                        status: (id) => `/build/schedule/reset/status/${id}`,
+                        title: `Wiping schedule (${who})`,
+                        firstLine: `Resetting schedules for ${who}…`,
+                        failLine: `Could not start wiping the schedule for ${who}.`,
+                    });
+                });
+
+                $('sched-blocks-show').addEventListener('click', loadBlocks);
+            }
+
+            // ---- Search across all schedules ------------------------
+
+            function wireFind() {
+                $('sched-find-go').addEventListener('click', find);
+                $('sched-find-text').addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
+                $('sched-find-reset').addEventListener('click', () => {
+                    $('sched-find-text').value = '';
+                    $('sched-find-out').hidden = true;
+                    $('sched-find-out').innerHTML = '';
+                });
+            }
+
+            async function find() {
+                const words = $('sched-find-text').value.trim();
+                if (!words) { alert('Type a title, episode or date to search for.'); return; }
+                const go = $('sched-find-go');
+                const out = $('sched-find-out');
+                go.disabled = true;
+                go.textContent = 'Searching…';
+                out.hidden = false;
+                out.innerHTML = '<p>Searching every schedule…</p>';
+                try {
+                    const found = await window.krevonApi.get(`schedules/search_all?query=${encodeURIComponent(words)}`);
+                    out.innerHTML = foundHtml(found.results || [], words);
+                } catch (e) {
+                    out.innerHTML = `<p style="color: var(--p-danger);">The search failed: ${esc(e.message)}</p>`;
+                } finally {
+                    go.disabled = false;
+                    go.textContent = 'Search';
+                }
+            }
+
+            // Hits from every station, one table per local day, earliest first.
+            function foundHtml(results, words) {
+                const hits = [];
+                const stationsHit = new Set();
+                for (const r of results) {
+                    for (const b of (r.schedule_blocks || [])) {
+                        hits.push({ ...b, station: r.network_name });
+                        stationsHit.add(r.network_name);
+                    }
+                }
+                if (!hits.length) return `<p>Nothing on any schedule matches “${esc(words)}”.</p>`;
+                hits.sort((a, b) => new Date(a.start_time) - new Date(b.start_time));
+                const days = new Map();
+                for (const h of hits) {
+                    const day = stamp(h.start_time).slice(0, 10);
+                    if (!days.has(day)) days.set(day, []);
+                    days.get(day).push(h);
+                }
+                const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+                let html = `<p><strong>${plural(hits.length, 'airing')} on ${plural(stationsHit.size, 'station')} match “${esc(words)}”</strong></p>`;
+                for (const [, dayHits] of days) {
+                    const title = new Date(dayHits[0].start_time).toLocaleDateString('en-US',
+                        { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+                    html += `<h4>${title} · ${plural(dayHits.length, 'airing')}</h4>`;
+                    html += table(
+                        [{ label: 'Start' }, { label: 'End' }, { label: 'Station' }, { label: 'Title' }],
+                        dayHits.map((h) => [
+                            cell('Start', clock(h.start_time)),
+                            cell('End', clock(h.end_time)),
+                            cell('Station', `<strong>${esc(h.station)}</strong>`),
+                            cell('Title', esc(h.title)),
+                        ]));
+                }
+                return html;
+            }
+
+            // ---- Parked blocks panel + one-block editor -------------
+
+            async function loadBlocks() {
+                if (page.station === 'all') return;
+                const from = $('sched-blocks-from').value;
+                const to = $('sched-blocks-to').value;
+                page.blocks = (from && to)
+                    ? await kc().fetchSchedule(page.station, from, to)
+                    : await kc().fetchSchedule(page.station);
+                page.blocks = page.blocks || [];
+                $('sched-blocks-heading').hidden = page.blocks.length === 0;
+                drawBlocks();
+            }
+
+            // Only plain future blocks of a standard station can be swapped:
+            // not one that is on air or about to be, not a sequence episode,
+            // not a special block (sign-off, off-air, ...).
+            function lockReason(block) {
+                const st = page.stations.find((s) => s.network_name === page.station);
+                if (st && st.network_type && st.network_type !== 'standard') return 'Non-standard station';
+                if (block.liquid_type && block.liquid_type !== 'LiquidBlock') return `${block.liquid_type} (not editable)`;
+                if (block.sequence_key) return 'Part of a sequence';
+                const starts = new Date(block.start_time).getTime();
+                if (Number.isNaN(starts)) return 'Bad start time';
+                const now = Date.now();
+                if (starts > now + LOCK_AHEAD_SECONDS * 1000) return '';
+                const ends = new Date(block.end_time).getTime();
+                return (now >= starts && now <= ends) ? 'Currently playing' : 'Past or imminent';
+            }
+
+            function drawBlocks() {
+                const list = $('sched-blocks-list');
+                if (!page.blocks.length) { list.innerHTML = '<p>No schedule blocks found.</p>'; return; }
+                const locks = page.blocks.map(lockReason);
+                list.innerHTML = table(
+                    [{ label: 'Start Time' }, { label: 'End Time' }, { label: 'Title' }, { label: 'Status', width: '10em' }],
+                    page.blocks.map((b, i) => [
+                        cell('Start Time', esc(stamp(b.start_time))),
+                        cell('End Time', esc(stamp(b.end_time))),
+                        cell('Title', esc(b.title)),
+                        cell('Status', locks[i] ? esc(locks[i]) : 'Editable'),
+                    ]),
+                    (i) => ` class="${locks[i] ? 'block-locked' : 'block-editable'}" data-at="${i}" title="${locks[i] ? esc(locks[i]) : 'Click to edit'}"`);
+                list.querySelectorAll('tr.block-editable').forEach((tr) =>
+                    tr.addEventListener('click', () => openBlockEditor(Number(tr.dataset.at))));
+            }
+
+            async function stationCatalog(name) {
+                if (!page.catalogs[name]) {
+                    const resp = await window.krevonApi.get(`catalogs/${encodeURIComponent(name)}`);
+                    page.catalogs[name] = (resp && resp.catalog_entries) || [];
+                }
+                return page.catalogs[name];
+            }
+
+            async function openBlockEditor(at) {
+                const block = page.blocks[at];
+                if (!block) return;
+                page.editingAt = at;
+                const search = $('block-edit-search');
+                const tagPick = $('block-edit-tag-filter');
+                const rows = $('block-edit-picker-body');
+                $('block-edit-error').textContent = '';
+                search.value = '';
+
+                const slotSeconds = Math.round((new Date(block.end_time) - new Date(block.start_time)) / 1000);
+                const now = block.content || {};
+                const nowTitle = now.title || block.title || '';
+                $('block-edit-info').innerHTML = `
+                    <div><strong>Current show:</strong> ${esc(nowTitle)}
+                        ${now.duration ? `(${runtime(now.duration)})` : ''}
+                        ${now.tag ? ` &nbsp;·&nbsp; tag: <code>${esc(now.tag)}</code>` : ''}
+                    </div>
+                    <div><strong>Slot:</strong> ${esc(stamp(block.start_time))}
+                        &rarr; ${esc(stamp(block.end_time))}
+                        &nbsp;·&nbsp; target duration: ${runtime(slotSeconds)}
+                    </div>`;
+                rows.innerHTML = '<tr><td colspan="3" style="padding:0.8em;">Loading catalog...</td></tr>';
+                $('block-edit-modal').classList.add('visible');
+
+                let shows;
+                try {
+                    shows = (await stationCatalog(page.station)).filter((e) =>
+                        (e.content_type || 'feature') === 'feature' && (e.media_type || 'video') === 'video');
+                } catch (e) {
+                    rows.innerHTML = `<tr><td colspan="3" style="color:#ff6b6b;padding:0.8em;">Failed to load catalog: ${esc(e.message || e)}</td></tr>`;
+                    return;
+                }
+                const tags = [...new Set(shows.map((e) => e.tag).filter(Boolean))].sort();
+                tagPick.innerHTML = '<option value="">All tags</option>'
+                    + tags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+                if (tags.includes(now.tag)) tagPick.value = now.tag;
+
+                // Durations hint at the fit: red runs over the slot, green
+                // fills it to within a tenth.
+                const fit = (secs) => {
+                    if (secs > slotSeconds) return 'dur-over';
+                    return slotSeconds > 0 && (slotSeconds - secs) / slotSeconds <= 0.1 ? 'dur-close' : '';
+                };
+                const draw = () => {
+                    const words = search.value.trim().toLowerCase();
+                    const tag = tagPick.value;
+                    const match = shows.filter((e) => (!tag || e.tag === tag) && (!words
+                        || (e.title || '').toLowerCase().includes(words)
+                        || (e.tag || '').toLowerCase().includes(words)));
+                    if (!match.length) {
+                        rows.innerHTML = '<tr><td colspan="3" style="padding:0.8em;">No matching shows.</td></tr>';
+                        return;
+                    }
+                    rows.innerHTML = match.map((e) => {
+                        const secs = Number(e.duration) || 0;
+                        return `<tr data-dbid="${e.dbid}"><td>${esc(e.title)}</td><td>${esc(e.tag)}</td><td class="${fit(secs)}">${runtime(secs)}</td></tr>`;
+                    }).join('');
+                    rows.querySelectorAll('tr').forEach((tr) =>
+                        tr.addEventListener('click', () => swapBlock(Number(tr.dataset.dbid))));
+                };
+                search.oninput = draw;
+                tagPick.onchange = draw;
+                draw();
+            }
+
+            async function swapBlock(contentDbid) {
+                const err = $('block-edit-error');
+                err.textContent = '';
+                const block = page.blocks[page.editingAt];
+                if (page.editingAt === null || !block) return;
+                // It may have slid into the lock window while the editor was open.
+                const reason = lockReason(block);
+                if (reason) { err.textContent = `Cannot edit: ${reason}`; return; }
+                try {
+                    const resp = await fetch(`/schedules/${encodeURIComponent(page.station)}/block`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ start_time: block.start_time, end_time: block.end_time, content_dbid: contentDbid }),
+                    });
+                    const body = await resp.json().catch(() => null);
+                    if (!resp.ok) { err.textContent = (body && body.detail) || `HTTP ${resp.status}`; return; }
+                    if (body && body.block) {
+                        page.blocks[page.editingAt] = body.block;
+                        drawBlocks();
+                    }
+                    closeBlockEditor();
+                } catch (e) {
+                    err.textContent = `Request failed: ${e.message || e}`;
+                }
+            }
+
+            function closeBlockEditor() {
+                page.editingAt = null;
+                $('block-edit-modal').classList.remove('visible');
+            }
+
+            function wireBlockEditor() {
+                const modal = $('block-edit-modal');
+                $('block-edit-cancel').addEventListener('click', closeBlockEditor);
+                modal.addEventListener('click', (e) => { if (e.target === modal) closeBlockEditor(); });
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape' && modal.classList.contains('visible')) closeBlockEditor();
+                });
+            }
+        })();
+    </script>
+</body>
+
+</html>

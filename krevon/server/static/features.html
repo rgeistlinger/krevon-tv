@@ -1,0 +1,1283 @@
+<!DOCTYPE html>
+<!--
+  Features — master-side toggles for PPV / Games / Music / TV Shows and more.
+  Disabling a feature here:
+    * Hides the corresponding nav links from the admin portal
+    * Marks the feature's reserved channel(s) hidden in the channel
+      guide on every player
+    * Reserved channel NUMBERS stay claimed (no station collision
+      if the user re-enables later)
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Features - Krevon</title>
+  <script>window.Krevon_NAV = 'features';</script>
+  <link rel="stylesheet" href="/static/vendor/pure-min.css">
+  <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+  <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+  <style>
+    .ft-card {
+      background: var(--p-surface); border: 1px solid var(--p-border);
+      border-radius: 6px; padding: 1.1em 1.3em; margin-bottom: 1em;
+      max-width: 820px;
+    }
+    .ft-card.disabled { opacity: 0.6; }
+    .ft-row {
+      display: flex; align-items: center; gap: 1em;
+    }
+    .ft-row .ft-text { flex: 1 1 auto; }
+    .ft-row .ft-name {
+      font-size: 1.05em; font-weight: 600; color: var(--p-text);
+      margin-bottom: 0.15em;
+    }
+    .ft-row .ft-desc {
+      font-size: 0.88em; color: var(--p-text-muted); line-height: 1.4;
+    }
+    .ft-toggle {
+      flex: 0 0 auto;
+      position: relative; display: inline-block; width: 48px; height: 26px;
+    }
+    .ft-toggle input { display: none; }
+    .ft-toggle .slider {
+      position: absolute; cursor: pointer; inset: 0;
+      background: var(--p-border); border-radius: 26px;
+      transition: background 0.15s;
+    }
+    .ft-toggle .slider::before {
+      content: ""; position: absolute;
+      height: 20px; width: 20px; left: 3px; bottom: 3px;
+      background: #fff; border-radius: 50%;
+      transition: transform 0.15s;
+    }
+    .ft-toggle input:checked + .slider { background: var(--p-accent, #4a90e2); }
+    .ft-toggle input:checked + .slider::before { transform: translateX(22px); }
+    .ft-feedback {
+      font-size: 0.85em; margin-top: 0.5em; min-height: 1.2em;
+      color: var(--p-text-muted);
+    }
+    .ft-feedback.ok { color: #6fdb6f; }
+    .ft-feedback.err { color: #f25361; }
+    .ft-channel-hint {
+      font-size: 0.8em; color: var(--p-text-muted); margin-top: 0.4em;
+      font-family: ui-monospace, monospace;
+    }
+  </style>
+</head>
+<body>
+<script src="/static/krevon_client.js"></script>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+  const FEATURES = [
+    {
+      key: 'ppv',
+      name: 'Pay-Per-View',
+      desc: 'Browse + rent movies on the PPV channel using the credit ledger.',
+      channelHint: 'Channel 3',
+    },
+    {
+      key: 'games',
+      name: 'Game Rentals',
+      desc: 'NES + SNES (and any future systems) emulator rentals via the Games channel.',
+      channelHint: 'Channel 4 (browser) + per-game session channels 401–410',
+    },
+    {
+      key: 'music',
+      name: 'Music Channels',
+      desc: 'Custom music stations (network_type = music) with album art + cover playback.',
+      channelHint: 'Krevon Music on channel 6 + any station you create as type=music',
+    },
+    {
+      key: 'tvshows',
+      name: 'TV Shows',
+      desc: 'On-demand TV Shows hub on the TV: browse your library, resume where you left off, and binge with autoplay + an Up Next card. The Continue Watching rail + show pages stay in the admin portal too.',
+      channelHint: 'Channel 5',
+    },
+    {
+      key: 'loudness',
+      name: 'Loudness Leveling',
+      desc: 'Broadcast-style audio normalization across the whole house: rides the gain toward a target loudness so suddenly-loud commercials get pulled down to program level within a fraction of a second, with a true-peak limiter so nothing clips. Non-destructive (a playback-time filter — source files are never touched). Set the LUFS target on the Live TV settings page (default −24, the US broadcast / CALM Act standard).',
+      channelHint: 'Audio · Live TV (browser channels) + all on-device TV players',
+    },
+    {
+      key: 'commercial_era_match',
+      name: 'Era-Matched Commercials',
+      desc: 'Period-match commercial breaks to the show airing: a 1985 program pulls 1980s ads, an early-2000s show pulls 2000s ads. Each show’s decade comes from its release year / first-air date; ads carry a decade in the Commercial Vault. Falls back to nearby decades (then any ad) so breaks never go silent, and era-neutral ads play for anything. House-wide default — a station can override it. Only affects FUTURE generations; existing schedules keep their ads until they regenerate.',
+      channelHint: 'Programming · every station that airs commercials',
+    },
+    {
+      key: 'legacy_grid',
+      name: 'Legacy Grid Editor',
+      desc: 'The original drag-and-drop schedule grid. Every station schedules through Lineup rules now — turn this off to remove the Grid tab from the Schedule pages and block the editor for every user (this Features page can always turn it back on). Changes nothing on air.',
+      channelHint: 'Schedule · Grid (legacy) tab',
+    },
+    {
+      key: 'studio',
+      name: 'Studio Channel',
+      desc: 'The on-TV station manager on channel 99 — browse your stations and their rule lineups from the couch, pause/resume shows, restart a series, rebuild a schedule; locked behind a 4-digit Studio PIN (set on first use from the TV). Off hides the channel from the guide; the number stays reserved.',
+      channelHint: 'Channel 99',
+    },
+  ];
+
+  const featureCard = f => `
+      <div class="ft-card" id="ft-card-${f.key}">
+        <div class="ft-row">
+          <div class="ft-text">
+            <div class="ft-name">${f.name}</div>
+            <div class="ft-desc">${f.desc}</div>
+            <div class="ft-channel-hint">${f.channelHint}</div>
+          </div>
+          <label class="ft-toggle">
+            <input type="checkbox" id="ft-toggle-${f.key}" data-feature="${f.key}">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="ft-feedback" id="ft-feedback-${f.key}"></div>
+      </div>
+    `;
+
+  // Background work (system/background). The switch is ON when the job
+  // runs the standard way. A small server's first setup may start a job
+  // off or limited (krevon/host_profile.py); the server then sends one
+  // line saying why (profile_note), shown under the card's status line.
+  const BACKGROUND = [
+    {
+      key: 'livetv',
+      name: 'Live TV in a browser: standard size',
+      desc: 'Each channel watched in a browser is re-encoded on this server, and so is a show or movie played in a browser. On: up to 2 at a time at 1280x720. Off: 1 at a time at 960x540, which a small server keeps up with. Fine-tune on Stream Settings.',
+    },
+    {
+      key: 'subtitle_ocr',
+      name: 'Subtitle text from pictures',
+      desc: 'Reads picture-based subtitle tracks (Blu-ray subtitles) into text subtitle files beside the video, for files that have no text subtitles. Heavy on the CPU while it runs.',
+    },
+    {
+      key: 'media_segments',
+      name: 'Intro and credits detection: any time',
+      desc: 'Finds where intros, recaps and credits start in each episode, for skipping and for the end of a show. On: works whenever new episodes arrive. Off: works only overnight (01:00&ndash;07:00, server time).',
+    },
+    {
+      key: 'content_verify',
+      name: 'Episode check: any time',
+      desc: 'Checks from its transcript that each episode file is the episode its name says, and puts right the titles and numbers it is sure of. Needs transcripts. On: works whenever there is something to check. Off: works only overnight (01:00&ndash;07:00, server time).',
+    },
+    {
+      key: 'chapter_detection',
+      name: 'Chapter detection: any time',
+      desc: 'Finds the commercial-break points in new files after each library scan. On: right after the scan. Off: only overnight (01:00&ndash;07:00, server time), for everything the day&rsquo;s scans added.',
+    },
+  ];
+
+  const backgroundCard = b => `
+      <div class="ft-card" id="ft-card-bg-${b.key}">
+        <div class="ft-row">
+          <div class="ft-text">
+            <div class="ft-name">${b.name}</div>
+            <div class="ft-desc">${b.desc}</div>
+            <div class="ft-channel-hint" id="bg-now-${b.key}">Loading status&hellip;</div>
+            <div class="ft-channel-hint" id="bg-profile-${b.key}" hidden></div>
+          </div>
+          <label class="ft-toggle">
+            <input type="checkbox" id="ft-toggle-bg-${b.key}" data-background="${b.key}">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="ft-feedback" id="ft-feedback-bg-${b.key}"></div>
+      </div>
+    `;
+
+  const content = `
+    <nav class="p-subnav" aria-label="Server sections">
+            <a href="/static/clients.html" data-cap="system.clients" class="p-subnav-link">Health</a>
+            <a href="/static/users.html" class="p-subnav-link krevon-admin-only" style="display:none">Users</a>
+            <a href="/static/features.html" data-cap="system.features" class="p-subnav-link active">Features</a>
+            <a href="/static/api_keys.html" data-cap="system.features" class="p-subnav-link">API Keys</a>
+            <a href="/static/backups.html" data-cap="system.backups" class="p-subnav-link">Backups</a>
+            <a href="/static/logs.html" data-cap="system.logs" class="p-subnav-link">Logs</a>
+        </nav>
+    <div class="p-page-title">
+      <div>
+        <h1>Features</h1>
+        <p class="desc">Turn entire feature areas on or off across this Krevon server.</p>
+      </div>
+    </div>
+
+
+    <div style="background:var(--p-bg-tint); border:1px solid var(--p-border); border-radius:6px; padding:0.9em 1.1em; margin-bottom:1em; max-width:820px; font-size:0.9em; color:var(--p-text);">
+      <strong>How disabling works:</strong>
+      The feature's nav link disappears from the admin portal and the corresponding channel(s)
+      are hidden from every player's on-TV guide. The reserved channel <em>number</em> stays claimed
+      so no other station accidentally takes it &mdash; flip the toggle back on later and the
+      channel reappears with its content intact.
+    </div>
+
+    ${FEATURES.map(featureCard).join('')}
+    <div id="ft-addon-cards"></div>
+
+    <h2 style="margin-top:2em;">Scheduling</h2>
+    <p class="desc" style="max-width:820px;">
+      Cross-station scheduling defaults. Per-station overrides
+      (where supported) live on each station's edit page and take
+      precedence over these defaults.
+    </p>
+    <div class="ft-card" id="ft-card-fallback-tag">
+      <div class="ft-row" style="align-items:flex-start;">
+        <div class="ft-text">
+          <div class="ft-name">Global fallback content</div>
+          <div class="ft-desc">
+            When the schedule generator would emit an unauthored
+            off-air slot &mdash; an empty day_block cell, a sequence
+            with no eligible episodes left, a tag whose pool can't
+            deliver, or a slot displaced by an extending override
+            &mdash; it pulls from this tag's pool instead. Authored
+            off-air (<code>event=offair</code> / <code>event=signoff</code>)
+            stays as the operator authored it. Per-station fallbacks
+            on the Station edit page override this default.
+            <br><br>
+            <strong>Recommended:</strong> a "filler" tag mixing
+            short clips (under 30&nbsp;min) and longer fill (30–60&nbsp;min)
+            so the picker has options for any gap size. Bumps, classic
+            shorts, and music videos work well.
+          </div>
+          <div class="ft-channel-hint">main_config: <code>fallback_tag_id</code></div>
+          <div style="margin-top:0.85em;">
+            <select id="ft-fallback-select" class="p-select"
+                    style="min-width: 320px;">
+              <option value="">(none — off-air on unauthored gaps)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="ft-feedback" id="ft-feedback-fallback-tag"></div>
+    </div>
+
+    <h2 style="margin-top:2em;">Local LLM</h2>
+    <p class="desc" style="max-width:820px;">
+      Optional, and everything runs on your own computers. Whisper turns
+      the speech in your library into transcripts; a language model you
+      run with Ollama then reads them to judge commercial breaks,
+      translate subtitles and name commercials. Intro, recap and credits
+      detection and commercial breaks work without these. A switch takes
+      effect within about 30 seconds &mdash; no restart needed.
+    </p>
+    <div class="ft-feedback err" id="localai-standing-still" hidden></div>
+    <div class="ft-card" id="ft-card-localai-transcripts">
+      <div class="ft-row">
+        <div class="ft-text">
+          <div class="ft-name">Whisper Transcription</div>
+          <div class="ft-desc">
+            Transcribes the episodes, movies and commercials in the
+            library with Whisper, on an NVIDIA graphics card when there is
+            one, else on the processor (slower; it works through the
+            library over days). Everything else in this section reads the
+            transcripts. The speech model (about 1.6 GB) is downloaded on
+            first use.
+          </div>
+          <div class="ft-channel-hint" id="localai-transcripts-status">Loading status&hellip;</div>
+          <div class="ft-channel-hint" id="localai-transcripts-profile" hidden></div>
+        </div>
+        <label class="ft-toggle">
+          <input type="checkbox" id="ft-toggle-localai-transcripts">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="ft-feedback" id="ft-feedback-localai-transcripts"></div>
+    </div>
+    <div class="ft-card" id="ft-card-localai-judge">
+      <div class="ft-row">
+        <div class="ft-text">
+          <div class="ft-name">Language model (Ollama)</div>
+          <div class="ft-desc">
+            A model you run with Ollama reads the transcripts: it judges
+            each candidate commercial break (act break, scene change or
+            the middle of a scene), translates subtitles for episodes not
+            in English, and names commercials. Install Ollama on this
+            computer or another one, pull the model, and enter its address
+            below. Without it these jobs wait; nothing else changes.
+          </div>
+          <div class="ft-channel-hint" id="localai-judge-status">Loading status&hellip;</div>
+          <div class="ft-llm-form" style="display:flex; flex-wrap:wrap; gap:0.6em; align-items:flex-end; margin-top:0.7em;">
+            <label style="display:flex; flex-direction:column; gap:0.2em;">
+              <span class="ft-channel-hint">Ollama address</span>
+              <input type="text" id="localai-llm-endpoint" class="p-input" style="width:16em;" placeholder="http://127.0.0.1:11434">
+            </label>
+            <label style="display:flex; flex-direction:column; gap:0.2em;">
+              <span class="ft-channel-hint">Model</span>
+              <input type="text" id="localai-llm-model" class="p-input" style="width:16em;" placeholder="qwen2.5:14b-instruct-q4_K_M">
+            </label>
+            <button type="button" class="p-btn p-btn-outline" id="localai-llm-test">Test</button>
+            <button type="button" class="p-btn p-btn-primary" id="localai-llm-save">Save</button>
+          </div>
+          <div class="ft-channel-hint" id="localai-llm-result"></div>
+        </div>
+        <label class="ft-toggle">
+          <input type="checkbox" id="ft-toggle-localai-judge">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="ft-feedback" id="ft-feedback-localai-judge"></div>
+    </div>
+
+    <h2 style="margin-top:2em;">Background work</h2>
+    <p class="desc" style="max-width:820px;">
+      Work this server does besides playing to the TVs (the TVs play the
+      files directly, so none of this affects them). On a small server
+      &mdash; a NAS, or a machine with few cores, little memory or no
+      hardware video encoder &mdash; some of it starts off or limited when
+      the server is first set up; the card says so. Switch a card on to
+      run that work the standard way.
+    </p>
+    <div class="ft-channel-hint" id="bg-host" style="max-width:820px; margin-bottom:1em;"></div>
+    ${BACKGROUND.map(backgroundCard).join('')}
+
+    <h2 style="margin-top:2em;">Weather</h2>
+    <p class="desc" style="max-width:820px;">
+      Channel 2 — Krevon Weather. Location drives every slide: current
+      conditions, 5-day forecast, regional cities, almanac, and the
+      labeled radar map. Powered by Open-Meteo (data) + RainViewer
+      (radar) + Natural Earth (maps + cities). Set it to the town you
+      live in.
+    </p>
+    <div class="ft-card" id="ft-card-weather">
+      <!-- Primary input: city search. Hits master's geocoding proxy
+           (Open-Meteo) and presents matches in a dropdown. Selecting
+           a result fills label / lat / lon below. -->
+      <div style="position:relative;">
+        <label for="wx-search" style="display:block; font-size:0.85em; color:var(--p-text-muted); margin-bottom:0.3em;">Find a city</label>
+        <input type="text" id="wx-search" class="p-input" style="width:100%;"
+               placeholder="Type a city name (e.g. Indianapolis, Tokyo, Berlin)"
+               autocomplete="off" spellcheck="false">
+        <div id="wx-search-results"
+             style="display:none; position:absolute; left:0; right:0; top:100%; z-index:50;
+                    margin-top:2px; background:var(--p-popover); border:1px solid var(--p-border-strong);
+                    border-radius:6px; max-height:280px; overflow-y:auto;
+                    box-shadow:0 8px 24px rgba(0,0,0,0.45);"></div>
+      </div>
+
+      <details style="margin-top:1.2em;">
+        <summary style="cursor:pointer; font-size:0.88em; color:var(--p-text-muted);">
+          Advanced — label and coordinates (filled by city search, editable for power users)
+        </summary>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 1em 1.2em; margin-top:1em;">
+          <div>
+            <label for="wx-label" style="display:block; font-size:0.85em; color:var(--p-text-muted); margin-bottom:0.3em;">Display label</label>
+            <input type="text" id="wx-label" class="p-input" style="width:100%;" placeholder="Indianapolis, Indiana">
+          </div>
+          <div>
+            <label for="wx-units" style="display:block; font-size:0.85em; color:var(--p-text-muted); margin-bottom:0.3em;">Units</label>
+            <select id="wx-units" class="p-select" style="width:100%;">
+              <option value="auto">Auto (by location)</option>
+              <option value="imperial">Imperial (°F, mph, in)</option>
+              <option value="metric">Metric (°C, km/h, hPa)</option>
+            </select>
+            <input type="hidden" id="wx-cc">
+          </div>
+          <div>
+            <label for="wx-lat" style="display:block; font-size:0.85em; color:var(--p-text-muted); margin-bottom:0.3em;">Latitude</label>
+            <input type="number" id="wx-lat" class="p-input" style="width:100%;" step="0.0001" min="-90" max="90" placeholder="39.7684">
+          </div>
+          <div>
+            <label for="wx-lon" style="display:block; font-size:0.85em; color:var(--p-text-muted); margin-bottom:0.3em;">Longitude</label>
+            <input type="number" id="wx-lon" class="p-input" style="width:100%;" step="0.0001" min="-180" max="180" placeholder="-86.1581">
+          </div>
+        </div>
+      </details>
+
+      <div style="margin-top:1.2em; display:flex; gap:0.8em; align-items:center;">
+        <button id="wx-save" class="pure-button pure-button-primary">Save</button>
+        <span class="ft-channel-hint" style="margin-top:0;">main_config: <code>weather</code></span>
+      </div>
+      <div class="ft-feedback" id="ft-feedback-weather"></div>
+    </div>
+
+    <style>
+      #wx-search-results .wx-result {
+        padding: 0.55em 0.85em;
+        cursor: pointer;
+        border-bottom: 1px solid var(--p-border);
+        font-size: 0.93em;
+      }
+      #wx-search-results .wx-result:last-child { border-bottom: none; }
+      #wx-search-results .wx-result:hover,
+      #wx-search-results .wx-result.active {
+        background: var(--p-bg-elev);
+      }
+      #wx-search-results .wx-result-meta {
+        font-size: 0.78em;
+        color: var(--p-text-muted);
+        margin-top: 2px;
+        font-variant-numeric: tabular-nums;
+      }
+      #wx-search-results .wx-result-empty {
+        padding: 0.7em 0.85em;
+        font-size: 0.88em;
+        color: var(--p-text-muted);
+        font-style: italic;
+      }
+    </style>
+
+    <h2 style="margin-top:2em;">Credits</h2>
+    <p class="desc" style="max-width:820px;">
+      Weekly credit allowances for the two credit pools. Every viewer
+      resets to these amounts on Monday at midnight. Bonuses granted
+      via the &quot;Grant Bonus Credits&quot; buttons stack on top of the
+      weekly allowance for the current week only and don&apos;t carry
+      over to the next reset.
+    </p>
+    <div class="ft-card" id="ft-card-credits">
+      <div class="ft-row" style="align-items:flex-start; flex-wrap:wrap; gap:1.5em;">
+        <div class="ft-text" style="flex:1; min-width:280px;">
+          <div class="ft-name">Pay-per-view weekly allowance</div>
+          <div class="ft-desc">
+            How many PPV rentals each viewer gets per week. Changes
+            apply to the next weekly reset; in-progress weeks keep the
+            balance they were issued.
+          </div>
+          <div class="ft-channel-hint">main_config: <code>ppv_credits_per_week</code></div>
+          <div style="margin-top:0.85em; display:flex; gap:0.5em; align-items:center;">
+            <input type="number" id="cr-ppv" class="p-input"
+                   min="0" max="999" step="1"
+                   style="width:100px;"
+                   autocomplete="off">
+            <span style="color:var(--p-text-muted); font-size:0.9em;">credits / week</span>
+          </div>
+        </div>
+        <div class="ft-text" style="flex:1; min-width:280px;">
+          <div class="ft-name">Games weekly allowance</div>
+          <div class="ft-desc">
+            How many game rentals each viewer gets per week. Separate
+            pool from PPV &mdash; the two balances don&apos;t share.
+          </div>
+          <div class="ft-channel-hint">main_config: <code>game_weekly_allowance</code></div>
+          <div style="margin-top:0.85em; display:flex; gap:0.5em; align-items:center;">
+            <input type="number" id="cr-game" class="p-input"
+                   min="0" max="999" step="1"
+                   style="width:100px;"
+                   autocomplete="off">
+            <span style="color:var(--p-text-muted); font-size:0.9em;">credits / week</span>
+          </div>
+        </div>
+      </div>
+      <div style="margin-top:1em; display:flex; gap:0.6em; align-items:center;">
+        <button id="cr-save" class="p-btn p-btn-primary">Save</button>
+      </div>
+      <div class="ft-feedback" id="ft-feedback-credits"></div>
+    </div>
+
+    <h2 style="margin-top:2em;">Library scanner</h2>
+    <p class="desc" style="max-width:820px;">
+      Advanced toggles that affect how the library scanner detects file
+      changes on disk. Defaults are tuned for the common case &mdash;
+      flip these on only if the description matches your situation.
+    </p>
+    <div class="ft-card" id="ft-card-partial-hash">
+      <div class="ft-row">
+        <div class="ft-text">
+          <div class="ft-name">Content fingerprints</div>
+          <div class="ft-desc">
+            Compute a small partial hash (first 64KB + last 64KB + size) on every file in
+            the library. Used as a tiebreaker when the rename detector finds two files with
+            the same size and modification time. Recommended for libraries where filenames
+            change often or where files frequently share size + mtime by coincidence.
+            Disabled by default. <strong>Cost:</strong> a few extra ms per new file at scan
+            time. Existing files are hashed lazily as the scanner re-touches them.
+          </div>
+          <div class="ft-channel-hint">main_config: <code>library.partial_hash_enabled</code></div>
+        </div>
+        <label class="ft-toggle">
+          <input type="checkbox" id="ft-toggle-partial-hash" data-library-setting="partial_hash_enabled">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="ft-feedback" id="ft-feedback-partial-hash"></div>
+    </div>
+
+    <h2 style="margin-top:2em;">Player updates</h2>
+    <p class="desc" style="max-width:820px;">
+      Mac and Windows players update from this server only, never from the
+      internet: to the player versions that came with this server's
+      version of Krevon, or to a newer player fix Krevon has made for this
+      server's version. The server downloads those from Krevon's release
+      site and checks every file against Krevon's signature before
+      offering it. The server itself never updates this way. Its players
+      follow that night. Linux TVs follow this server's version by
+      themselves. Only paired players (and admins) can download them.
+    </p>
+    <div class="ft-card" id="ft-card-mac-updates">
+      <div class="ft-row">
+        <div class="ft-text">
+          <div class="ft-name">Download this version's player updates</div>
+          <div class="ft-desc">
+            Once a day at most, and when you press <em>Check now</em>.
+            Off: nothing is downloaded; what this server already has is
+            still offered.
+          </div>
+          <div class="ft-channel-hint" id="mu-source">Loading&hellip;</div>
+          <div class="ft-channel-hint" id="mu-offered"></div>
+          <div class="ft-channel-hint" id="mu-last"></div>
+          <div class="ft-channel-hint" id="wu-offered"></div>
+          <div class="ft-channel-hint" id="wu-last"></div>
+        </div>
+        <label class="ft-toggle">
+          <input type="checkbox" id="ft-toggle-mac-updates">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="ft-row" style="margin-top:0.8em;">
+        <div class="ft-text">
+          <div class="ft-name">Newer player fixes</div>
+          <div class="ft-desc">
+            Give the players a newer version Krevon has made for this
+            server's version, without waiting for a new server version.
+            Off: only the player versions that came with this server.
+          </div>
+          <div class="ft-channel-hint" id="mu-list"></div>
+        </div>
+        <label class="ft-toggle">
+          <input type="checkbox" id="ft-toggle-player-list">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div style="margin-top:0.8em;">
+        <button id="mu-check" class="p-btn p-btn-outline">Check now</button>
+      </div>
+      <div class="ft-feedback" id="ft-feedback-mac-updates"></div>
+    </div>
+  `;
+  if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+    document.body.innerHTML = await window.krevonCommon.createPageLayout('Features', content);
+  } else {
+    document.body.innerHTML = content;
+  }
+
+  // Load current state.
+  let state = {};
+  let host = null;
+  try {
+    const r = await window.krevonApi.get('system/features');
+    state = (r && r.features) || {};
+    host = (r && r.host) || null;
+    // Switches that installed add-ons registered: the server sends
+    // their cards (none on a plain install). Text is escaped — it is
+    // the add-on's, not ours.
+    const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
+      c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const extra = ((r && r.cards) || [])
+      .filter(c => c && /^[A-Za-z_][A-Za-z0-9_]*$/.test(c.key || '')
+                   && !FEATURES.some(f => f.key === c.key))
+      .map(c => ({key: c.key, name: esc(c.name), desc: esc(c.desc),
+                  channelHint: esc(c.channelHint)}));
+    if (extra.length) {
+      document.getElementById('ft-addon-cards').innerHTML =
+        extra.map(featureCard).join('');
+      FEATURES.push(...extra);
+    }
+  } catch (e) {
+    console.warn('failed to load features', e);
+  }
+
+  for (const f of FEATURES) {
+    const enabled = state[f.key] !== false;
+    const toggle = document.getElementById(`ft-toggle-${f.key}`);
+    if (toggle) toggle.checked = enabled;
+    document.getElementById(`ft-card-${f.key}`).classList.toggle('disabled', !enabled);
+  }
+
+  // Wire up onchange handlers.
+  document.querySelectorAll('.ft-toggle input[data-feature]').forEach(input => {
+    input.addEventListener('change', async () => {
+      const name = input.getAttribute('data-feature');
+      const enabled = input.checked;
+      const fb = document.getElementById(`ft-feedback-${name}`);
+      const card = document.getElementById(`ft-card-${name}`);
+      fb.className = 'ft-feedback';
+      fb.textContent = 'Saving…';
+      try {
+        const body = {};
+        body[name] = enabled;
+        const r = await window.krevonApi.put('system/features', body);
+        if (!r || !r.ok) throw new Error('server returned not-ok');
+        fb.className = 'ft-feedback ok';
+        fb.textContent = enabled ? 'Enabled.' : 'Disabled.';
+        card.classList.toggle('disabled', !enabled);
+        // Clear cached features so the next nav-render picks up
+        // the change without a full reload.
+        try { sessionStorage.removeItem('krevon-features'); } catch (_) {}
+        // Re-apply feature hiding to the current page's nav.
+        try {
+          const fresh = await window.krevonApi.get('system/features');
+          if (window._applyFeatureNavHiding && fresh && fresh.features) {
+            window._applyFeatureNavHiding(fresh.features);
+          }
+        } catch (_) {}
+        setTimeout(() => { fb.textContent = ''; }, 2500);
+      } catch (e) {
+        fb.className = 'ft-feedback err';
+        fb.textContent = `Save failed: ${e.message || e}`;
+        // Revert the visual toggle.
+        input.checked = !enabled;
+        card.classList.toggle('disabled', enabled);
+      }
+    });
+  });
+
+  // Scheduling settings — global fallback content tag (Phase 6a §11).
+  // Populate the dropdown from /tags (custom + genres only — auto-gen
+  // system tags would flood the list and aren't typical fallback
+  // candidates), load the currently-saved value, and save to
+  // /system/scheduling on change.
+  try {
+    const sel = document.getElementById('ft-fallback-select');
+    if (sel) {
+      const [customRes, genreRes] = await Promise.all([
+        window.krevonApi.get('tags?is_genre=false&is_system=false'),
+        window.krevonApi.get('tags?is_genre=true'),
+      ]);
+      const custom = (customRes && customRes.tags) || [];
+      const genres = (genreRes && genreRes.tags) || [];
+      // Preserve the leading "(none)" option, then append optgroups.
+      let html = sel.querySelector('option[value=""]').outerHTML;
+      if (custom.length) {
+        html += '<optgroup label="Custom tags">';
+        for (const t of custom) {
+          html += `<option value="${t.id}">${(t.name || t.id).replace(/</g,'&lt;')}</option>`;
+        }
+        html += '</optgroup>';
+      }
+      if (genres.length) {
+        html += '<optgroup label="Genres">';
+        for (const t of genres) {
+          html += `<option value="${t.id}">${(t.name || t.id).replace(/</g,'&lt;')}</option>`;
+        }
+        html += '</optgroup>';
+      }
+      sel.innerHTML = html;
+
+      // Load current saved value.
+      try {
+        const cur = await window.krevonApi.get('system/scheduling');
+        const fbId = cur && cur.scheduling && cur.scheduling.fallback_tag_id;
+        if (fbId) sel.value = fbId;
+      } catch (e) {
+        console.warn('failed to load current fallback_tag_id', e);
+      }
+
+      sel.addEventListener('change', async () => {
+        const fb = document.getElementById('ft-feedback-fallback-tag');
+        fb.className = 'ft-feedback';
+        fb.textContent = 'Saving…';
+        try {
+          const r = await window.krevonApi.put('system/scheduling', {
+            fallback_tag_id: sel.value || '',
+          });
+          if (!r || !r.ok) throw new Error('server returned not-ok');
+          fb.className = 'ft-feedback ok';
+          fb.textContent = sel.value
+            ? 'Saved. Next schedule regen will use this tag for fallback fills.'
+            : 'Cleared. Unauthored gaps will go off-air until a fallback is set (or per-station override is configured).';
+          setTimeout(() => { fb.textContent = ''; }, 4000);
+        } catch (e) {
+          fb.className = 'ft-feedback err';
+          fb.textContent = `Save failed: ${e.message || e}`;
+        }
+      });
+    }
+  } catch (e) {
+    console.warn('failed to load tags for fallback selector', e);
+  }
+
+  // Weather Channel — city search picker.
+  //
+  // Why a server-proxied search instead of browser → Open-Meteo:
+  // single place to swap providers later (commercial tier, Mapbox,
+  // etc.) without revisiting every UI page. Same auth posture as
+  // every other admin call.
+  (() => {
+    const searchEl = document.getElementById('wx-search');
+    const resultsEl = document.getElementById('wx-search-results');
+    if (!searchEl || !resultsEl) return;
+    let debounceT = null;
+    let lastQuery = '';
+    let activeIdx = -1;
+    let currentResults = [];
+
+    function hideResults() {
+      resultsEl.style.display = 'none';
+      activeIdx = -1;
+    }
+
+    function renderResults(rows) {
+      currentResults = rows || [];
+      if (!currentResults.length) {
+        resultsEl.innerHTML = '<div class="wx-result-empty">No matches.</div>';
+        resultsEl.style.display = 'block';
+        return;
+      }
+      resultsEl.innerHTML = currentResults.map((r, i) => {
+        const pop = r.population
+          ? ' · pop ' + (r.population >= 1_000_000
+              ? (r.population / 1_000_000).toFixed(1) + 'M'
+              : Math.round(r.population / 1000) + 'k')
+          : '';
+        const lat = (r.latitude ?? 0).toFixed(3);
+        const lon = (r.longitude ?? 0).toFixed(3);
+        return `<div class="wx-result" data-idx="${i}">
+          <div>${escapeHtmlLocal(r.label || r.name)}</div>
+          <div class="wx-result-meta">${lat}, ${lon}${pop}</div>
+        </div>`;
+      }).join('');
+      resultsEl.style.display = 'block';
+      activeIdx = -1;
+    }
+
+    function escapeHtmlLocal(s) {
+      return String(s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function pick(i) {
+      const r = currentResults[i];
+      if (!r) return;
+      document.getElementById('wx-label').value = r.label || r.name || '';
+      document.getElementById('wx-lat').value = r.latitude;
+      document.getElementById('wx-lon').value = r.longitude;
+      document.getElementById('wx-cc').value = r.country_code || '';
+      searchEl.value = r.label || r.name || '';
+      hideResults();
+    }
+
+    async function runSearch(q) {
+      if (!q || q.length < 2) {
+        hideResults();
+        return;
+      }
+      try {
+        const r = await window.krevonApi.get('system/weather/geocode?q=' + encodeURIComponent(q));
+        if (q !== lastQuery) return;  // stale; newer query already in flight
+        renderResults((r && r.results) || []);
+      } catch (e) {
+        console.warn('geocode failed', e);
+        hideResults();
+      }
+    }
+
+    searchEl.addEventListener('input', () => {
+      const q = searchEl.value.trim();
+      lastQuery = q;
+      clearTimeout(debounceT);
+      debounceT = setTimeout(() => runSearch(q), 250);
+    });
+
+    searchEl.addEventListener('keydown', (e) => {
+      if (resultsEl.style.display === 'none') return;
+      const items = resultsEl.querySelectorAll('.wx-result');
+      if (!items.length) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        activeIdx = Math.min(activeIdx + 1, items.length - 1);
+        items.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
+        items[activeIdx].scrollIntoView({block: 'nearest'});
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        activeIdx = Math.max(activeIdx - 1, 0);
+        items.forEach((el, i) => el.classList.toggle('active', i === activeIdx));
+        items[activeIdx].scrollIntoView({block: 'nearest'});
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        pick(activeIdx >= 0 ? activeIdx : 0);
+      } else if (e.key === 'Escape') {
+        hideResults();
+      }
+    });
+
+    resultsEl.addEventListener('click', (e) => {
+      const item = e.target.closest('.wx-result');
+      if (!item) return;
+      pick(parseInt(item.getAttribute('data-idx'), 10));
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!searchEl.contains(e.target) && !resultsEl.contains(e.target)) {
+        hideResults();
+      }
+    });
+  })();
+
+  // Weather Channel — load + save the operator weather config block.
+  try {
+    const r = await window.krevonApi.get('system/weather');
+    const w = (r && r.weather) || {};
+    document.getElementById('wx-label').value = w.label || '';
+    document.getElementById('wx-lat').value = (w.latitude !== undefined && w.latitude !== null) ? w.latitude : '';
+    document.getElementById('wx-lon').value = (w.longitude !== undefined && w.longitude !== null) ? w.longitude : '';
+    // Auto unless the operator explicitly pinned units with the
+    // toggle (server reports units_explicit). Auto → derive from
+    // the location's country.
+    document.getElementById('wx-units').value =
+      w.units_explicit ? (w.units || 'imperial') : 'auto';
+    document.getElementById('wx-cc').value = w.country_code || '';
+  } catch (e) {
+    console.warn('failed to load weather config', e);
+  }
+  document.getElementById('wx-save').addEventListener('click', async () => {
+    const fb = document.getElementById('ft-feedback-weather');
+    const lat = parseFloat(document.getElementById('wx-lat').value);
+    const lon = parseFloat(document.getElementById('wx-lon').value);
+    const label = document.getElementById('wx-label').value.trim();
+    const units = document.getElementById('wx-units').value;
+    const countryCode = document.getElementById('wx-cc').value.trim();
+    fb.className = 'ft-feedback';
+    if (!isFinite(lat) || lat < -90 || lat > 90) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = 'Latitude must be between -90 and 90.';
+      return;
+    }
+    if (!isFinite(lon) || lon < -180 || lon > 180) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = 'Longitude must be between -180 and 180.';
+      return;
+    }
+    if (!label) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = 'Label is required.';
+      return;
+    }
+    fb.textContent = 'Saving…';
+    try {
+      // Always send units: "auto" clears any prior explicit pin so
+      // the server derives locale-aware from country_code; otherwise
+      // it's the operator's explicit choice. country_code travels
+      // with the location so the derivation has what it needs.
+      const body = { latitude: lat, longitude: lon, label, units };
+      if (countryCode) body.country_code = countryCode;
+      const r = await window.krevonApi.put('system/weather', body);
+      if (!r || !r.ok) throw new Error('server returned not-ok');
+      fb.className = 'ft-feedback ok';
+      fb.textContent = 'Saved. The weather channel will reflect the new location on its next refresh (within a few seconds).';
+      setTimeout(() => { fb.textContent = ''; }, 5000);
+    } catch (e) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = `Save failed: ${e.message || e}`;
+    }
+  });
+
+  // Credits — load + save PPV / Game weekly allowance defaults.
+  try {
+    const r = await window.krevonApi.get('system/credits');
+    const c = (r && r.credits) || {};
+    document.getElementById('cr-ppv').value = (c.ppv_credits_per_week != null) ? c.ppv_credits_per_week : '';
+    document.getElementById('cr-game').value = (c.game_weekly_allowance != null) ? c.game_weekly_allowance : '';
+  } catch (e) {
+    console.warn('failed to load credits config', e);
+  }
+  document.getElementById('cr-save').addEventListener('click', async () => {
+    const fb = document.getElementById('ft-feedback-credits');
+    const ppv = parseInt(document.getElementById('cr-ppv').value, 10);
+    const game = parseInt(document.getElementById('cr-game').value, 10);
+    fb.className = 'ft-feedback';
+    if (!Number.isFinite(ppv) || ppv < 0 || ppv > 999) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = 'PPV allowance must be a whole number between 0 and 999.';
+      return;
+    }
+    if (!Number.isFinite(game) || game < 0 || game > 999) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = 'Games allowance must be a whole number between 0 and 999.';
+      return;
+    }
+    fb.textContent = 'Saving…';
+    try {
+      const r = await window.krevonApi.put('system/credits', {
+        ppv_credits_per_week: ppv,
+        game_weekly_allowance: game,
+      });
+      if (!r || !r.ok) throw new Error('server returned not-ok');
+      fb.className = 'ft-feedback ok';
+      fb.textContent = 'Saved. The new defaults apply at the next weekly reset; in-progress weeks keep their current balances.';
+      setTimeout(() => { fb.textContent = ''; }, 6000);
+    } catch (e) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = `Save failed: ${e.message || e}`;
+    }
+  });
+
+  // Library scanner settings — separate API + section, same UI shape.
+  try {
+    const ls = await window.krevonApi.get('library/settings');
+    const t = document.getElementById('ft-toggle-partial-hash');
+    if (t) t.checked = !!(ls && ls.partial_hash_enabled);
+  } catch (e) {
+    console.warn('failed to load library settings', e);
+  }
+  document.querySelectorAll('.ft-toggle input[data-library-setting]').forEach(input => {
+    input.addEventListener('change', async () => {
+      const key = input.getAttribute('data-library-setting');
+      const enabled = input.checked;
+      const fb = document.getElementById('ft-feedback-partial-hash');
+      fb.className = 'ft-feedback';
+      fb.textContent = 'Saving…';
+      try {
+        const body = {};
+        body[key] = enabled;
+        const r = await window.krevonApi.put('library/settings', body);
+        if (!r || !r.ok) throw new Error('server returned not-ok');
+        fb.className = 'ft-feedback ok';
+        fb.textContent = enabled
+          ? 'Enabled. New files will get a fingerprint on next scan; existing files fill in lazily.'
+          : 'Disabled. Existing fingerprints are kept; no new ones will be computed.';
+        setTimeout(() => { fb.textContent = ''; }, 4000);
+      } catch (e) {
+        fb.className = 'ft-feedback err';
+        fb.textContent = `Save failed: ${e.message || e}`;
+        input.checked = !enabled;
+      }
+    });
+  });
+
+  // Local LLM modules — Whisper transcription + LLM break judgment.
+  // Own endpoint pair (system/localai); the agents re-read config
+  // every tick so toggles apply within ~30s, no restart.
+  function renderLocalAIStatus(la) {
+    const tr = (la && la.transcripts) || {};
+    const bj = (la && la.break_judge) || {};
+    const trEl = document.getElementById('localai-transcripts-status');
+    const bjEl = document.getElementById('localai-judge-status');
+    // Work that has waited half a day with nothing finished
+    // (krevon/queue_watch.py). Hidden when everything is moving.
+    const stillEl = document.getElementById('localai-standing-still');
+    if (stillEl) {
+      const still = (la && la.standing_still) || [];
+      stillEl.textContent = '';
+      still.forEach((q) => {
+        const line = document.createElement('div');
+        line.textContent = `${q.title} is standing still: ${q.message}.`;
+        stillEl.appendChild(line);
+      });
+      stillEl.hidden = still.length === 0;
+    }
+    if (trEl) {
+      const bits = [];
+      bits.push(tr.installed ? 'faster-whisper installed'
+                             : 'faster-whisper NOT installed — agent idles');
+      bits.push(`${tr.transcribed ?? 0} transcribed`);
+      bits.push(`${tr.pending ?? 0} pending`);
+      trEl.textContent = bits.join(' · ');
+    }
+    // Why a small server's first setup switched transcripts off.
+    const trProf = document.getElementById('localai-transcripts-profile');
+    if (trProf) {
+      trProf.textContent = tr.profile_note || '';
+      trProf.hidden = !tr.profile_note;
+    }
+    const epIn = document.getElementById('localai-llm-endpoint');
+    const mdIn = document.getElementById('localai-llm-model');
+    if (epIn && document.activeElement !== epIn && !epIn.dataset.dirty) {
+      epIn.value = bj.endpoint_set || '';
+      if (bj.default_endpoint) epIn.placeholder = bj.default_endpoint;
+    }
+    if (mdIn && document.activeElement !== mdIn && !mdIn.dataset.dirty) {
+      mdIn.value = bj.model_set || '';
+      if (bj.default_model) mdIn.placeholder = bj.default_model;
+    }
+    if (bjEl) {
+      const bits = [];
+      bits.push(!bj.endpoint_up
+        ? `Ollama not answering at ${bj.endpoint || '?'} — these jobs wait`
+        : bj.model_present
+          ? `Ollama answering, ${bj.model} ready`
+          : `Ollama answering, but ${bj.model} isn't pulled — run: ollama pull ${bj.model}`);
+      bits.push(`${bj.judged_episodes ?? 0} episodes judged`);
+      bits.push(`${bj.verdicts ?? 0} verdicts`);
+      bjEl.textContent = bits.join(' · ');
+    }
+    const trToggle = document.getElementById('ft-toggle-localai-transcripts');
+    const bjToggle = document.getElementById('ft-toggle-localai-judge');
+    if (trToggle) trToggle.checked = tr.enabled !== false;
+    if (bjToggle) bjToggle.checked = bj.enabled !== false;
+    const trCard = document.getElementById('ft-card-localai-transcripts');
+    const bjCard = document.getElementById('ft-card-localai-judge');
+    if (trCard) trCard.classList.toggle('disabled', tr.enabled === false);
+    if (bjCard) bjCard.classList.toggle('disabled', bj.enabled === false);
+  }
+  try {
+    const r = await window.krevonApi.get('system/localai');
+    if (r && r.localai) renderLocalAIStatus(r.localai);
+  } catch (e) {
+    console.warn('failed to load local LLM settings', e);
+  }
+  [['ft-toggle-localai-transcripts', 'transcripts_enabled',
+    'ft-feedback-localai-transcripts'],
+   ['ft-toggle-localai-judge', 'break_judge_enabled',
+    'ft-feedback-localai-judge']].forEach(([tid, field, fid]) => {
+    const input = document.getElementById(tid);
+    if (!input) return;
+    input.addEventListener('change', async () => {
+      const enabled = input.checked;
+      const fb = document.getElementById(fid);
+      fb.className = 'ft-feedback';
+      fb.textContent = 'Saving…';
+      try {
+        const body = {};
+        body[field] = enabled;
+        const r = await window.krevonApi.put('system/localai', body);
+        if (!r || !r.ok) throw new Error('server returned not-ok');
+        fb.className = 'ft-feedback ok';
+        fb.textContent = enabled
+          ? 'Enabled. The agent picks this up within ~30 seconds.'
+          : 'Disabled. The agent finishes its current step and stops.';
+        if (r.localai) renderLocalAIStatus(r.localai);
+        setTimeout(() => { fb.textContent = ''; }, 4000);
+      } catch (e) {
+        fb.className = 'ft-feedback err';
+        fb.textContent = `Save failed: ${e.message || e}`;
+        input.checked = !enabled;
+      }
+    });
+  });
+
+  // The Ollama address and model (system/localai llm_endpoint/llm_model).
+  (() => {
+    const epIn = document.getElementById('localai-llm-endpoint');
+    const mdIn = document.getElementById('localai-llm-model');
+    const out = document.getElementById('localai-llm-result');
+    if (!epIn || !mdIn || !out) return;
+    [epIn, mdIn].forEach(el => el.addEventListener('input', () => { el.dataset.dirty = '1'; }));
+    const describe = (c) => !c.endpoint_up
+      ? `No answer from Ollama at ${c.endpoint}. Is Ollama running there?`
+      : c.model_present
+        ? `Ollama ${c.version || ''} answers at ${c.endpoint}, and ${c.model} is there.`
+        : `Ollama answers at ${c.endpoint}, but ${c.model} isn't pulled. On that computer run: ollama pull ${c.model}`;
+    document.getElementById('localai-llm-test').addEventListener('click', async () => {
+      out.textContent = 'Testing…';
+      try {
+        const r = await window.krevonApi.post('system/localai/test',
+          { endpoint: epIn.value.trim(), model: mdIn.value.trim() });
+        out.textContent = describe(r.check);
+      } catch (e) {
+        out.textContent = `Test failed: ${e.message || e}`;
+      }
+    });
+    document.getElementById('localai-llm-save').addEventListener('click', async () => {
+      out.textContent = 'Saving…';
+      try {
+        const r = await window.krevonApi.put('system/localai',
+          { llm_endpoint: epIn.value.trim(), llm_model: mdIn.value.trim() });
+        delete epIn.dataset.dirty; delete mdIn.dataset.dirty;
+        if (r.localai) renderLocalAIStatus(r.localai);
+        out.textContent = 'Saved. The jobs use it from their next step.';
+      } catch (e) {
+        out.textContent = `Save failed: ${e.message || e}`;
+      }
+    });
+  })();
+
+  // Background work — what this server runs on (read-only, from
+  // system/features) and the jobs a small server feels (system/background).
+  (() => {
+    const el = document.getElementById('bg-host');
+    if (!el || !host || !host.cores) return;
+    const bits = [`${host.cores} ${host.cores === 1 ? 'core' : 'cores'}`];
+    if (host.ram_gb) bits.push(`${host.ram_gb} GB RAM`);
+    bits.push(host.hardware_encoder ? `hardware encoder ${host.hardware_encoder}`
+                                    : 'no hardware encoder');
+    if (host.nas) bits.push(host.host === 'synology' ? 'Synology NAS' : 'NAS');
+    if (host.network === 'host' || host.network === 'bridge') {
+      bits.push(`${host.network} network`);
+    }
+    el.textContent = 'This server: ' + bits.join(' · ');
+  })();
+  function renderBackground(bg) {
+    for (const b of BACKGROUND) {
+      const s = (bg && bg[b.key]) || null;
+      if (!s) continue;
+      const toggle = document.getElementById(`ft-toggle-bg-${b.key}`);
+      if (toggle) toggle.checked = !!s.on;
+      const now = document.getElementById(`bg-now-${b.key}`);
+      if (now) now.textContent = `Now: ${s.now}`;
+      const prof = document.getElementById(`bg-profile-${b.key}`);
+      if (prof) {
+        prof.textContent = s.profile_note || '';
+        prof.hidden = !s.profile_note;
+      }
+      document.getElementById(`ft-card-bg-${b.key}`).classList.toggle('disabled', !s.on);
+    }
+  }
+  try {
+    const r = await window.krevonApi.get('system/background');
+    if (r && r.background) renderBackground(r.background);
+  } catch (e) {
+    console.warn('failed to load background work settings', e);
+  }
+  document.querySelectorAll('.ft-toggle input[data-background]').forEach(input => {
+    input.addEventListener('change', async () => {
+      const key = input.getAttribute('data-background');
+      const on = input.checked;
+      const fb = document.getElementById(`ft-feedback-bg-${key}`);
+      fb.className = 'ft-feedback';
+      fb.textContent = 'Saving…';
+      try {
+        const body = {};
+        body[key] = on;
+        const r = await window.krevonApi.put('system/background', body);
+        if (!r || !r.ok) throw new Error('server returned not-ok');
+        fb.className = 'ft-feedback ok';
+        fb.textContent = 'Saved. The job follows it from its next round; no restart needed.';
+        if (r.background) renderBackground(r.background);
+        setTimeout(() => { fb.textContent = ''; }, 4000);
+      } catch (e) {
+        fb.className = 'ft-feedback err';
+        fb.textContent = `Save failed: ${e.message || e}`;
+        input.checked = !on;
+      }
+    });
+  });
+
+  // Player updates — what this server offers its Macs and Windows TVs:
+  // the builds its own release names, relayed from the release site
+  // (decisions 2026-11-28 and 2026-11-30).
+  let muPoll = null;
+  function renderWindowsUpdates(wu) {
+    const off = document.getElementById('wu-offered');
+    const last = document.getElementById('wu-last');
+    if (!off || !wu) return;
+    const v = (wu.offered || [])[0];
+    const what = wu.source === 'local' ? ' (placed on this server by hand)'
+      : (v && wu.from_player_list && wu.pinned && v.number === wu.pinned.number ? ' (a newer player fix)' : '');
+    off.textContent = v ? `Windows: offered ${v.version} (build ${v.number})${what}`
+      : (wu.pinned ? `Windows: ${wu.pinned.version} (build ${wu.pinned.number}) not downloaded yet`
+                   : 'Windows: this version of Krevon comes with no Windows player build');
+    if (wu.checking) last.textContent = 'Windows: checking now…';
+    else if (wu.last_check) {
+      last.textContent = `Windows last check: ${new Date(wu.last_check * 1000).toLocaleString()} — ${wu.last_message || wu.last_result || ''}`;
+    } else last.textContent = '';
+  }
+  function renderMacUpdates(mu, wu) {
+    renderWindowsUpdates(wu);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
+      c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    const src = document.getElementById('mu-source');
+    const off = document.getElementById('mu-offered');
+    const last = document.getElementById('mu-last');
+    const toggle = document.getElementById('ft-toggle-mac-updates');
+    const check = document.getElementById('mu-check');
+    if (!src || !mu) return;
+    const local = mu.source === 'local';
+    src.textContent = local
+      ? 'Source: files placed on this server by hand (runtime/updates/) — nothing is downloaded'
+      : (mu.location_set ? 'Source: Krevon’s release site, relayed by this server'
+                         : 'Source: Krevon’s release site — no download site exists yet, so nothing is downloaded');
+    const versions = mu.offered || [];
+    off.innerHTML = versions.length
+      ? 'Mac: offered ' + versions.map(v => {
+          const label = esc(v.version || String(v.build));
+          if (v.installer && v.installer_intel) {
+            return `${label} (installer for <a href="${esc(v.installer)}">Apple silicon</a>, `
+                 + `<a href="${esc(v.installer_intel)}">Intel</a>)`;
+          }
+          return v.installer
+            ? `${label} (<a href="${esc(v.installer)}">installer</a>)` : label;
+        }).join(', ')
+      : (mu.pinned ? `Mac: ${esc(mu.pinned.version)} not downloaded yet`
+                   : 'Mac: this version of Krevon comes with no Mac player build');
+    if (mu.checking) {
+      last.textContent = 'Checking now…';
+    } else if (mu.last_check) {
+      const when = new Date(mu.last_check * 1000).toLocaleString();
+      last.textContent = `Mac last check: ${when} — ${mu.last_message || mu.last_result || ''}`;
+    } else {
+      last.textContent = 'Mac last check: never';
+    }
+    toggle.checked = mu.relay !== false;
+    toggle.disabled = local;
+    const list = mu.player_list || {};
+    const listToggle = document.getElementById('ft-toggle-player-list');
+    listToggle.checked = list.follow !== false;
+    listToggle.disabled = local || mu.relay === false;
+    document.getElementById('mu-list').textContent = list.follow === false ? ''
+      : (list.issued ? `Krevon's player list from ${new Date(list.issued).toLocaleString()}`
+                     : 'No player list from Krevon yet');
+    if (mu.from_player_list && versions.length && mu.pinned && versions[0].build === mu.pinned.build) {
+      off.innerHTML += ' (a newer player fix)';
+    }
+    const wIdle = wu ? wu.idle_reason : 'unknown';
+    const checking = mu.checking || (wu && wu.checking);
+    check.disabled = (!!mu.idle_reason && !!wIdle) || !!checking;
+    check.title = (mu.idle_reason && wIdle) ? `Not available: ${mu.idle_reason}; ${wIdle}` : '';
+    document.getElementById('ft-card-mac-updates').classList.toggle('disabled', local || mu.relay === false);
+    if (checking && !muPoll) {
+      muPoll = setInterval(loadMacUpdates, 3000);
+    } else if (!checking && muPoll) {
+      clearInterval(muPoll);
+      muPoll = null;
+    }
+  }
+  async function loadMacUpdates() {
+    try {
+      const r = await window.krevonApi.get('system/mac-updates');
+      if (r && r.mac_updates) renderMacUpdates(r.mac_updates, r.windows_updates);
+    } catch (e) {
+      console.warn('failed to load player update status', e);
+    }
+  }
+  loadMacUpdates();
+  document.getElementById('mu-check').addEventListener('click', async () => {
+    const fb = document.getElementById('ft-feedback-mac-updates');
+    fb.className = 'ft-feedback';
+    fb.textContent = 'Checking…';
+    try {
+      const r = await window.krevonApi.post('system/mac-updates/check', {});
+      if (!r || !r.ok) throw new Error('server returned not-ok');
+      fb.textContent = r.started ? '' : (r.reason ? `Not checked: ${r.reason}` : 'A check is already running.');
+      if (r.mac_updates) renderMacUpdates(Object.assign({}, r.mac_updates, {checking: r.started || r.mac_updates.checking}),
+                                          r.windows_updates);
+    } catch (e) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = `Check failed: ${e.message || e}`;
+    }
+  });
+  document.getElementById('ft-toggle-player-list').addEventListener('change', async (ev) => {
+    const input = ev.target;
+    const enabled = input.checked;
+    const fb = document.getElementById('ft-feedback-mac-updates');
+    fb.className = 'ft-feedback';
+    fb.textContent = 'Saving…';
+    try {
+      const r = await window.krevonApi.put('system/mac-updates', {channel: enabled});
+      if (!r || !r.ok) throw new Error('server returned not-ok');
+      fb.className = 'ft-feedback ok';
+      fb.textContent = enabled ? 'On: newer player fixes are offered.'
+                               : 'Off: only the players that came with this server.';
+      if (r.mac_updates) renderMacUpdates(r.mac_updates, r.windows_updates);
+      setTimeout(() => { fb.textContent = ''; }, 4000);
+    } catch (e) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = `Save failed: ${e.message || e}`;
+      input.checked = !enabled;
+    }
+  });
+  document.getElementById('ft-toggle-mac-updates').addEventListener('change', async (ev) => {
+    const input = ev.target;
+    const enabled = input.checked;
+    const fb = document.getElementById('ft-feedback-mac-updates');
+    fb.className = 'ft-feedback';
+    fb.textContent = 'Saving…';
+    try {
+      const r = await window.krevonApi.put('system/mac-updates', {relay: enabled});
+      if (!r || !r.ok) throw new Error('server returned not-ok');
+      fb.className = 'ft-feedback ok';
+      fb.textContent = enabled ? 'On.' : 'Off. Nothing more is downloaded.';
+      if (r.mac_updates) renderMacUpdates(r.mac_updates, r.windows_updates);
+      setTimeout(() => { fb.textContent = ''; }, 4000);
+    } catch (e) {
+      fb.className = 'ft-feedback err';
+      fb.textContent = `Save failed: ${e.message || e}`;
+      input.checked = !enabled;
+    }
+  });
+});
+</script>
+</body>
+</html>

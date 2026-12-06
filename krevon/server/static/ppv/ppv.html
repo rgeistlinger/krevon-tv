@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Krevon PPV</title>
+<!-- Black until ppv.js says the page is ready (web_channel_loader). The
+     look comes from themes/<variation>.css, which ppv.js adds. -->
+<link rel="stylesheet" href="/static/web_channel_loader.css?v=portal8">
+<script>window.krevonAwaitPageReady = true;</script>
+<script defer src="/static/web_channel_loader.js?v=portal8"></script>
+</head>
+<body>
+<main class="stage" id="stage">
+  <div class="backdrop" id="backdrop"></div>
+
+  <section class="layout">
+    <nav class="rail">
+      <header class="rail-brand">
+        <span class="rail-mark">▶</span>
+        <span class="rail-title">PPV</span>
+      </header>
+
+      <div class="rail-position">
+        <span class="rail-count" id="railCount">1 / 1</span>
+        <span class="rail-genre" id="railGenre">All Genres</span>
+      </div>
+
+      <ul class="rail-keys">
+        <li><b>◀</b> Previous</li>
+        <li><b>▶</b> Next</li>
+        <li><b>●</b> Select</li>
+        <li><b>▲▼</b> Genre</li>
+        <li><b>◀◀</b> Prev letter</li>
+        <li><b>▶▶</b> Next letter</li>
+      </ul>
+    </nav>
+
+    <figure class="poster-well">
+      <img class="poster" id="poster" alt="">
+      <figcaption class="poster-missing" id="posterMissing">No preview available</figcaption>
+    </figure>
+
+    <article class="banner">
+      <h1 class="banner-title" id="bannerTitle">Select a title to view</h1>
+      <div class="banner-meta" id="bannerMeta"></div>
+      <p class="banner-plot" id="bannerPlot"></p>
+    </article>
+  </section>
+
+  <aside class="wallet" id="wallet">
+    <div class="wallet-pill" id="walletPill">
+      <i class="wallet-dot"></i>
+      <span class="wallet-label">Credits</span>
+      <span class="wallet-count" id="walletCount">– / –</span>
+    </div>
+    <div class="wallet-reset" id="walletReset"></div>
+  </aside>
+
+  <div class="owned-tag" id="ownedTag">Rented — free replay</div>
+
+  <div class="broke" id="broke">
+    <strong class="broke-title">NO CREDITS REMAINING</strong>
+    <span class="broke-note" id="brokeNote">Credits refresh Monday</span>
+  </div>
+
+  <div class="sheet" id="sheet" aria-hidden="true">
+    <div class="sheet-card">
+      <div class="sheet-art" id="sheetArt"></div>
+      <div class="sheet-body">
+        <h2 class="sheet-title" id="sheetTitle"></h2>
+        <div class="sheet-meta" id="sheetMeta"></div>
+        <p class="sheet-plot" id="sheetPlot"></p>
+        <p class="sheet-price" id="sheetPrice"></p>
+        <div class="sheet-actions">
+          <div class="sheet-btn sheet-btn-main is-focus" id="btnPlay">▶ Rent — 1 credit</div>
+          <div class="sheet-btn" id="btnRestart" hidden>↺ Start over</div>
+          <div class="sheet-btn" id="btnCancel">Cancel</div>
+        </div>
+        <div class="sheet-keys">
+          <span><b>◀ ▶</b> switch</span>
+          <span><b>●</b> confirm</span>
+          <span><b>⬅</b> close</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="boot" id="boot">
+    <div class="boot-ring"></div>
+    <div class="boot-text">Loading…</div>
+  </div>
+
+  <audio id="music" preload="auto" hidden></audio>
+</main>
+
+<script src="../krevon_client.js"></script>
+<script src="../common.js"></script>
+<script src="ppv.js?v=20261205b"></script>
+</body>
+</html>

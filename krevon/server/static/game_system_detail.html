@@ -1,0 +1,884 @@
+<!--
+  Krevon — Per-system game library page.
+
+  URL: /static/game_system_detail.html?system=<slug>
+  e.g. /static/game_system_detail.html?system=nes
+
+  Browse / search / filter games for one platform. Paginated grid
+  of game cards (cover art when IGDB has fetched, name+year+system
+  always). Alphabet bar (#, A..Z) above the grid filters by first
+  letter; greyed-out letters have no games for this system.
+
+  Card click → view-only info modal (everyone). Master users get
+  an extra "Edit" button inside the modal that opens the heavy
+  library_edit_modal for IGDB refetch / title / description /
+  poster fields. Same pattern as movies.html.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Games - Krevon</title>
+    <script>window.Krevon_NAV = 'games';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .gsd-back {
+            display: inline-flex; align-items: center;
+            color: var(--p-accent); text-decoration: none;
+            font-size: 0.9em; margin-bottom: 0.7em;
+            padding: 0.3em 0.6em; border-radius: 4px;
+        }
+        .gsd-back:hover { background: var(--p-bg); }
+
+        /* Per-system banner hero. Hidden by default; loadSystemHero()
+           reveals it once the systems list returns with image_url for
+           the current slug. Same source dimensions as the games.html
+           card banner (1600 × 500) so a single uploaded image works
+           on both surfaces. */
+        .gsd-hero {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 16 / 5;
+            background: var(--p-surface) center / cover no-repeat;
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            margin-bottom: 1em;
+            overflow: hidden;
+            display: none;
+        }
+        .gsd-hero.has-image { display: block; }
+
+        .gsd-toolbar {
+            display: flex; align-items: center; gap: 0.8em;
+            margin-bottom: 0.6em; flex-wrap: wrap;
+        }
+        .gsd-toolbar input[type=text] {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.5em 0.7em; font-size: 0.9em; min-width: 200px;
+        }
+        .gsd-toolbar .summary {
+            color: var(--p-text-muted); font-size: 0.9em;
+        }
+        .gsd-toolbar .spacer { flex: 1; }
+        .gsd-toolbar .gsd-page-btn {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.4em 0.9em; font-size: 0.85em; cursor: pointer;
+        }
+        .gsd-toolbar .gsd-page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .gsd-toolbar .gsd-page-info {
+            color: var(--p-text-muted); font-size: 0.85em;
+            min-width: 4em; text-align: center;
+        }
+
+        /* Alphabet bar — single row, # then A..Z. Empty letters
+           grey-out but stay clickable so the layout doesn't shift. */
+        .gsd-alpha {
+            display: flex; flex-wrap: wrap; gap: 0.25em;
+            margin-bottom: 1em;
+        }
+        .gsd-alpha button {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.3em 0.55em; font-size: 0.85em; min-width: 1.8em;
+            cursor: pointer; font-family: ui-monospace, monospace;
+        }
+        .gsd-alpha button:hover { border-color: var(--p-accent); }
+        .gsd-alpha button.active {
+            background: var(--p-accent); color: var(--p-accent-fg);
+            border-color: var(--p-accent);
+        }
+        .gsd-alpha button.empty {
+            opacity: 0.35; cursor: default;
+        }
+
+        .gsd-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            gap: 1em;
+        }
+        .gsd-card {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; overflow: hidden; cursor: pointer;
+            transition: transform 0.08s, border-color 0.08s;
+            display: flex; flex-direction: column;
+        }
+        .gsd-card:hover {
+            border-color: var(--p-accent);
+            transform: translateY(-2px);
+        }
+        .gsd-cover {
+            position: relative;
+            aspect-ratio: 4/3;  /* boxart, not the 2/3 movie poster shape */
+            background: var(--p-bg);
+            display: flex; align-items: center; justify-content: center;
+            color: var(--p-text-faint); font-size: 1.5em; font-weight: 600;
+            overflow: hidden;
+        }
+        .gsd-cover img {
+            width: 100%; height: 100%; object-fit: cover; object-position: center;
+        }
+        .gsd-cover.empty { background: linear-gradient(180deg, var(--p-bg), var(--p-surface)); }
+        .gsd-meta {
+            padding: 0.6em 0.7em 0.7em;
+            display: flex; flex-direction: column; gap: 0.15em;
+        }
+        .gsd-title {
+            font-size: 0.92em; font-weight: 500; color: var(--p-text);
+            overflow: hidden; text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .gsd-sub {
+            color: var(--p-text-muted); font-size: 0.78em;
+            display: flex; gap: 0.4em;
+        }
+        .gsd-empty {
+            text-align: center; padding: 3em 1em;
+            color: var(--p-text-muted);
+        }
+
+        /* macOS-style toggle switch — borrowed shape from movies.html's
+           PPV row toggle. Compound layout: hidden checkbox + track + thumb
+           + visible label. Click anywhere on the label flips the input. */
+        .gsd-switch {
+            display: inline-flex; align-items: center; gap: 0.5em;
+            cursor: pointer; user-select: none;
+            font-size: 0.88em; color: var(--p-text-muted);
+        }
+        .gsd-switch input[type="checkbox"] {
+            position: absolute; opacity: 0; width: 0; height: 0;
+        }
+        .gsd-switch .track {
+            position: relative; display: inline-block;
+            width: 32px; height: 18px;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: 999px;
+            transition: background 0.15s, border-color 0.15s;
+        }
+        .gsd-switch .thumb {
+            position: absolute; top: 1px; left: 1px;
+            width: 14px; height: 14px;
+            background: var(--p-text-faint);
+            border-radius: 50%;
+            transition: transform 0.15s, background 0.15s;
+            margin-left: -32px;  /* anchor relative to the track via flow */
+            pointer-events: none;
+        }
+        .gsd-switch input:checked ~ .track {
+            background: var(--p-accent);
+            border-color: var(--p-accent);
+        }
+        .gsd-switch input:checked ~ .thumb {
+            transform: translateX(14px);
+            background: #fff;
+        }
+        .gsd-switch input:checked ~ .lbl {
+            color: var(--p-text);
+        }
+
+        /* Enrichment progress modal. Shows live counts during a run
+           (succeeded / unmatched / failed / processed of total) plus
+           a progress bar. On completion, swaps to a final report
+           with sample unmatched titles and a link to filter the page. */
+        #gsd-enrich-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.7); z-index: 9999;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto; padding: 3em 1em;
+        }
+        #gsd-enrich-modal.visible { display: flex; }
+        #gsd-enrich-modal .gsd-enrich-card {
+            background: var(--p-popover);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            border-radius: var(--p-radius-lg);
+            width: 100%; max-width: 560px;
+            padding: 1.4em 1.5em 1.5em;
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+        }
+        #gsd-enrich-modal h3 {
+            margin: 0 0 0.6em 0; font-size: 1.25em; font-weight: 600;
+        }
+        .gsd-enrich-progress-wrap {
+            background: var(--p-bg); border: 1px solid var(--p-border);
+            border-radius: 4px; height: 12px; overflow: hidden;
+            margin: 1em 0 0.5em;
+        }
+        .gsd-enrich-progress-bar {
+            background: var(--p-accent); height: 100%;
+            transition: width 0.3s ease;
+        }
+        .gsd-enrich-counts {
+            display: grid; grid-template-columns: 1fr 1fr;
+            gap: 0.4em 1em; font-size: 0.9em;
+            margin: 1em 0;
+        }
+        .gsd-enrich-counts .label { color: var(--p-text-muted); }
+        .gsd-enrich-counts .num   { font-family: ui-monospace, monospace; }
+        .gsd-enrich-counts .num.succeeded { color: #6ee7b7; }
+        .gsd-enrich-counts .num.unmatched { color: #ff9357; }
+        .gsd-enrich-counts .num.failed    { color: #f87171; }
+        .gsd-enrich-samples {
+            background: var(--p-bg); border-radius: 4px;
+            padding: 0.6em 0.8em; margin: 0.6em 0;
+            font-size: 0.85em; max-height: 12em; overflow-y: auto;
+        }
+        .gsd-enrich-samples h4 {
+            margin: 0 0 0.4em 0; font-size: 0.9em; color: var(--p-text-muted);
+            font-weight: 500;
+        }
+        .gsd-enrich-samples ul { margin: 0; padding-left: 1.2em; }
+        .gsd-enrich-actions {
+            display: flex; justify-content: space-between;
+            align-items: center; gap: 0.7em;
+            margin-top: 1em; padding-top: 0.9em;
+            border-top: 1px solid var(--p-border);
+            flex-wrap: wrap;
+        }
+        .gsd-enrich-actions .left  { display: flex; gap: 0.6em; }
+        .gsd-enrich-actions .right { display: flex; gap: 0.6em; }
+
+        /* View-only info modal — same shape + sizing as the movies +
+           PPV view modals so the experience stays consistent across
+           library surfaces. */
+        #gsd-view-modal {
+            display: none; position: fixed; inset: 0;
+            background: rgba(0,0,0,0.7); z-index: 9998;
+            align-items: flex-start; justify-content: center;
+            overflow-y: auto; padding: 3em 1em;
+        }
+        #gsd-view-modal.visible { display: flex; }
+        #gsd-view-modal .gsd-modal-card {
+            background: var(--p-popover);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong);
+            border-radius: var(--p-radius-lg);
+            width: 100%; max-width: 640px;
+            padding: 1.2em 1.4em 1.4em;
+            box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+        }
+        #gsd-view-modal .gsd-view-row {
+            display: grid;
+            grid-template-columns: 220px 1fr;  /* boxart wider than movie poster */
+            gap: 1.2em;
+        }
+        #gsd-view-modal .gsd-view-cover {
+            aspect-ratio: 4/3;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: var(--p-radius);
+            background-size: cover;
+            background-position: center;
+            display: flex; align-items: center; justify-content: center;
+            color: var(--p-text-faint); font-size: 0.85em;
+            text-align: center; padding: 0.5em;
+        }
+        #gsd-view-modal h3 {
+            margin: 0 0 0.3em 0; font-size: 1.25em; font-weight: 600;
+        }
+        #gsd-view-modal .gsd-view-meta {
+            color: var(--p-text-muted); font-size: 0.88em; margin-bottom: 0.7em;
+            display: flex; gap: 0.8em; flex-wrap: wrap;
+        }
+        #gsd-view-modal .gsd-view-desc {
+            color: var(--p-text); line-height: 1.5; font-size: 0.95em;
+            margin-bottom: 0.9em;
+            max-height: 14em; overflow-y: auto;
+        }
+        #gsd-view-modal .gsd-view-desc.empty {
+            color: var(--p-text-faint); font-style: italic;
+        }
+        #gsd-view-modal .gsd-view-actions {
+            display: flex; justify-content: flex-end;
+            align-items: center; gap: 0.7em;
+            margin-top: 1em; padding-top: 0.9em;
+            border-top: 1px solid var(--p-border);
+            flex-wrap: wrap;
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/games_systems.js"></script>
+    <script src="/static/library_edit_modal.js"></script>
+    <script>
+        const PAGE_SIZE = 60;
+        let currentSystem = '';
+        let currentSearch = '';
+        let currentLetter = '';
+        let pageOffset = 0;
+        let totalGames = 0;
+        let games = [];
+        let letterBuckets = new Set();   // letters that have games
+        let currentViewGame = null;
+        let currentUnmatchedOnly = false;  // master-only filter toggle
+        let currentEnrichJob = null;        // {id, ...} when running
+
+        document.addEventListener('DOMContentLoaded', initPage);
+
+        async function initPage() {
+            const params = new URLSearchParams(location.search);
+            currentSystem = (params.get('system') || '').toLowerCase();
+            if (!currentSystem) {
+                document.body.innerHTML = '<p style="padding:2em">Missing ?system= parameter. <a href="/static/games.html">Back to systems</a></p>';
+                return;
+            }
+
+            const sysLabel = systemDisplayName(currentSystem);
+            const content = `
+                <a class="gsd-back" href="/static/games.html">← All systems</a>
+
+                <!-- Banner hero — read-only on this page. The
+                     upload/change/remove affordance lives on the
+                     games.html landing page card; surfacing it
+                     twice (here AND on the card) was clutter, and
+                     this page is the "browse this system" view
+                     anyway, not the system-admin view. -->
+                <div class="gsd-hero" id="gsd-hero"></div>
+
+                <div class="p-page-title">
+                    <div>
+                        <h1 id="gsd-h1">${escapeHtml(sysLabel)}</h1>
+                        <p class="desc">Browse, search, and (server only) edit
+                        per-game details. Games from the
+                        <code>${escapeHtml(currentSystem)}</code> folder in your Games folder.</p>
+                    </div>
+                </div>
+
+                <div class="gsd-alpha" id="gsd-alpha"></div>
+
+                <div class="gsd-toolbar">
+                    <input type="text" id="gsd-search" placeholder="Search games…" autocomplete="off">
+                    <!-- Master-only macOS-style toggle: filter to only
+                         games still missing IGDB cover art. Quickly
+                         surfaces what needs manual rescue after a
+                         bulk enrich run. -->
+                    <label class="gsd-switch krevon-master-only" title="Show only games that don't have IGDB cover art yet">
+                        <input type="checkbox" id="gsd-unmatched-only">
+                        <span class="track"></span>
+                        <span class="thumb"></span>
+                        <span class="lbl">Unmatched only</span>
+                    </label>
+                    <span class="summary" id="gsd-summary">Loading…</span>
+                    <span class="spacer"></span>
+                    <button class="gsd-page-btn krevon-master-only" id="gsd-enrich"
+                            title="Pull missing IGDB cover art / title / description / year for every unenriched game on this system. One pass through the library; admin gets a final report.">
+                        ⚡ Enrich missing
+                    </button>
+                    <button class="gsd-page-btn" id="gsd-prev" disabled>← Prev</button>
+                    <span class="gsd-page-info" id="gsd-pageinfo"></span>
+                    <button class="gsd-page-btn" id="gsd-next" disabled>Next →</button>
+                </div>
+
+                <div class="gsd-grid" id="gsd-grid"></div>
+                <div class="gsd-empty" id="gsd-empty" style="display:none;">No games match.</div>
+                <!-- IGDB attribution — required by their TOS on any
+                     UI surface that displays IGDB-sourced data. -->
+                <div style="margin-top:2.5em; padding-top:1em; border-top:1px solid var(--p-border); text-align:center; color:var(--p-text-muted); font-size:0.82em;">
+                    Game cover art, titles, and descriptions powered by
+                    <a href="https://www.igdb.com/" target="_blank" rel="noopener noreferrer" style="color:var(--p-text-muted); text-decoration:underline;">IGDB.com</a>.
+                </div>
+
+                <!-- Enrichment progress + final report modal. Hidden
+                     until the admin clicks "⚡ Enrich missing"; populated
+                     live as the background job reports status. -->
+                <div id="gsd-enrich-modal" role="dialog" aria-modal="true">
+                    <div class="gsd-enrich-card">
+                        <h3 id="gsd-enrich-title">Enriching games…</h3>
+                        <div id="gsd-enrich-status" style="color:var(--p-text-muted); font-size:0.92em;">
+                            Starting…
+                        </div>
+                        <div class="gsd-enrich-progress-wrap">
+                            <div class="gsd-enrich-progress-bar" id="gsd-enrich-bar" style="width:0%;"></div>
+                        </div>
+                        <div class="gsd-enrich-counts" id="gsd-enrich-counts" style="display:none;">
+                            <div class="label">Cover art added</div>
+                            <div class="num succeeded" id="gsd-enrich-succeeded">0</div>
+                            <div class="label">Unmatched (no IGDB hit)</div>
+                            <div class="num unmatched" id="gsd-enrich-unmatched">0</div>
+                            <div class="label">Failed</div>
+                            <div class="num failed" id="gsd-enrich-failed">0</div>
+                            <div class="label">Total processed</div>
+                            <div class="num" id="gsd-enrich-processed">0 / 0</div>
+                        </div>
+                        <div class="gsd-enrich-samples" id="gsd-enrich-samples" style="display:none;">
+                            <h4>Unmatched titles (sample — click "Show unmatched only" to find all)</h4>
+                            <ul id="gsd-enrich-samples-list"></ul>
+                        </div>
+                        <div class="gsd-enrich-actions">
+                            <div class="left">
+                                <button type="button" class="p-btn p-btn-outline" id="gsd-enrich-cancel">Cancel</button>
+                            </div>
+                            <div class="right">
+                                <button type="button" class="p-btn p-btn-outline" id="gsd-enrich-show-unmatched" style="display:none;">Show unmatched only</button>
+                                <button type="button" class="p-btn p-btn-primary" id="gsd-enrich-close" style="display:none;">Close</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="gsd-view-modal" role="dialog" aria-modal="true">
+                    <div class="gsd-modal-card">
+                        <div class="gsd-view-row">
+                            <div id="gsd-view-cover" class="gsd-view-cover">No box art</div>
+                            <div style="flex:1; min-width:0;">
+                                <h3 id="gsd-view-title">Title</h3>
+                                <div class="gsd-view-meta">
+                                    <span id="gsd-view-year"></span>
+                                    <span id="gsd-view-system"></span>
+                                </div>
+                                <div id="gsd-view-desc" class="gsd-view-desc empty">No description set.</div>
+                            </div>
+                        </div>
+                        <div class="gsd-view-actions">
+                            <button type="button" class="p-btn p-btn-outline" onclick="closeGameView()">Close</button>
+                            <button type="button" class="p-btn p-btn-primary krevon-master-only" id="gsd-view-edit" onclick="openGameEdit()">Edit</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout(sysLabel, content);
+            } else {
+                document.body.innerHTML = content;
+            }
+
+            // Master gets the heavy edit modal installed; players don't
+            // need it (the modal install registers global handlers).
+            if (window.libmd && window.libmd.installModal && _gsdIsMaster()) {
+                window.libmd.installModal({
+                    onSaved: () => loadPage(),
+                    onCleared: () => loadPage(),
+                });
+            }
+
+            const search = document.getElementById('gsd-search');
+            let debounce;
+            search.addEventListener('input', () => {
+                clearTimeout(debounce);
+                debounce = setTimeout(() => {
+                    currentSearch = search.value.trim();
+                    pageOffset = 0;
+                    loadPage();
+                }, 200);
+            });
+            document.getElementById('gsd-prev').addEventListener('click', () => {
+                if (pageOffset >= PAGE_SIZE) { pageOffset -= PAGE_SIZE; loadPage(); }
+            });
+            document.getElementById('gsd-next').addEventListener('click', () => {
+                if (pageOffset + PAGE_SIZE < totalGames) { pageOffset += PAGE_SIZE; loadPage(); }
+            });
+            const enrichBtn = document.getElementById('gsd-enrich');
+            if (enrichBtn) enrichBtn.addEventListener('click', startEnrich);
+
+            // Unmatched-only toggle (master). Re-runs loadPage with
+            // the new filter when flipped.
+            const unmatchedBox = document.getElementById('gsd-unmatched-only');
+            if (unmatchedBox) {
+                unmatchedBox.addEventListener('change', () => {
+                    currentUnmatchedOnly = unmatchedBox.checked;
+                    pageOffset = 0;
+                    loadPage();
+                });
+            }
+
+            // Enrich modal action handlers.
+            const cancelBtn  = document.getElementById('gsd-enrich-cancel');
+            const closeBtn   = document.getElementById('gsd-enrich-close');
+            const showUnBtn  = document.getElementById('gsd-enrich-show-unmatched');
+            if (cancelBtn) cancelBtn.addEventListener('click', cancelEnrich);
+            if (closeBtn)  closeBtn.addEventListener('click', closeEnrichModal);
+            if (showUnBtn) showUnBtn.addEventListener('click', () => {
+                document.getElementById('gsd-unmatched-only').checked = true;
+                currentUnmatchedOnly = true;
+                pageOffset = 0;
+                closeEnrichModal();
+                loadPage();
+            });
+
+            // Backdrop + Esc dismiss for the view modal.
+            document.addEventListener('click', (e) => {
+                if (e.target && e.target.id === 'gsd-view-modal') closeGameView();
+            });
+            document.addEventListener('keydown', (e) => {
+                const m = document.getElementById('gsd-view-modal');
+                if (m && m.classList.contains('visible') && e.key === 'Escape') closeGameView();
+            });
+
+            // Read-only hero banner. Edit/upload affordance lives
+            // on games.html (the system grid) only.
+            loadSystemHero();
+
+            await loadLetterBuckets();
+            await loadPage();
+        }
+
+        // Read-only: fetch the systems list, find the current slug,
+        // show the banner if image_url is set. No edit affordance on
+        // this page — that lives on games.html (the system grid).
+        async function loadSystemHero() {
+            const hero = document.getElementById('gsd-hero');
+            if (!hero) return;
+            let systems = [];
+            try {
+                systems = await window.krevonApi.get('library/games/systems');
+            } catch (e) {
+                console.warn('hero load failed:', e);
+                return;
+            }
+            const me = (systems || []).find(s => (s.system || '').toLowerCase() === currentSystem);
+            const url = me && me.image_url;
+            if (url) {
+                // Cache-bust so a freshly uploaded replacement renders
+                // immediately on next load.
+                hero.style.backgroundImage = `url('${url}?v=${Date.now()}')`;
+                hero.classList.add('has-image');
+                hero.classList.remove('no-image');
+            }
+            // No image: hero stays display:none. Page identical to
+            // pre-banner-art behavior in that case.
+        }
+
+        async function loadLetterBuckets() {
+            try {
+                const buckets = await window.krevonApi.get(
+                    `library/games/letters?system=${encodeURIComponent(currentSystem)}`
+                );
+                letterBuckets = new Set(buckets);
+            } catch (e) {
+                console.warn('letter buckets failed:', e);
+                letterBuckets = new Set();
+            }
+            renderAlphabetBar();
+        }
+
+        function renderAlphabetBar() {
+            const bar = document.getElementById('gsd-alpha');
+            if (!bar) return;
+            const buttons = [];
+            // "All" first.
+            buttons.push(`<button data-letter="" class="${currentLetter ? '' : 'active'}">All</button>`);
+            // # for non-letter starts.
+            const hasHash = letterBuckets.has('#');
+            buttons.push(`<button data-letter="#" class="${currentLetter === '#' ? 'active' : ''} ${hasHash ? '' : 'empty'}">#</button>`);
+            for (const code of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+                const has = letterBuckets.has(code);
+                const cls = (currentLetter === code ? 'active ' : '') + (has ? '' : 'empty');
+                buttons.push(`<button data-letter="${code}" class="${cls.trim()}">${code}</button>`);
+            }
+            bar.innerHTML = buttons.join('');
+            bar.querySelectorAll('button').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    if (btn.classList.contains('empty')) return;
+                    const l = btn.getAttribute('data-letter');
+                    currentLetter = l || '';
+                    pageOffset = 0;
+                    renderAlphabetBar();
+                    loadPage();
+                });
+            });
+        }
+
+        async function loadPage() {
+            const grid = document.getElementById('gsd-grid');
+            const empty = document.getElementById('gsd-empty');
+            const summary = document.getElementById('gsd-summary');
+            const prev = document.getElementById('gsd-prev');
+            const next = document.getElementById('gsd-next');
+            const pageinfo = document.getElementById('gsd-pageinfo');
+            empty.style.display = 'none';
+
+            const params = new URLSearchParams();
+            params.set('system', currentSystem);
+            params.set('offset', String(pageOffset));
+            params.set('limit', String(PAGE_SIZE));
+            if (currentSearch) params.set('search', currentSearch);
+            if (currentLetter) params.set('letter', currentLetter);
+            if (currentUnmatchedOnly) params.set('unmatched_only', 'true');
+
+            let resp;
+            try {
+                resp = await window.krevonApi.get(`library/games?${params.toString()}`);
+            } catch (e) {
+                summary.textContent = 'Failed to load games.';
+                console.error('library/games failed:', e);
+                return;
+            }
+            games = resp.games || [];
+            totalGames = resp.total || 0;
+
+            const filterText = [
+                currentLetter ? `letter "${currentLetter}"` : '',
+                // textContent below: no HTML escaping, or "&" shows as "&amp;".
+                currentSearch ? `matching "${currentSearch}"` : '',
+            ].filter(Boolean).join(', ');
+            summary.textContent = totalGames === 0
+                ? `No games${filterText ? ' ' + filterText : ''}`
+                : `${totalGames} game${totalGames === 1 ? '' : 's'}${filterText ? ' ' + filterText : ''}`;
+
+            const start = pageOffset + 1;
+            const end = Math.min(pageOffset + games.length, totalGames);
+            pageinfo.textContent = totalGames === 0 ? '' : `${start}–${end} of ${totalGames}`;
+            prev.disabled = pageOffset <= 0;
+            next.disabled = pageOffset + PAGE_SIZE >= totalGames;
+
+            if (!games.length) {
+                grid.innerHTML = '';
+                empty.style.display = '';
+                empty.textContent = currentSearch || currentLetter
+                    ? 'No games match the active filters.'
+                    : 'No games scanned in yet for this system.';
+                return;
+            }
+
+            grid.innerHTML = games.map(renderCard).join('');
+            grid.querySelectorAll('.gsd-card').forEach(el => {
+                el.addEventListener('click', () => {
+                    const id = el.getAttribute('data-id');
+                    const game = games.find(g => String(g.id) === String(id));
+                    if (game) openGameView(game);
+                });
+            });
+        }
+
+        function renderCard(g) {
+            const title = g.title || '(untitled)';
+            const cover = g.image_url
+                ? `<img src="${escapeHtml(g.image_url)}" alt="${escapeHtml(title)} box art" loading="lazy" onerror="this.parentElement.classList.add('empty'); this.remove();">`
+                : '';
+            const initial = (title || '?').trim().charAt(0).toUpperCase();
+            const sub = [
+                g.release_year || '',
+            ].filter(Boolean).join(' · ');
+            return `
+                <div class="gsd-card" data-id="${escapeHtml(g.id)}" title="${escapeHtml(title)}">
+                    <div class="gsd-cover${g.image_url ? '' : ' empty'}">${cover || escapeHtml(initial)}</div>
+                    <div class="gsd-meta">
+                        <div class="gsd-title">${escapeHtml(title)}</div>
+                        <div class="gsd-sub">${escapeHtml(sub)}</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Background-task enrichment flow:
+        //   1. POST /library/games/enrich-system/start → {job_id}
+        //   2. Open progress modal, start polling every 1s
+        //   3. Render live counts + progress bar
+        //   4. On terminal status (complete/cancelled/error/auth-error)
+        //      → swap modal to final report with sample unmatched +
+        //        "Show unmatched only" link
+        //   5. Refresh page data after close
+        //
+        // Server runs the work in a worker thread so the admin portal
+        // stays responsive during the run. User can navigate away and
+        // come back to the same job (poll URL + job_id is stable as
+        // long as the server hasn't restarted).
+        let enrichPollTimer = null;
+        async function startEnrich() {
+            if (!_gsdIsMaster()) return;
+            const btn = document.getElementById('gsd-enrich');
+            btn.disabled = true;
+            const originalLabel = btn.textContent;
+            btn.textContent = 'Starting…';
+            try {
+                const resp = await fetch(
+                    `/library/games/enrich-system/start?system=${encodeURIComponent(currentSystem)}`,
+                    { method: 'POST' }
+                );
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) {
+                    alert(data.detail || `Failed to start enrichment: HTTP ${resp.status}`);
+                    btn.disabled = false;
+                    btn.textContent = originalLabel;
+                    return;
+                }
+                currentEnrichJob = { id: data.job_id, originalLabel };
+                openEnrichModal();
+                pollEnrichStatus();
+            } catch (e) {
+                alert(`Request failed: ${e.message || e}`);
+                btn.disabled = false;
+                btn.textContent = originalLabel;
+            }
+        }
+
+        function openEnrichModal() {
+            // Reset modal to "running" state.
+            document.getElementById('gsd-enrich-title').textContent = 'Enriching games…';
+            document.getElementById('gsd-enrich-status').textContent = 'Starting…';
+            document.getElementById('gsd-enrich-bar').style.width = '0%';
+            document.getElementById('gsd-enrich-counts').style.display = 'none';
+            document.getElementById('gsd-enrich-samples').style.display = 'none';
+            document.getElementById('gsd-enrich-cancel').style.display = '';
+            document.getElementById('gsd-enrich-close').style.display = 'none';
+            document.getElementById('gsd-enrich-show-unmatched').style.display = 'none';
+            document.getElementById('gsd-enrich-modal').classList.add('visible');
+        }
+
+        function closeEnrichModal() {
+            document.getElementById('gsd-enrich-modal').classList.remove('visible');
+            // Refresh page state — new art may have landed.
+            const btn = document.getElementById('gsd-enrich');
+            if (currentEnrichJob && btn) {
+                btn.textContent = currentEnrichJob.originalLabel;
+            }
+            btn && (btn.disabled = false);
+            currentEnrichJob = null;
+            loadLetterBuckets();
+            loadPage();
+        }
+
+        async function pollEnrichStatus() {
+            if (!currentEnrichJob) return;
+            try {
+                const r = await fetch(
+                    `/library/games/enrich-system/status?job_id=${encodeURIComponent(currentEnrichJob.id)}`
+                );
+                if (!r.ok) {
+                    // A 404 means the server no longer knows this job
+                    // (it restarted, or the job expired): polling again
+                    // would never end. Stop and offer Close.
+                    let detail = '';
+                    try { const j = await r.json(); detail = typeof j.detail === 'string' ? j.detail : ''; } catch (_) {}
+                    renderEnrichReport({
+                        status: 'error',
+                        error: detail || (r.status === 404
+                            ? 'The server no longer has this job (it may have restarted). Close and start it again.'
+                            : `The server answered ${r.status}.`),
+                    });
+                    return;  // stop polling
+                }
+                const status = await r.json();
+                renderEnrichProgress(status);
+                if (['complete', 'cancelled', 'error', 'auth-error'].includes(status.status)) {
+                    renderEnrichReport(status);
+                    return;  // stop polling
+                }
+            } catch (e) {
+                // Transient network error — keep trying. Server might
+                // be reloading mid-run (rare); next tick recovers.
+                console.warn('enrich poll failed:', e);
+            }
+            enrichPollTimer = setTimeout(pollEnrichStatus, 1000);
+        }
+
+        function renderEnrichProgress(status) {
+            const total = status.total || 0;
+            const proc = status.processed || 0;
+            const pct = total > 0 ? Math.round((proc / total) * 100) : 0;
+            document.getElementById('gsd-enrich-bar').style.width = `${pct}%`;
+            document.getElementById('gsd-enrich-counts').style.display = '';
+            document.getElementById('gsd-enrich-succeeded').textContent = status.succeeded || 0;
+            document.getElementById('gsd-enrich-unmatched').textContent = status.unmatched || 0;
+            document.getElementById('gsd-enrich-failed').textContent = status.failed || 0;
+            document.getElementById('gsd-enrich-processed').textContent = `${proc} / ${total}`;
+            document.getElementById('gsd-enrich-status').textContent =
+                total > 0
+                    ? `Processing… ${pct}% (${proc} of ${total} games checked)`
+                    : 'Counting unenriched games…';
+        }
+
+        function renderEnrichReport(status) {
+            const titleMap = {
+                complete:    '✓ Enrichment complete',
+                cancelled:   '✕ Enrichment cancelled',
+                error:       '⚠ Enrichment errored',
+                'auth-error':'⚠ IGDB auth error',
+            };
+            document.getElementById('gsd-enrich-title').textContent = titleMap[status.status] || 'Done';
+            const succeeded = status.succeeded || 0;
+            const unmatched = status.unmatched || 0;
+            const failed    = status.failed    || 0;
+            const total     = status.total     || 0;
+            let statusLine = `${succeeded} games got new IGDB cover art / metadata.`;
+            if (unmatched) statusLine += ` ${unmatched} weren't found on IGDB.`;
+            if (failed)    statusLine += ` ${failed} failed (DB or API errors).`;
+            if (status.error) statusLine += `\n\nError: ${status.error}`;
+            document.getElementById('gsd-enrich-status').textContent = statusLine;
+
+            // Show samples + "Show unmatched only" if there are unmatched.
+            const samples = (status.sample_unmatched || []).concat(
+                (status.sample_failures || []).map(f => `${f.title} (${f.error})`)
+            );
+            if (samples.length) {
+                document.getElementById('gsd-enrich-samples').style.display = '';
+                document.getElementById('gsd-enrich-samples-list').innerHTML =
+                    samples.slice(0, 10).map(t => `<li>${escapeHtml(t)}</li>`).join('');
+                document.getElementById('gsd-enrich-show-unmatched').style.display = '';
+            }
+            document.getElementById('gsd-enrich-cancel').style.display = 'none';
+            document.getElementById('gsd-enrich-close').style.display = '';
+        }
+
+        async function cancelEnrich() {
+            if (!currentEnrichJob) return;
+            try {
+                await fetch(
+                    `/library/games/enrich-system/cancel?job_id=${encodeURIComponent(currentEnrichJob.id)}`,
+                    { method: 'POST' }
+                );
+            } catch (e) { console.warn('cancel failed:', e); }
+            // Polling will pick up the cancelled status and render report.
+        }
+
+        function _gsdIsMaster() {
+            try {
+                if (document.body.classList.contains('krevon-role-master')) return true;
+                if (document.body.classList.contains('krevon-role-standalone')) return true;
+                const cached = sessionStorage.getItem('krevon-server-role');
+                return cached === 'master' || cached === 'standalone';
+            } catch (_) { return false; }
+        }
+
+        function openGameView(game) {
+            currentViewGame = game;
+            document.getElementById('gsd-view-title').textContent = game.title || '(untitled)';
+            document.getElementById('gsd-view-year').textContent = game.release_year || '';
+            document.getElementById('gsd-view-system').textContent = systemDisplayName(game.system || currentSystem);
+            const desc = document.getElementById('gsd-view-desc');
+            if (game.description) {
+                desc.textContent = game.description;
+                desc.classList.remove('empty');
+            } else {
+                desc.textContent = 'No description set.';
+                desc.classList.add('empty');
+            }
+            const cover = document.getElementById('gsd-view-cover');
+            if (game.image_url) {
+                cover.style.backgroundImage = `url('${game.image_url}')`;
+                cover.textContent = '';
+            } else {
+                cover.style.backgroundImage = '';
+                cover.textContent = 'No box art';
+            }
+            document.getElementById('gsd-view-modal').classList.add('visible');
+        }
+
+        function closeGameView() {
+            document.getElementById('gsd-view-modal').classList.remove('visible');
+            currentViewGame = null;
+        }
+
+        function openGameEdit() {
+            if (!currentViewGame || !_gsdIsMaster()) return;
+            const realpath = currentViewGame.realpath;
+            closeGameView();
+            if (realpath && window.libmd && window.libmd.openByRealpath) {
+                window.libmd.openByRealpath(realpath);
+            }
+        }
+
+        // systemDisplayName(slug) — provided by /static/games_systems.js
+        // (shared with games.html and games_tv_browse.html).
+        window.openGameView = openGameView;
+        window.closeGameView = closeGameView;
+        window.openGameEdit = openGameEdit;
+    </script>
+</body>
+</html>

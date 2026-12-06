@@ -1,0 +1,97 @@
+# Krevon Headless Master — Docker Compose
+#
+# Quick start (the script does all of this, with checks):
+#     ./krevon-server install
+#
+# By hand:
+#     cp .env.example .env
+#     # edit .env — set KREVON_MEDIA_DIR to your media library path
+#     docker compose up -d --build
+#
+# Volume paths are configurable via .env. Defaults co-locate per-
+# install state (confs/, logos/, runtime/) inside the repo dir;
+# point them elsewhere via KREVON_CONFS_DIR / KREVON_LOGOS_DIR /
+# KREVON_RUNTIME_DIR if you want state outside the git working tree.
+#
+# KREVON_MEDIA_DIR is required — the master can't function without
+# a media library mount.
+#
+# Usage:
+#     ./krevon-server status            # is it running, which version
+#     ./krevon-server update            # new code, rebuild, checked restart
+#     docker compose up -d              # start in background
+#     docker compose logs -f            # tail logs
+#     docker compose down               # stop
+
+# Pin compose project name so the stack namespace is stable regardless
+# of the directory it's checked out into. Eliminates "orphan container"
+# warnings from sibling installs (e.g. an older install) and makes
+# `docker compose` commands consistent across boxes.
+# COMPOSE_PROJECT_NAME in .env wins over this line: a second server on
+# the same host needs its own project name (docs/install-master.md,
+# "Two servers on one host").
+name: krevon
+
+services:
+  krevon-master:
+    # Named here so the image is called the same whatever the project
+    # is called (release review 2026-11-28): ./krevon-server keeps the
+    # image an update replaces as "<this name>:previous" and has to
+    # find it again. The default is the name Compose gave it before.
+    image: ${KREVON_IMAGE:-krevon-krevon-master}
+    build:
+      context: .
+      args:
+        # off (default) | cpu | gpu — see .env.example
+        KREVON_TRANSCRIPTS: ${KREVON_TRANSCRIPTS:-off}
+        # The commit being built (shown by GET /version); optional.
+        KREVON_BUILD: ${KREVON_BUILD:-unknown}
+    container_name: ${KREVON_CONTAINER_NAME:-krevon-master}
+    # Who the server runs as inside the container. Unset = root, as
+    # before. ./krevon-server install sets these to the user who ran it,
+    # so the files in confs/, logos/ and runtime/ belong to that user
+    # (docs/install-master.md, "Running the container as your own user").
+    user: "${KREVON_UID:-0}:${KREVON_GID:-0}"
+    # A media server juggling video streams + per-request SQLite
+    # connections eats file descriptors; the 1024 default let a
+    # guide-page burst during a regen exhaust FDs (sqlite: 'unable
+    # to open database file', 2026-09-27). 64k is standard headroom.
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    # Host networking: the container shares the host's network stack
+    # directly. Required so the master's Bonjour / mDNS advertisement
+    # (`_krevon._tcp`) reaches the LAN — bridge networking would
+    # trap mDNS inside the container and break player auto-discovery.
+    # Side effect: no port mapping needed; the master listens on
+    # whatever port main_config.json says (default 7979) directly on
+    # the host. Linux-only; macOS/Windows Docker handle host mode
+    # poorly — those users should override to bridge + ports.
+    network_mode: host
+    volumes:
+      # Station configs (shared with player boxes via the runtime sync).
+      - ${KREVON_CONFS_DIR:-./confs}:/app/confs
+      # Logo images served by the API.
+      - ${KREVON_LOGOS_DIR:-./logos}:/app/logos
+      # Runtime data: DB, secrets, backups. Player boxes read a
+      # synced copy of krevon_fluid.db via their own sync scripts.
+      - ${KREVON_RUNTIME_DIR:-./runtime}:/app/runtime
+      # Media library — TV shows, movies, commercials, bumps, PPV.
+      # REQUIRED. Container expects subdirs at /app/media/{shows,
+      # movies,commercials,bumps,...} matching your station configs.
+      - ${KREVON_MEDIA_DIR:?KREVON_MEDIA_DIR must be set in .env -- copy .env.example and edit it}:/app/media
+    restart: unless-stopped
+    environment:
+      - KREVON_HEADLESS=1
+      # Timezone for datetime.now() inside the container. Without
+      # this, the container runs in UTC and every timestamp the
+      # master writes to the DB appears shifted by the host's UTC
+      # offset when player boxes display them.
+      - TZ=${TZ:-UTC}
+      # What the host is and how the container is networked, for the
+      # server's host profile (krevon/host_profile.py). The installer
+      # writes KREVON_HOST=synology on a Synology NAS: the container
+      # cannot see the NAS's own files that say so. Empty elsewhere.
+      - KREVON_HOST=${KREVON_HOST:-}
+      - KREVON_NETWORK=${KREVON_NETWORK:-host}

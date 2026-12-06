@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Users - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .role-pill { /* AZURE de-pill: quiet colored text */
+            display: inline-block;
+            font-size: 11px;
+            padding: 0;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+        }
+        .role-pill.admin { color: #5b8def; }
+        .role-pill.member { color: var(--p-text-muted, #aaa); }
+        .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+
+        /* ---------- Modal ---------- */
+        .users-modal-overlay {
+            position: fixed; inset: 0;
+            background: rgba(0,0,0,0.6);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            padding: 24px;
+            box-sizing: border-box;
+        }
+        .users-modal-overlay.open { display: flex; }
+        .users-modal-card {
+            background: var(--p-surface, #181818);
+            border: 1px solid var(--p-border, #2a2a2a);
+            border-radius: 12px;
+            padding: 22px 26px 24px;
+            width: min(96vw, 980px);
+            max-height: calc(100vh - 48px);
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 16px 64px rgba(0,0,0,0.55);
+        }
+        .users-modal-card h2 { margin: 0 0 12px 0; font-size: 20px; }
+
+        .um-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px 22px;
+        }
+        .um-field { display: flex; flex-direction: column; }
+        .um-field.full { grid-column: 1 / -1; }
+        .um-field label {
+            font-size: 11px;
+            color: var(--p-text-muted, #aaa);
+            margin: 0 0 4px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .um-field input[type=text],
+        .um-field input[type=password],
+        .um-field select {
+            box-sizing: border-box;
+            padding: 8px 10px;
+            background: #0f0f0f;
+            border: 1px solid var(--p-border, #2a2a2a);
+            border-radius: 6px;
+            color: var(--p-text, #eee);
+            font-size: 14px;
+        }
+        .um-field input:focus, .um-field select:focus {
+            outline: 2px solid var(--p-accent, #5b8def);
+            outline-offset: -1px;
+        }
+
+        .preset-row {
+            display: flex; gap: 6px; flex-wrap: wrap;
+            margin: 6px 0 8px;
+            align-items: center;
+        }
+        .preset-row .preset-label {
+            font-size: 11px;
+            color: var(--p-text-muted, #aaa);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-right: 4px;
+        }
+        .preset-row button {
+            background: #0f0f0f; border: 1px solid var(--p-border, #2a2a2a);
+            color: var(--p-text, #eee); padding: 4px 12px; border-radius: 6px; /* AZURE de-pill */
+            font-size: 12px; cursor: pointer; font-weight: 500;
+        }
+        .preset-row button:hover { background: var(--p-surface-2, #222); border-color: var(--p-accent, #5b8def); }
+
+        .cap-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+        .cap-group {
+            border: 1px solid var(--p-border, #2a2a2a);
+            border-radius: 8px;
+            padding: 8px 12px 4px;
+            background: rgba(255,255,255,0.015);
+            min-width: 0;
+        }
+        .cap-group h4 {
+            margin: 2px 0 6px 0;
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--p-text-muted, #aaa);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .cap-group h4 .toggle-all {
+            background: transparent; border: none; color: var(--p-accent, #5b8def);
+            cursor: pointer; font-size: 10.5px; padding: 0;
+            text-transform: uppercase; letter-spacing: 0.5px;
+        }
+        .cap-row {
+            display: flex; align-items: center; gap: 10px;
+            padding: 5px 2px;
+            font-size: 13px;
+            cursor: pointer;
+        }
+        .cap-row .lbl { flex: 1; color: var(--p-text, #eee); }
+        .cap-row.disabled { opacity: 0.45; cursor: not-allowed; }
+
+        /* macOS-style toggle switch */
+        .um-switch {
+            position: relative;
+            display: inline-block;
+            width: 34px;
+            height: 20px;
+            flex-shrink: 0;
+        }
+        .um-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+        .um-switch .track {
+            position: absolute; inset: 0;
+            background: #3a3f4b;
+            border-radius: 999px;
+            transition: background 0.15s ease;
+        }
+        .um-switch .thumb {
+            position: absolute; top: 2px; left: 2px;
+            width: 16px; height: 16px;
+            background: #f4f5f7;
+            border-radius: 50%;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.35);
+            transition: transform 0.15s ease;
+        }
+        .um-switch input:checked ~ .track { background: var(--p-accent, #5b8def); }
+        .um-switch input:checked ~ .thumb { transform: translateX(14px); }
+        .um-switch input:disabled ~ .track { opacity: 0.5; }
+
+        .modal-actions {
+            display: flex; gap: 8px; justify-content: flex-end;
+            margin-top: 16px;
+        }
+        .err-msg { color: #e58a8a; font-size: 13px; margin-top: 8px; min-height: 16px; }
+
+        /* Scroll only the cap area if the viewport is genuinely tiny.
+           Up to ~720px tall the modal renders without scrolling. */
+        .um-scroll {
+            overflow-y: auto;
+            margin: 4px -4px 0;
+            padding: 0 4px;
+            flex: 1 1 auto;
+            min-height: 0;
+        }
+    </style>
+</head>
+<body>
+<div id="krevon-app-root"></div>
+
+<script src="common.js"></script>
+<script>
+(async function () {
+    const content = `
+        <nav class="p-subnav" aria-label="Server sections">
+            <a href="/static/clients.html" data-cap="system.clients" class="p-subnav-link">Health</a>
+            <a href="/static/users.html" class="p-subnav-link krevon-admin-only active" style="display:none">Users</a>
+            <a href="/static/features.html" data-cap="system.features" class="p-subnav-link">Features</a>
+            <a href="/static/api_keys.html" data-cap="system.features" class="p-subnav-link">API Keys</a>
+            <a href="/static/backups.html" data-cap="system.backups" class="p-subnav-link">Backups</a>
+            <a href="/static/logs.html" data-cap="system.logs" class="p-subnav-link">Logs</a>
+        </nav>
+        <h1 style="margin-bottom:6px">Users</h1>
+        <p style="color: var(--p-text-muted, #888); max-width: 720px;">
+            Manage portal accounts. Admin can do everything; members
+            can only access the capabilities you grant them.
+            <strong>Channel Hiding</strong> on player portals stays
+            admin-only regardless of capabilities.
+        </p>
+        <div style="margin: 14px 0;">
+            <button class="p-btn p-btn-primary" id="add-btn">+ Add user</button>
+        </div>
+        <div id="users-table-wrap"></div>
+
+        <div class="users-modal-overlay" id="user-modal">
+            <div class="users-modal-card">
+                <h2 id="um-title">Add user</h2>
+                <input type="hidden" id="um-id">
+
+                <div class="um-grid">
+                    <div class="um-field">
+                        <label for="um-username">Username</label>
+                        <input type="text" id="um-username" autocomplete="off">
+                    </div>
+                    <div class="um-field">
+                        <label for="um-password" id="um-pw-label">Password</label>
+                        <input type="password" id="um-password" autocomplete="new-password" placeholder="(leave blank to keep current)">
+                    </div>
+                    <div class="um-field">
+                        <label for="um-role">Role</label>
+                        <select id="um-role">
+                            <option value="member">Member</option>
+                            <option value="admin">Admin</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="um-caps-wrap" style="margin-top: 4px;">
+                    <div class="um-scroll">
+                        <div id="um-caps" class="cap-grid"></div>
+                    </div>
+                </div>
+
+                <div class="err-msg" id="um-msg"></div>
+                <div class="modal-actions">
+                    <button class="p-btn p-btn-outline" type="button" onclick="closeModal()">Cancel</button>
+                    <button class="p-btn p-btn-primary" type="button" id="um-save">Save</button>
+                </div>
+            </div>
+        </div>
+    `;
+
+    if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+        document.body.innerHTML =
+            await window.krevonCommon.createPageLayout('Users', content);
+    } else {
+        document.body.innerHTML = content;
+    }
+
+    const tableWrap = document.getElementById('users-table-wrap');
+    let CAPS = [];
+    let PRESETS = {};
+
+    const me = await window.krevonCommon.fetchCurrentUser();
+    if (!me || me.role !== 'admin') {
+        tableWrap.innerHTML = `<p style="color:#e58a8a;">Admin access required.</p>`;
+        document.getElementById('add-btn').style.display = 'none';
+        return;
+    }
+
+    try {
+        const r = await fetch('/auth/capabilities', { cache: 'no-store' });
+        const j = await r.json();
+        CAPS = j.capabilities || [];
+    } catch (_) { /* leave empty */ }
+    // (Preset chips removed — admin picks individual capabilities
+    // per user.)
+
+    // ----- capability grid (macOS toggles, 2-col) ------------------------
+    const capsHost = document.getElementById('um-caps');
+    const groups = {};
+    CAPS.forEach(c => { (groups[c.group] = groups[c.group] || []).push(c); });
+    Object.keys(groups).forEach(groupName => {
+        const div = document.createElement('div');
+        div.className = 'cap-group';
+        div.dataset.group = groupName;
+        div.innerHTML = `<h4>${escapeHtml(groupName)} <button type="button" class="toggle-all">toggle all</button></h4>`;
+        groups[groupName].forEach(c => {
+            const row = document.createElement('label');
+            row.className = 'cap-row';
+            row.innerHTML = `
+                <span class="lbl">${escapeHtml(c.label)}</span>
+                <span class="um-switch">
+                    <input type="checkbox" data-cap="${escapeHtml(c.id)}">
+                    <span class="track"></span>
+                    <span class="thumb"></span>
+                </span>
+            `;
+            div.appendChild(row);
+        });
+        capsHost.appendChild(div);
+        div.querySelector('.toggle-all').addEventListener('click', (ev) => {
+            ev.preventDefault();
+            const cbs = div.querySelectorAll('input[type=checkbox]');
+            const allOn = Array.from(cbs).every(cb => cb.checked);
+            cbs.forEach(cb => { cb.checked = !allOn; });
+        });
+    });
+
+    document.getElementById('add-btn').addEventListener('click', () => openModal(null));
+    document.getElementById('um-save').addEventListener('click', save);
+    document.getElementById('um-role').addEventListener('change', refreshCapsEnabled);
+
+    await loadUsers();
+
+    // ----- helpers --------------------------------------------------------
+
+    function applyPreset(capList) {
+        const want = new Set(capList || []);
+        document.querySelectorAll('#um-caps input[type=checkbox]').forEach(cb => {
+            cb.checked = want.has(cb.getAttribute('data-cap'));
+        });
+    }
+
+    function getSelectedCaps() {
+        const out = [];
+        document.querySelectorAll('#um-caps input[type=checkbox]').forEach(cb => {
+            if (cb.checked) out.push(cb.getAttribute('data-cap'));
+        });
+        return out;
+    }
+
+    function refreshCapsEnabled() {
+        const isAdmin = document.getElementById('um-role').value === 'admin';
+        const wrap = document.getElementById('um-caps-wrap');
+        wrap.style.opacity = isAdmin ? '0.4' : '1';
+        wrap.querySelectorAll('input,button').forEach(el => { el.disabled = isAdmin; });
+    }
+
+    function openModal(user) {
+        document.getElementById('um-msg').textContent = '';
+        document.getElementById('um-id').value = user ? user.id : '';
+        document.getElementById('um-username').value = user ? user.username : '';
+        document.getElementById('um-password').value = '';
+        document.getElementById('um-pw-label').textContent =
+            user ? 'New password (blank = keep)' : 'Password';
+        document.getElementById('um-role').value = user ? user.role : 'member';
+        document.getElementById('um-title').textContent = user ? `Edit ${user.username}` : 'Add user';
+        applyPreset(user ? user.capabilities : []);
+        refreshCapsEnabled();
+        document.getElementById('user-modal').classList.add('open');
+        setTimeout(() => document.getElementById('um-username').focus(), 0);
+    }
+
+    window.closeModal = function () {
+        document.getElementById('user-modal').classList.remove('open');
+    };
+
+    async function save() {
+        await window.krevonCommon.guardedSave('um-save', async () => {
+            const id = document.getElementById('um-id').value;
+            const username = document.getElementById('um-username').value.trim();
+            const password = document.getElementById('um-password').value;
+            const role = document.getElementById('um-role').value;
+            const caps = role === 'admin' ? [] : getSelectedCaps();
+            const msg = document.getElementById('um-msg');
+            msg.textContent = '';
+
+            const isCreate = !id;
+            if (!username) { msg.textContent = 'Username required.'; return; }
+            if (isCreate && !password) { msg.textContent = 'Password required.'; return; }
+
+            const body = { username, role, capabilities: caps };
+            if (isCreate) body.password = password;
+            else if (password) body.new_password = password;
+
+            const url = isCreate ? '/auth/users' : `/auth/users/${encodeURIComponent(id)}`;
+            const method = isCreate ? 'POST' : 'PUT';
+            try {
+                const r = await fetch(url, {
+                    method,
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify(body),
+                });
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok) { msg.textContent = _fmtErr(j.detail) || `Failed (${r.status})`; return; }
+                closeModal();
+                await loadUsers();
+            } catch (e) {
+                msg.textContent = 'Network error: ' + e.message;
+            }
+        });
+    }
+
+    async function loadUsers() {
+        tableWrap.innerHTML = `<p style="color:var(--p-text-muted, #888);">Loading…</p>`;
+        try {
+            const r = await fetch('/auth/users', { cache: 'no-store' });
+            if (!r.ok) {
+                const j = await r.json().catch(() => ({}));
+                tableWrap.innerHTML = `<p style="color:#e58a8a;">${escapeHtml(_fmtErr(j.detail) || 'Failed to load users.')}</p>`;
+                return;
+            }
+            const j = await r.json();
+            renderUsers(j.users || []);
+        } catch (e) {
+            tableWrap.innerHTML = `<p style="color:#e58a8a;">Network error: ${escapeHtml(e.message)}</p>`;
+        }
+    }
+
+    function renderUsers(users) {
+        if (!users.length) {
+            tableWrap.innerHTML = `<p style="color:var(--p-text-muted, #888);">No users yet.</p>`;
+            return;
+        }
+        const rows = users.map(u => {
+            const caps = (u.capabilities || []).length;
+            const last = u.last_login ? new Date(u.last_login * 1000).toLocaleString() : '—';
+            const isMe = (me && me.id === u.id);
+            return `
+                <tr data-uid="${escapeHtml(u.id)}">
+                    <td>${escapeHtml(u.username)}${isMe ? ' <span style="color:#888;font-size:11px;">(you)</span>' : ''}</td>
+                    <td><span class="role-pill ${u.role}">${u.role}</span></td>
+                    <td>${u.role === 'admin' ? 'all' : caps}</td>
+                    <td style="color:var(--p-text-muted, #888);">${escapeHtml(last)}</td>
+                    <td>
+                        <div class="row-actions">
+                            <button class="p-btn p-btn-outline" type="button" data-action="edit">Edit</button>
+                            <button class="p-btn p-btn-outline" type="button" data-action="delete" ${isMe ? 'disabled' : ''}>Delete</button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+        tableWrap.innerHTML = `
+            <table class="p-table">
+                <thead>
+                    <tr><th>Username</th><th>Role</th><th>Caps</th><th>Last login</th><th></th></tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+        tableWrap.querySelectorAll('button[data-action]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const tr = btn.closest('tr');
+                const uid = tr.getAttribute('data-uid');
+                const u = users.find(x => x.id === uid);
+                if (!u) return;
+                if (btn.getAttribute('data-action') === 'edit') {
+                    openModal(u);
+                } else if (btn.getAttribute('data-action') === 'delete') {
+                    if (!confirm(`Delete user "${u.username}"? This signs them out and removes them. Cannot be undone.`)) return;
+                    const r = await fetch(`/auth/users/${encodeURIComponent(uid)}`, { method: 'DELETE' });
+                    if (!r.ok) {
+                        const j = await r.json().catch(() => ({}));
+                        alert(_fmtErr(j.detail) || `Failed (${r.status})`);
+                        return;
+                    }
+                    await loadUsers();
+                }
+            });
+        });
+    }
+
+    function _fmtErr(detail) {
+        if (detail == null) return '';
+        if (typeof detail === 'string') return detail;
+        if (Array.isArray(detail)) {
+            return detail.map(d => {
+                if (typeof d === 'string') return d;
+                const loc = (d.loc || []).join('.');
+                return [loc, d.msg].filter(Boolean).join(': ');
+            }).join('; ');
+        }
+        try { return JSON.stringify(detail); } catch (_) { return String(detail); }
+    }
+
+    function escapeHtml(s) {
+        return String(s == null ? '' : s)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+})();
+</script>
+</body>
+</html>

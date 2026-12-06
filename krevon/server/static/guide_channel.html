@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Guide</title>
+
+    <!--
+        On-TV Guide Channel — cable-TV style.
+
+        This is NOT the portal admin guide (that's /static/guide.html +
+        /static/guide_frame.html, the 12-hour horizontal-scroll grid we
+        use inside the web portal).  This page is what tunes up on the
+        actual television set when the user picks the Guide channel —
+        the same look the legacy Linux Tk guide (krevon/guide_tk.py) and
+        the Mac SwiftUI guide (KrevonPlayer/GuideView.swift) render.
+
+        Layout:
+          ┌──────────────────────────────────────────────────────────┐
+          │  ┌─────────────────────┐  ┌─────────────────────────┐    │
+          │  │   still image       │  │  NOW ON CH N — NETWORK  │    │  ← top half
+          │  │  (current show)     │  │  ───────────────────    │    │     ~50%
+          │  │                     │  │  SHOW TITLE             │    │
+          │  │                     │  │  S1 E2 — "Title" [NEW]  │    │
+          │  │                     │  │  Overview text...       │    │
+          │  └─────────────────────┘  └─────────────────────────┘    │
+          ├──────────────────────────────────────────────────────────┤
+          │  TIME      │  11:30 PM    │  12:00 AM    │  12:30 AM    │  ← header (0.6× row)
+          │  Net 6     │  Show A      │  Show B …    │  Show C      │
+          │  Net 7     │  ‹ Movie spans →                          │  ← scrolls upward
+          │  Net 12    │  Show (genre-tinted)                       │
+          │  ...                                                       │
+          └──────────────────────────────────────────────────────────┘
+
+        Data plumbing — all over the master HTTP API:
+          GET /system/guide-config       → colors / fonts / messages /
+                                           images / scroll_speed
+          GET /summary                   → stations list
+          GET /schedules/{network_name}  → per-station blocks
+          GET /system/genres             → genre tag → color map
+          GET /system/now-showing        → rich top-half rotation entries
+          GET /system/runtime-assets/<p> → the Guide's own pictures
+                                           (guide_images/*), if any
+
+        No portal chrome — this fills the whole screen, no header bar,
+        no sidebar, no padding.  The Linux Qt + future Mac player just
+        load this URL inside their full-screen webview.
+    -->
+
+    <!-- Shared "fade in from black" loader for any web channel page —
+         see /static/web_channel_loader.css/js. Loaded first so the
+         guide's CSS can override anything except the fade transition. -->
+    <link rel="stylesheet" href="/static/web_channel_loader.css?v=portal8">
+    <!-- Opt out of the loader's 200ms early-reveal: the guide's
+         reloadAll() takes longer than that to populate the schedule
+         grid, so we'd otherwise fade in mid-render. guide_channel.js
+         calls window.krevonPageReady() once reloadAll resolves; the
+         loader's 3s hard ceiling stays armed in case reloadAll fails. -->
+    <script>window.krevonAwaitPageReady = true;</script>
+    <script defer src="/static/web_channel_loader.js?v=portal8"></script>
+    <link rel="stylesheet" href="/static/guide_channel.css?v=guidecard1">
+</head>
+<body>
+    <div id="guide-root" class="guide-root">
+
+        <!-- Top half — rotates through now-showing entries (rich
+             TMDB-enriched cards) when /system/now-showing returns
+             anything; falls back to the legacy image+message rotation
+             from guide.json when the rich list is empty. -->
+        <section id="guide-top" class="guide-top">
+            <!-- guide_channel.js writes one of two children here:
+                   .now-showing-card  (rich path)
+                   .legacy-card       (image+message rotation, or
+                                       the Krevon card when the Guide
+                                       has no pictures)
+                 First paint shows neither — JS swaps them in on first
+                 successful fetch. -->
+            <div id="top-loading" class="top-loading">Loading guide…</div>
+        </section>
+
+        <!-- Bottom half — schedule grid that auto-scrolls upward.
+             Header row with clock + time slots is sticky; data rows
+             below it scroll. -->
+        <section id="guide-bottom" class="guide-bottom">
+            <div class="grid-header" id="grid-header">
+                <div class="header-cell clock-cell" id="clock-cell">…</div>
+                <!-- Time-slot header cells injected by JS once we know
+                     the half-hour boundary. -->
+            </div>
+            <div class="grid-scroll" id="grid-scroll">
+                <div class="grid-rows" id="grid-rows">
+                    <!-- Station rows injected by JS. Row format:
+                         <div class="grid-row">
+                           <div class="row-channel-cell">
+                             <span class="ch-name">…</span>
+                             <span class="ch-number">…</span>
+                           </div>
+                           <div class="row-blocks">…</div>
+                         </div>
+                    -->
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <!-- Background guide audio. Driven from confs/guide.json's
+         play_sound + sound_to_play keys via JS
+         (applyGuideAudioConfig in guide_channel.js). One audio
+         element in the page so a single CSS/JS/asset diff updates
+         the music for both the Linux Qt player AND the Mac player
+         (both load this same page in their webview). Hidden via a
+         wrapper offscreen — display:none on the <audio> itself can
+         cause some webview audio backends to skip decoding. -->
+    <div style="position:absolute; left:-9999px; top:-9999px;
+                width:0; height:0; overflow:hidden; visibility:hidden;"
+         aria-hidden="true">
+        <audio id="guide-audio" loop preload="auto"></audio>
+    </div>
+
+    <!-- Reuses the existing portal helpers for krevonApi / common
+         fetchers (fetchSchedule, fetchStationSummary). They just wrap
+         fetch() with relative-URL resolution + JSON parsing — fine to
+         load even on this no-chrome page. -->
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/guide_channel.js?v=guidecard2"></script>
+</body>
+</html>

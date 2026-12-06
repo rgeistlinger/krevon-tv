@@ -1,0 +1,45 @@
+# Managed by Krevon. Do not edit: install/update.sh rewrites this file.
+#
+# The hang watchdog. A player that crashes is restarted by systemd anyway;
+# one that HANGS (frozen picture, dead remote, process still there) was
+# not. The player now reports to systemd every 10 s from its Qt event
+# loop (krevon/sd_notify.py). After 90 s of silence systemd asks it for
+# every thread's stack (SIGUSR2 - they go to the journal), stops it 5 s
+# later, and the unit's own Restart= brings it back on the same channel.
+#
+# To turn the watchdog off on this TV, leave this file alone and run
+#     systemctl --user edit krevon
+# then add these two lines, save, and restart the player:
+#     [Service]
+#     WatchdogSec=0
+# (that makes override.conf, which sorts after this file, so it wins).
+
+[Service]
+# The player says when it is up (READY=1) and then that it is alive
+# (WATCHDOG=1).
+Type=notify
+# "all", not "main": a unit may start the player through a wrapper script
+# that does not exec, and then the player is not the unit's main process.
+# This is safe because the player removes the notify socket from its
+# environment before it starts anything, so nothing below it (its API
+# server, the web-page helpers) can speak for it.
+NotifyAccess=all
+# 90 s is nine missed reports in a row. Only "the event loop turns" is
+# checked. "The video is advancing" is not: paused, buffering through a
+# network outage, a still image, a web page and a game all look like
+# frozen video, and a restart fixes none of them.
+WatchdogSec=90
+# Not the default SIGABRT: that would write a core file of the whole
+# player (1-2 GB) on every watchdog stop. The player answers SIGUSR2 by
+# printing its stacks and carries on; systemd then kills the unit after
+# TimeoutAbortSec.
+WatchdogSignal=SIGUSR2
+TimeoutAbortSec=5
+# Start-up (until READY=1) has its own, longer limit: at power-on the
+# player may wait for a network that is not up yet.
+TimeoutStartSec=300
+# After a watchdog stop, and only then, leave a note for the next start,
+# which reports it once in runtime/krevon.log. This adds to any
+# ExecStopPost= the unit already has. "-": a non-zero exit (every stop
+# that was not the watchdog) is ignored.
+ExecStopPost=-/bin/sh -c 'printenv SERVICE_RESULT | grep -qx watchdog && touch "__INSTALL_DIR__/runtime/watchdog_fired"'

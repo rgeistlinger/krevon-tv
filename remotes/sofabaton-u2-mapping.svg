@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 1200" font-family="-apple-system, system-ui, sans-serif">
+  <style>
+    .body { fill: #fafafa; stroke: #333; stroke-width: 2; }
+    .btn { fill: #fff; stroke: #c0392b; stroke-width: 2; }
+    .btnRound { fill: #fff; stroke: #c0392b; stroke-width: 2; }
+    .label { font-size: 18px; fill: #222; font-weight: 600; text-anchor: middle; }
+    .icon { font-size: 22px; fill: #222; text-anchor: middle; }
+    .mapKey { font-size: 11px; fill: #c0392b; text-anchor: middle; font-weight: 700; }
+    .mapDesc { font-size: 9px; fill: #555; text-anchor: middle; font-style: italic; }
+    .system { fill: #e8f5e9; }
+    .spare { fill: #fff3e0; }
+    .keep { fill: #e3f2fd; }
+    .legend { font-size: 11px; fill: #333; }
+  </style>
+
+  <!-- Remote body -->
+  <rect class="body" x="20" y="20" width="480" height="1160" rx="40" ry="40"/>
+
+  <!-- Top row: Power | Input -->
+  <circle class="btnRound system" cx="80" cy="80" r="32"/>
+  <text class="icon" x="80" y="74">⏻</text>
+  <text class="mapKey" x="80" y="92">UNASSIGN</text>
+  <text class="mapDesc" x="80" y="103">no-op</text>
+
+  <circle class="btnRound keep" cx="440" cy="80" r="32"/>
+  <text class="icon" x="440" y="74">⏏</text>
+  <text class="mapKey" x="440" y="92">S</text>
+  <text class="mapDesc" x="440" y="103">eject disc</text>
+
+  <!-- Second row: Menu | Home | Info -->
+  <rect class="btn keep" x="40" y="140" width="130" height="60" rx="14"/>
+  <text class="icon" x="105" y="167">☰</text>
+  <text class="mapKey" x="105" y="184">C</text>
+  <text class="mapDesc" x="105" y="195">on-TV settings</text>
+
+  <rect class="btn keep" x="195" y="140" width="130" height="60" rx="14"/>
+  <text class="icon" x="260" y="170">⌂</text>
+  <text class="mapKey" x="260" y="184">H</text>
+  <text class="mapDesc" x="260" y="195">tune ch 1 (Guide)</text>
+
+  <rect class="btn keep" x="350" y="140" width="130" height="60" rx="14"/>
+  <text class="icon" x="415" y="170">ⓘ</text>
+  <text class="mapKey" x="415" y="184">I</text>
+  <text class="mapDesc" x="415" y="195">show info banner</text>
+
+  <!-- D-pad area: Vol+ | Up | CH up -->
+  <!--                Left OK Right -->
+  <!-- Vol- | Down | CH down -->
+
+  <!-- Vol+ (top-left of cluster) -->
+  <circle class="btnRound system" cx="90" cy="270" r="36"/>
+  <text class="icon" x="90" y="265">🔊</text>
+  <text class="mapKey" x="90" y="282">u</text>
+  <text class="mapDesc" x="90" y="294">vol up (native)</text>
+
+  <!-- Up arrow (top-center) -->
+  <circle class="btnRound keep" cx="260" cy="270" r="36"/>
+  <text class="icon" x="260" y="278">▲</text>
+  <text class="mapKey" x="260" y="294">↑</text>
+
+  <!-- CH up (top-right) -->
+  <circle class="btnRound keep" cx="430" cy="270" r="36"/>
+  <text class="icon" x="430" y="278">⌃</text>
+  <text class="mapKey" x="430" y="294">PgUp</text>
+  <text class="mapDesc" x="430" y="304">ch up</text>
+
+  <!-- Left arrow -->
+  <circle class="btnRound keep" cx="180" cy="380" r="34"/>
+  <text class="icon" x="180" y="388">◀</text>
+  <text class="mapKey" x="180" y="404">←</text>
+
+  <!-- OK center -->
+  <circle class="btnRound keep" cx="260" cy="380" r="40"/>
+  <text class="label" x="260" y="378">OK</text>
+  <text class="mapKey" x="260" y="394">Enter</text>
+  <text class="mapDesc" x="260" y="404">UI select</text>
+
+  <!-- Right arrow -->
+  <circle class="btnRound keep" cx="340" cy="380" r="34"/>
+  <text class="icon" x="340" y="388">▶</text>
+  <text class="mapKey" x="340" y="404">→</text>
+
+  <!-- Vol- -->
+  <circle class="btnRound keep" cx="90" cy="490" r="36"/>
+  <text class="icon" x="90" y="485">🔉</text>
+  <text class="mapKey" x="90" y="502">v</text>
+  <text class="mapDesc" x="90" y="514">vol down (native)</text>
+
+  <!-- Down arrow -->
+  <circle class="btnRound keep" cx="260" cy="490" r="36"/>
+  <text class="icon" x="260" y="498">▼</text>
+  <text class="mapKey" x="260" y="514">↓</text>
+
+  <!-- CH down -->
+  <circle class="btnRound keep" cx="430" cy="490" r="36"/>
+  <text class="icon" x="430" y="498">⌄</text>
+  <text class="mapKey" x="430" y="514">PgDn</text>
+  <text class="mapDesc" x="430" y="524">ch down</text>
+
+  <!-- Mute | Back -->
+  <rect class="btn system" x="60" y="555" width="170" height="60" rx="14"/>
+  <text class="icon" x="145" y="585">🔇</text>
+  <text class="mapKey" x="145" y="602">n</text>
+  <text class="mapDesc" x="145" y="611">mute (native)</text>
+
+  <rect class="btn keep" x="290" y="555" width="170" height="60" rx="14"/>
+  <text class="icon" x="375" y="585">↩</text>
+  <text class="mapKey" x="375" y="602">Escape</text>
+  <text class="mapDesc" x="375" y="611">UI back</text>
+
+  <!-- Transport row 1: RW | Play | FF -->
+  <rect class="btn keep" x="40" y="650" width="130" height="60" rx="14"/>
+  <text class="icon" x="105" y="685">◀◀</text>
+  <text class="mapKey" x="105" y="700">J</text>
+  <text class="mapDesc" x="105" y="710">seek -15s</text>
+
+  <rect class="btn keep" x="195" y="650" width="130" height="60" rx="14"/>
+  <text class="icon" x="260" y="685">▶</text>
+  <text class="mapKey" x="260" y="700">p</text>
+
+  <rect class="btn keep" x="350" y="650" width="130" height="60" rx="14"/>
+  <text class="icon" x="415" y="685">▶▶</text>
+  <text class="mapKey" x="415" y="700">K</text>
+  <text class="mapDesc" x="415" y="710">seek +15s</text>
+
+  <!-- Transport row 2: Record | Pause | Stop -->
+  <rect class="btn keep" x="40" y="725" width="130" height="60" rx="14"/>
+  <text class="icon" x="105" y="757">●</text>
+  <text class="mapKey" x="105" y="772">R</text>
+  <text class="mapDesc" x="105" y="781">CC toggle</text>
+
+  <rect class="btn keep" x="195" y="725" width="130" height="60" rx="14"/>
+  <text class="icon" x="260" y="757">❚❚</text>
+  <text class="mapKey" x="260" y="772">p</text>
+
+  <rect class="btn keep" x="350" y="725" width="130" height="60" rx="14"/>
+  <text class="icon" x="415" y="760">■</text>
+  <text class="mapKey" x="415" y="775">o</text>
+
+  <!-- Color bar -->
+  <rect class="btn keep" x="40" y="800" width="100" height="34" rx="10" fill="#fce4ec"/>
+  <text class="mapKey" x="90" y="822">Q</text>
+  <text class="mapDesc" x="90" y="832">ch 2 (Weather)</text>
+
+  <rect class="btn keep" x="150" y="800" width="100" height="34" rx="10" fill="#e8f5e9"/>
+  <text class="mapKey" x="200" y="822">G</text>
+  <text class="mapDesc" x="200" y="832">ch 3 (PPV)</text>
+
+  <rect class="btn keep" x="260" y="800" width="100" height="34" rx="10" fill="#fffde7"/>
+  <text class="mapKey" x="310" y="822">Y</text>
+  <text class="mapDesc" x="310" y="832">ch 4 (Games)</text>
+
+  <rect class="btn keep" x="370" y="800" width="100" height="34" rx="10" fill="#e3f2fd"/>
+  <text class="mapKey" x="420" y="822">B</text>
+  <text class="mapDesc" x="420" y="832">ch 5 (TV Shows)</text>
+
+  <text class="mapDesc" x="260" y="858">color buttons → /player/channels/{2,3,4,5}</text>
+
+  <!-- Number pad rows -->
+  <!-- Row 1: 1 2 3 -->
+  <rect class="btn keep" x="60" y="875" width="120" height="55" rx="12"/>
+  <text class="label" x="120" y="908">1</text>
+
+  <rect class="btn keep" x="200" y="875" width="120" height="55" rx="12"/>
+  <text class="label" x="260" y="908">2</text>
+
+  <rect class="btn keep" x="340" y="875" width="120" height="55" rx="12"/>
+  <text class="label" x="400" y="908">3</text>
+
+  <!-- Row 2: 4 5 6 -->
+  <rect class="btn keep" x="60" y="940" width="120" height="55" rx="12"/>
+  <text class="label" x="120" y="973">4</text>
+
+  <rect class="btn keep" x="200" y="940" width="120" height="55" rx="12"/>
+  <text class="label" x="260" y="973">5</text>
+
+  <rect class="btn keep" x="340" y="940" width="120" height="55" rx="12"/>
+  <text class="label" x="400" y="973">6</text>
+
+  <!-- Row 3: 7 8 9 -->
+  <rect class="btn keep" x="60" y="1005" width="120" height="55" rx="12"/>
+  <text class="label" x="120" y="1038">7</text>
+
+  <rect class="btn keep" x="200" y="1005" width="120" height="55" rx="12"/>
+  <text class="label" x="260" y="1038">8</text>
+
+  <rect class="btn keep" x="340" y="1005" width="120" height="55" rx="12"/>
+  <text class="label" x="400" y="1038">9</text>
+
+  <!-- Row 4: − 0 E -->
+  <rect class="btn keep" x="60" y="1070" width="120" height="55" rx="12"/>
+  <text class="label" x="120" y="1098">−</text>
+  <text class="mapKey" x="120" y="1115">X</text>
+  <text class="mapDesc" x="120" y="1124">prev channel</text>
+
+  <rect class="btn keep" x="200" y="1070" width="120" height="55" rx="12"/>
+  <text class="label" x="260" y="1103">0</text>
+
+  <rect class="btn keep" x="340" y="1070" width="120" height="55" rx="12"/>
+  <text class="label" x="400" y="1098">E</text>
+  <text class="mapKey" x="400" y="1115">Z</text>
+  <text class="mapDesc" x="400" y="1124">commit / tune</text>
+
+  <!-- Digit-row caption -->
+  <text class="mapDesc" x="260" y="1155">digits 0–9 → /player/channels/digit/N (server-buffered)</text>
+
+  <!-- Legend (bottom) -->
+  <g transform="translate(20, 1185)">
+    <rect width="14" height="10" fill="#e8f5e9" stroke="#666"/>
+    <text class="legend" x="20" y="9">native (Mac player) — Power MUST be unassigned in the app or it sleeps the Mac</text>
+    <rect x="170" width="14" height="10" fill="#e3f2fd" stroke="#666"/>
+    <text class="legend" x="190" y="9">player API</text>
+    <rect x="290" width="14" height="10" fill="#fff3e0" stroke="#666"/>
+    <text class="legend" x="310" y="9">spare (F-key, no-op for now)</text>
+  </g>
+</svg>

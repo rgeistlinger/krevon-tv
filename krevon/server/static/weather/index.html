@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Krevon Weather — Channel 2</title>
+  <!-- Black-cover-then-fade pattern (shared with Guide / PPV / Games
+       channels). We opt into the awaited-ready mode so the page stays
+       covered until weather.js fetches its first snapshot — no em-dash
+       flash while the network request is in flight. The 3s safety
+       ceiling reveals the page either way (graceful degrade if
+       upstream is unreachable). -->
+  <link rel="stylesheet" href="/static/web_channel_loader.css">
+  <script>window.krevonAwaitPageReady = true;</script>
+  <script defer src="/static/web_channel_loader.js"></script>
+  <link rel="stylesheet" href="/static/weather/vendor/leaflet.css">
+  <link rel="stylesheet" href="/static/weather/weather.css">
+  <script defer src="/static/weather/vendor/leaflet.js"></script>
+  <script defer src="/static/weather/weather.js"></script>
+</head>
+<body>
+  <!-- Background audio loop. Player webviews are configured to allow
+       autoplay with sound, so this should kick off on channel load.
+       In production the loop file will be operator-overridable per
+       station the same way channel_logo works. -->
+  <audio id="weather-audio" src="/static/weather/weather_station_loop.mp3"
+         autoplay loop preload="auto"></audio>
+
+  <div class="stage">
+
+    <div class="topbar">
+      <div class="ident">
+        <span class="ident-name">Weather</span>
+      </div>
+      <div class="clock">
+        <div class="clock-time" id="clock-time">—:—:— —</div>
+        <div class="clock-date" id="clock-date">—</div>
+        <div class="clock-source">
+          Data <span class="accent">·</span> <span id="clock-source-name">Open-Meteo</span>
+          <span class="sep-soft">·</span>
+          Radar <span class="accent">·</span> Weather data by <a class="credit-link" href="https://www.rainviewer.com/" target="_blank" rel="noopener">RainViewer</a>
+          <span class="sep-soft">·</span>
+          Maps <span class="accent">·</span> Natural Earth
+        </div>
+      </div>
+    </div>
+
+    <div class="screen-stack">
+
+      <!-- Screen 1: Current Conditions -->
+      <div class="screen" id="screen-1">
+        <div class="screen-header">
+          <div class="screen-label">Current Conditions</div>
+          <div class="screen-location" data-bind="location">Indianapolis, Indiana</div>
+        </div>
+        <div class="screen-content">
+        <div class="cc-grid">
+          <div class="cc-temp-col">
+            <div class="cc-temp" id="cc-temp">—</div>
+            <div class="cc-unit" id="cc-unit">°F</div>
+            <div class="cc-conditions" id="cc-conditions">—</div>
+          </div>
+          <div class="cc-supporting">
+            <div class="cc-stat"><div class="cc-stat-label">Feels Like</div><div class="cc-stat-value"><span id="cc-feels-like">—</span><span class="cc-stat-unit unit-temp">°F</span></div></div>
+            <div class="cc-stat"><div class="cc-stat-label">Humidity</div><div class="cc-stat-value"><span id="cc-humidity">—</span><span class="cc-stat-unit">%</span></div></div>
+            <div class="cc-stat"><div class="cc-stat-label">Wind</div><div class="cc-stat-value"><span id="cc-wind">—</span><span class="cc-stat-unit" id="cc-wind-unit">mph</span></div></div>
+            <div class="cc-stat"><div class="cc-stat-label">Pressure</div><div class="cc-stat-value"><span id="cc-pressure">—</span><span class="cc-stat-unit" id="cc-pressure-unit">in</span></div></div>
+            <div class="cc-stat"><div class="cc-stat-label">Dew Point</div><div class="cc-stat-value"><span id="cc-dewpoint">—</span><span class="cc-stat-unit unit-temp">°F</span></div></div>
+            <div class="cc-stat" id="cc-visibility-cell"><div class="cc-stat-label">Visibility</div><div class="cc-stat-value"><span id="cc-visibility">—</span><span class="cc-stat-unit" id="cc-visibility-unit">mi</span></div></div>
+          </div>
+        </div>
+        </div>
+      </div>
+
+      <!-- Screen 2: Extended Forecast -->
+      <div class="screen" id="screen-2">
+        <div class="screen-header">
+          <div class="screen-label">Extended Forecast</div>
+          <div class="screen-location" data-bind="location">Five-Day Outlook</div>
+        </div>
+        <div class="screen-content">
+        <div class="forecast-row" id="forecast-row"></div>
+        </div>
+      </div>
+
+      <!-- Screen 3: Regional Roundup -->
+      <div class="screen" id="screen-3">
+        <div class="screen-header">
+          <div class="screen-label">Regional Conditions</div>
+          <div class="screen-location">Nearby Cities</div>
+        </div>
+        <div class="screen-content">
+        <div class="regional-grid" id="regional-grid"></div>
+        </div>
+      </div>
+
+      <!-- Screen 4: Almanac -->
+      <div class="screen" id="screen-4">
+        <div class="screen-header">
+          <div class="screen-label">Almanac</div>
+          <div class="screen-location" data-bind="location">Sun · Moon</div>
+        </div>
+        <div class="screen-content">
+        <div class="almanac-grid">
+          <div class="almanac-col">
+            <div class="almanac-item">
+              <div class="almanac-label">Sunrise</div>
+              <div class="almanac-value"><span id="alm-sunrise-time">—</span><span class="ampm" id="alm-sunrise-ampm">AM</span></div>
+            </div>
+            <div class="almanac-item">
+              <div class="almanac-label">Sunset</div>
+              <div class="almanac-value"><span id="alm-sunset-time">—</span><span class="ampm" id="alm-sunset-ampm">PM</span></div>
+              <div class="almanac-sub" id="alm-daylight">—</div>
+            </div>
+          </div>
+          <div class="almanac-center">
+            <div class="almanac-label">Moon Phase</div>
+            <svg class="moon-svg-big" id="alm-moon-svg" viewBox="0 0 100 100">
+              <circle cx="50" cy="50" r="42" fill="#1a2238" stroke="#79b8ff" stroke-width="1.5"/>
+            </svg>
+            <div class="moon-name" id="alm-moon-name">—</div>
+            <div class="moon-illum" id="alm-moon-illum">—</div>
+          </div>
+          <div class="almanac-col almanac-col--right">
+            <div class="almanac-item">
+              <div class="almanac-label">Tonight</div>
+              <div class="almanac-value"><span id="alm-tonight-low">—</span><span class="unit unit-temp">°F</span></div>
+              <div class="almanac-sub" id="alm-tonight-cond">—</div>
+            </div>
+            <div class="almanac-item">
+              <div class="almanac-label">Tomorrow</div>
+              <div class="almanac-value"><span id="alm-tomorrow-high">—</span><span class="unit unit-temp">°F</span></div>
+              <div class="almanac-sub" id="alm-tomorrow-cond">—</div>
+            </div>
+          </div>
+        </div>
+        </div>
+      </div>
+
+      <!-- Screen 5: Live Radar -->
+      <div class="screen" id="screen-5">
+        <div class="screen-header">
+          <div class="screen-label">Live Radar</div>
+          <div class="screen-location" data-bind="location">Indianapolis · Past 2 Hours</div>
+        </div>
+        <div class="screen-content">
+          <div class="radar-wrap">
+            <div id="radar-map" class="radar-map" style="position:relative;">
+              <div id="radar-unavailable" class="radar-unavailable">Live radar unavailable</div>
+            </div>
+            <div class="radar-timeline">
+              <span class="radar-time-start" id="radar-time-start">—:— PM</span>
+              <div class="radar-timeline-bar">
+                <div class="radar-timeline-progress" id="radar-progress"></div>
+                <div class="radar-timeline-marker" id="radar-marker"></div>
+              </div>
+              <span class="radar-time-end" id="radar-time-end">NOW</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="marquee-strip">
+      <div class="marquee-prefix" id="marquee-prefix">Forecast</div>
+      <div class="marquee-track">
+        <!-- Populated by weather.js from snapshot.alerts +
+             snapshot.daily. Placeholder content keeps the page
+             readable on cold load before the snapshot lands. -->
+        <div class="marquee-content" id="marquee-content">
+          <span>Loading conditions…</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="vignette"></div>
+    <div class="scanlines"></div>
+  </div>
+</body>
+</html>

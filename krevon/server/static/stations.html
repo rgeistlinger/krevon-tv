@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stations - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <link rel="stylesheet" href="/static/station_ui.css?v=portal38">
+</head>
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+    // The Stations page: every channel as a card, a type filter and a
+    // search box, and the dialog that starts a new channel from one of
+    // the templates in static/templates/ (served through
+    // /stations/template/<kind> so the server can put the owner's own
+    // library folders into it). New and duplicated channels are handed
+    // to station_editor.html?mode=create through sessionStorage
+    // ('newStationTemplate').
+    (function () {
+        const common = window.krevonCommon;
+        const api = window.krevonApi;
+        const toast = (msg, kind) => window.krevonToast(msg, kind);
+
+        // Channel numbers Krevon keeps for itself. The live list comes
+        // from /system/reserved-channels; until it answers (or if it
+        // can't) the first five stay locked so Delete never shows on them.
+        let reserved = new Set([1, 2, 3, 4, 5]);
+        let channels = [];
+
+        // The first number offered to a new channel; 1-5 belong to Krevon.
+        const FIRST_FREE_CHANNEL = 6;
+
+        const svg = body => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+        const ICON = {
+            search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>'),
+            standard: svg('<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8.5 2.5L12 6l3.5-3.5M8 21h8"/>'),
+            web: svg('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.7 5.5 3.7 9s-1.3 6.5-3.7 9c-2.4-2.5-3.7-5.5-3.7-9S9.6 5.5 12 3z"/>'),
+            loop: svg('<path d="M17 2.5l3 3-3 3"/><path d="M4 11.5v-2a4 4 0 0 1 4-4h12"/><path d="M7 21.5l-3-3 3-3"/><path d="M20 12.5v2a4 4 0 0 1-4 4H4"/>'),
+            playlist: svg('<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>'),
+            streaming: svg('<circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19.1 4.9a10 10 0 0 1 0 14.2M4.9 19.1a10 10 0 0 1 0-14.2"/>'),
+            music: svg('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'),
+        };
+
+        // What the New Station dialog offers, in order.
+        const KINDS = [
+            ['standard', 'Standard', 'Scheduled TV: programmes in time slots through the week'],
+            ['web', 'Web Page', 'A web page, shown full screen as a channel'],
+            ['loop', 'Loop', 'Continuous folder play, no schedule (tune-back restarts)'],
+            ['playlist', 'Playlist', 'Time-anchored shuffle from a folder — equal-rotation, tune-back resumes correctly, optional bumps'],
+            ['streaming', 'Streaming', 'Live streams from outside sources'],
+            ['music', 'Music', 'Random rotation from a music library with now-playing overlay'],
+        ];
+        const FILTERS = [
+            ['all', 'All Types'], ['standard', 'Standard'], ['web', 'Web'],
+            ['guide', 'Guide'], ['loop', 'Loop'], ['streaming', 'Streaming'],
+        ];
+
+        const kindOf = conf => conf.network_type || 'standard';
+        const isReserved = conf => reserved.has(parseInt(conf.channel_number, 10));
+        const quoted = name => escapeHtml(JSON.stringify(name ?? ''));
+
+        function pageHtml() {
+            return `
+                <div class="p-page-title">
+                    <div>
+                        <h1>Stations</h1>
+                        <p class="desc" style="color:var(--p-text-muted);margin:0.25em 0 1.6em;">Manage your Krevon channels</p>
+                    </div>
+                    <div class="p-page-title-actions">
+                        <button type="button" class="p-btn p-btn-outline" data-act="clean-backups" title="Review and delete accumulated .bak copies of station configs">Clean Station Backups</button>
+                        <button type="button" class="p-btn p-btn-default" data-act="new">+ New Station</button>
+                    </div>
+                </div>
+                <div class="stn-toolbar">
+                    <select id="type-filter" aria-label="Channel type">
+                        ${FILTERS.map(([v, label]) => `<option value="${v}">${label}</option>`).join('')}
+                    </select>
+                    <div class="stn-search">
+                        <input id="search-input" type="text" placeholder="Search by name or number…" aria-label="Search stations">
+                        ${ICON.search}
+                    </div>
+                </div>
+                <div id="station-list"><div class="stn-note">Loading stations…</div></div>
+                <div id="template-modal" class="stn-dialog" role="dialog" aria-modal="true" aria-labelledby="new-station-title" hidden>
+                    <div class="stn-dialog-scrim" data-act="close"></div>
+                    <div class="stn-dialog-panel">
+                        <div class="stn-dialog-head">
+                            <h2 id="new-station-title">New Station</h2>
+                            <button type="button" class="stn-dialog-x" data-act="close" aria-label="Close">×</button>
+                        </div>
+                        <div class="stn-dialog-body">
+                            <p>Pick the kind of channel to start from:</p>
+                            <div class="stn-kinds">
+                                ${KINDS.map(([key, title, blurb]) => `
+                                    <button type="button" class="stn-kind-pick" data-template="${key}">
+                                        ${ICON[key]}<h3>${title}</h3><p>${blurb}</p>
+                                    </button>`).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </div>`;
+        }
+
+        function cardHtml(conf) {
+            const name = conf.network_name;
+            const number = conf.channel_number || 'N/A';
+            const kind = kindOf(conf);
+            const locked = isReserved(conf);
+            const buttons = [
+                `<button type="button" class="p-btn p-btn-primary" data-act="edit" data-name="${quoted(name)}">Edit Config</button>`,
+            ];
+            if (kind === 'standard') {
+                buttons.push(`<button type="button" class="p-btn p-btn-outline" data-act="schedule" data-name="${quoted(name)}">Edit Schedule</button>`);
+            }
+            // Krevon's own channels are switched off on the Features page,
+            // never copied or deleted here (the server refuses it too).
+            if (!locked) {
+                buttons.push(`<button type="button" class="p-btn p-btn-outline" data-act="duplicate" data-name="${quoted(name)}">Duplicate</button>`);
+                buttons.push(`<button type="button" class="p-btn p-btn-outline stn-delete" data-act="delete" data-name="${quoted(name)}">Delete</button>`);
+            }
+            return `
+                <article class="stn-card">
+                    <div class="stn-card-head">
+                        <div class="stn-card-top">
+                            <h3 class="stn-name">${escapeHtml(name || 'Unnamed station')}</h3>
+                            <span class="stn-num">#${escapeHtml(String(number))}</span>
+                        </div>
+                        <span class="stn-kind" data-kind="${locked ? 'system' : escapeHtml(kind)}">${locked ? 'system' : escapeHtml(kind)}</span>
+                    </div>
+                    <div class="stn-card-buttons">${buttons.join('')}</div>
+                </article>`;
+        }
+
+        function showList() {
+            const kind = document.getElementById('type-filter').value;
+            const query = document.getElementById('search-input').value.toLowerCase();
+            const shown = channels.filter(conf =>
+                (kind === 'all' || kindOf(conf) === kind) &&
+                (!query
+                    || (conf.network_name || '').toLowerCase().includes(query)
+                    || String(conf.channel_number || '').includes(query)));
+            const box = document.getElementById('station-list');
+            box.innerHTML = shown.length
+                ? `<div class="stn-grid">${shown.map(cardHtml).join('')}</div>`
+                : `<div class="stn-none"><h3>No matching stations</h3><p>Nothing here matches this type and search.</p></div>`;
+        }
+
+        async function fetchChannels() {
+            try {
+                const data = await api.get('stations');
+                channels = (data.stations || []).map(s => s.station_conf)
+                    .sort((a, b) => (a.channel_number || 0) - (b.channel_number || 0));
+                showList();
+            } catch (err) {
+                document.getElementById('station-list').innerHTML =
+                    `<div class="stn-failed"><strong>Could not load the stations:</strong> ${escapeHtml(err.message || 'Unknown error')}</div>`;
+            }
+        }
+
+        async function fetchReserved(options) {
+            try {
+                const r = await fetch('/system/reserved-channels', options);
+                if (!r.ok) return null;
+                const body = await r.json();
+                return Array.isArray(body.channels) ? body.channels.map(n => parseInt(n, 10)) : null;
+            } catch (_) {
+                return null;
+            }
+        }
+
+        // Lowest free number from 6 up, skipping every channel in use and
+        // every number Krevon keeps (the editor locks the number field on
+        // a reserved number, so offering one would leave it stuck).
+        async function nextFreeChannel() {
+            const taken = new Set(channels.map(c => c.channel_number));
+            (await fetchReserved() || []).forEach(n => taken.add(n));
+            let n = FIRST_FREE_CHANNEL;
+            while (n < 1000 && taken.has(n)) n++;
+            return n < 1000 ? n : 999;
+        }
+
+        // "News" -> "News 2"; "News 2" -> "News 3" (or the next free one).
+        function copyName(name) {
+            const numbered = name.match(/^(.*?)\s+(\d+)$/);
+            const stem = numbered ? numbered[1] : name;
+            let n = numbered ? parseInt(numbered[2], 10) : 2;
+            const names = new Set(channels.map(c => c.network_name));
+            while (names.has(`${stem} ${n}`)) n++;
+            return `${stem} ${n}`;
+        }
+
+        function openEditorWith(stationFile) {
+            sessionStorage.setItem('newStationTemplate', JSON.stringify(stationFile));
+            window.location.href = 'station_editor.html?mode=create';
+        }
+
+        function setDialog(open) {
+            document.getElementById('template-modal').hidden = !open;
+        }
+
+        async function startFromTemplate(kind) {
+            setDialog(false);
+            try {
+                const r = await fetch(`/stations/template/${kind}`);
+                if (!r.ok) throw new Error(`the server answered ${r.status} ${r.statusText}`);
+                const stationFile = await r.json();
+                stationFile.station_conf.channel_number = await nextFreeChannel();
+                openEditorWith(stationFile);
+            } catch (err) {
+                toast(`Could not start the new station: ${err.message}`, 'error');
+            }
+        }
+
+        async function duplicate(button, name) {
+            try {
+                await common.withButtonBusy(button, 'Duplicating…', async () => {
+                    // GET /stations/<name> answers { network_name, station_config: { station_conf } }.
+                    const data = await api.get(`stations/${encodeURIComponent(name)}`);
+                    const file = data.station_config || data;
+                    const conf = file.station_conf || file;
+                    if (!conf || !conf.network_name) throw new Error('station response missing station_conf');
+                    conf.network_name = copyName(conf.network_name);
+                    conf.channel_number = await nextFreeChannel();
+                    openEditorWith({ station_conf: conf });
+                });
+            } catch (err) {
+                toast(`Could not duplicate the station: ${err.message || 'Unknown error'}`, 'error');
+            }
+        }
+
+        async function remove(button, name) {
+            const sure = confirm(`Delete "${name}"?\n\nIts settings, catalog, schedule and sequences go with it, for good.`);
+            if (!sure) return;
+            try {
+                await common.withButtonBusy(button, 'Deleting…', async () => {
+                    await api.delete(`stations/${encodeURIComponent(name)}`);
+                    await fetchChannels();
+                });
+                toast(`Deleted "${name}".`, 'success');
+            } catch (err) {
+                toast(`Could not delete the station: ${err.message || 'Unknown error'}`, 'error');
+            }
+        }
+
+        function onClick(event) {
+            const target = event.target.closest('[data-act], [data-template]');
+            if (!target) return;
+            if (target.dataset.template) return startFromTemplate(target.dataset.template);
+            const name = target.dataset.name ? JSON.parse(target.dataset.name) : null;
+            switch (target.dataset.act) {
+                case 'new': return setDialog(true);
+                case 'close': return setDialog(false);
+                case 'clean-backups': return common.openCleanBackupsModal(event);
+                case 'edit': window.location.href = `station_editor.html?station=${encodeURIComponent(name)}`; return;
+                case 'schedule': window.location.href = `/static/schedule.html?station=${encodeURIComponent(name)}`; return;
+                case 'duplicate': return duplicate(target, name);
+                case 'delete': return remove(target, name);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            common.initTheme();
+            document.body.innerHTML = await common.createPageLayout('Stations', pageHtml());
+            const live = await fetchReserved({ cache: 'no-store' });
+            if (live && live.length) reserved = new Set(live);
+            await fetchChannels();
+            document.getElementById('type-filter').addEventListener('change', showList);
+            document.getElementById('search-input').addEventListener('input', showList);
+            document.body.addEventListener('click', onClick);
+            document.addEventListener('keydown', e => {
+                if (e.key === 'Escape' && !document.getElementById('template-modal').hidden) setDialog(false);
+            });
+        });
+    })();
+    </script>
+</body>
+</html>

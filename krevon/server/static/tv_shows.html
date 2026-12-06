@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<!--
+  TV Shows — WATCH hub (family-facing, split 2026-06-11).
+  Netflix-style front door: billboard (most recent in-progress
+  episode), Continue Watching rail, and an all-shows poster wall
+  with viewer-grade search/sort. Poster click → show.html
+  (seasons / episodes / play). The admin grid lives on the Manage
+  tab (tv_shows_admin.html, admin-gated).
+
+  Quick-resume hover cards + poster progress edges come from
+  GET /watch-progress/by-show — the page degrades gracefully
+  (plain posters) when that endpoint isn't deployed yet.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TV Shows - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        /* ---- billboard: most recent in-progress episode ---- */
+        .tvw-billboard {
+            position: relative; height: 264px; border-radius: 12px;
+            overflow: hidden; margin-bottom: 1.6em;
+            background: var(--p-surface) center/cover no-repeat;
+            display: flex; align-items: flex-end;
+        }
+        .tvw-billboard .bb-fade {
+            position: absolute; inset: 0;
+            background:
+                linear-gradient(0deg, rgba(14,20,34,0.94) 4%, rgba(14,20,34,0.25) 55%, rgba(14,20,34,0.35) 100%),
+                linear-gradient(90deg, rgba(14,20,34,0.78) 0%, rgba(14,20,34,0) 55%);
+        }
+        .tvw-billboard .bb-inner { position: relative; padding: 0 26px 20px; max-width: 580px; }
+        .tvw-billboard .bb-kicker {
+            font-size: 11px; font-weight: 700; letter-spacing: 0.14em;
+            color: var(--p-accent-hover);
+        }
+        .tvw-billboard .bb-title {
+            font-size: 30px; font-weight: 800; letter-spacing: -0.02em;
+            margin: 3px 0 4px; color: var(--p-text);
+        }
+        .tvw-billboard .bb-meta { font-size: 13px; color: #c4cbd8; }
+        .tvw-billboard .bb-actions { margin-top: 12px; display: flex; gap: 10px; }
+        .tvw-billboard .bb-btn {
+            font-size: 13px; font-weight: 750; padding: 8px 20px;
+            border-radius: 6px; cursor: pointer; text-decoration: none;
+            color: var(--p-text); border: 1px solid var(--p-border-strong);
+        }
+        .tvw-billboard .bb-btn:hover { border-color: var(--p-text-faint); text-decoration: none; }
+        .tvw-billboard .bb-btn.primary {
+            background: var(--p-accent); border-color: var(--p-accent);
+            color: var(--p-accent-fg);
+        }
+        .tvw-billboard .bb-btn.primary:hover { background: var(--p-accent-hover); border-color: var(--p-accent-hover); }
+        .tvw-billboard .bb-prog {
+            position: absolute; bottom: 0; left: 0; height: 3px;
+            background: var(--p-accent); z-index: 1;
+        }
+
+        /* ---- Continue Watching rail (de-boxed cards) ---- */
+        .tvw-continue { margin-bottom: 1.6em; }
+        .tvw-continue-head {
+            font-size: 1.15em; font-weight: 800; color: var(--p-text);
+            margin: 0 0 0.6em; letter-spacing: -0.01em;
+        }
+        .tvw-continue-rail {
+            display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px;
+            scrollbar-width: thin;
+        }
+        .tvw-continue-card {
+            flex: 0 0 252px; width: 252px;
+            background: none; border: none;
+            text-decoration: none; color: inherit; cursor: pointer;
+            transition: transform 0.12s ease;
+            position: relative;
+        }
+        .tvw-continue-card:hover { transform: translateY(-3px); text-decoration: none; }
+        .tvw-continue-still {
+            width: 100%; aspect-ratio: 16 / 9;
+            background: var(--p-surface) center/cover no-repeat;
+            position: relative; border-radius: 8px; overflow: hidden;
+        }
+        .tvw-continue-still::after {
+            content: '▶';
+            position: absolute; inset: 0;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 38px; color: rgba(255,255,255,0.85);
+            text-shadow: 0 2px 6px rgba(0,0,0,0.6);
+            opacity: 0; transition: opacity 0.2s;
+        }
+        .tvw-continue-card:hover .tvw-continue-still::after { opacity: 1; }
+        .tvw-continue-progress {
+            position: absolute; left: 0; bottom: 0; height: 4px;
+            background: var(--p-accent);
+        }
+        .tvw-continue-remove {
+            position: absolute; top: 6px; right: 6px;
+            width: 24px; height: 24px; border-radius: 50%;
+            background: rgba(0,0,0,0.65); color: #fff;
+            border: none; cursor: pointer; padding: 0;
+            font-size: 14px; line-height: 1; font-weight: 700;
+            display: flex; align-items: center; justify-content: center;
+            opacity: 0; transition: opacity 0.15s, background 0.15s;
+            z-index: 2;
+        }
+        .tvw-continue-card:hover .tvw-continue-remove { opacity: 1; }
+        .tvw-continue-remove:hover { background: rgba(220,40,40,0.95); }
+        @media (hover: none) { .tvw-continue-remove { opacity: 1; } }
+        .tvw-continue-body { padding: 8px 2px 0; }
+        .tvw-continue-show { font-size: 12px; color: var(--p-text-muted); font-weight: 600; }
+        .tvw-continue-ep   { font-size: 13px; color: var(--p-text); font-weight: 600; line-height: 1.3; }
+        .tvw-continue-left { font-size: 11px; color: var(--p-text-muted); margin-top: 4px; }
+
+        /* ---- toolbar: search + sort only (viewer-grade) ---- */
+        .tvw-toolbar {
+            display: flex; align-items: center; gap: 14px;
+            margin: 0.4em 0 0.9em;
+        }
+        .tvw-toolbar h2 { margin: 0; font-size: 1.25em; font-weight: 800; letter-spacing: -0.015em; }
+        .tvw-toolbar .n { font-size: 0.82em; color: var(--p-text-faint); }
+        .tvw-toolbar input {
+            margin-left: auto;
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            color: var(--p-text); border-radius: 6px; padding: 0.45em 0.8em;
+            font-size: 0.92em; min-width: 16em; font-family: inherit;
+        }
+        .tvw-toolbar select {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            color: var(--p-text-muted); border-radius: 6px;
+            padding: 0.45em 0.6em; font-size: 0.92em; font-family: inherit;
+        }
+
+        /* ---- poster wall (de-boxed) ---- */
+        .tvw-wall {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            gap: 1.1em 0.95em;
+        }
+        .tvw-poster {
+            cursor: pointer; transition: transform 0.12s ease;
+            position: relative;
+            background: none; border: none;
+        }
+        .tvw-poster:hover { transform: translateY(-3px); }
+        .tvw-poster:hover .tvw-title { color: var(--p-accent-hover); }
+        .tvw-art {
+            position: relative; aspect-ratio: 2/3;
+            background: var(--p-surface);
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden; border-radius: 8px;
+        }
+        .tvw-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .tvw-art.empty {
+            color: #4b5563; font-size: 2.6em; font-weight: 700;
+            font-family: serif; letter-spacing: 0.05em;
+        }
+        .tvw-art .prog {
+            position: absolute; bottom: 0; left: 0; height: 3px;
+            background: var(--p-accent); z-index: 1;
+        }
+        .tvw-cap { padding: 0.5em 0.15em 0; }
+        .tvw-title {
+            color: var(--p-text); font-weight: 700; font-size: 0.92em;
+            margin: 0 0 0.1em 0; transition: color 0.12s;
+            display: -webkit-box; -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical; overflow: hidden;
+        }
+        .tvw-counts { color: var(--p-text-muted); font-size: 0.8em; }
+        /* hover quick-resume card */
+        .tvw-quick {
+            position: absolute; left: 8px; right: 8px; bottom: 58px; z-index: 2;
+            background: rgba(10,16,28,0.9); border-radius: 6px; padding: 7px 10px;
+            font-size: 11.5px; color: var(--p-text-muted);
+            opacity: 0; transition: opacity 0.15s;
+            text-decoration: none; display: block;
+        }
+        .tvw-quick b { color: var(--p-accent-hover); display: block; font-size: 12px; }
+        .tvw-quick:hover { background: rgba(10,16,28,0.97); text-decoration: none; }
+        .tvw-poster:hover .tvw-quick { opacity: 1; }
+
+        .tvw-empty {
+            padding: 3em 1em; text-align: center; color: var(--p-text-muted);
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script>
+        let ALL_SHOWS = [];          // full library list (one fetch)
+        let RESUME_BY_TAG = {};      // /watch-progress/by-show (optional)
+        let currentSearch = '';
+        let currentSort = 'alpha';
+
+        function escapeHtml(s) {
+            if (s == null) return '';
+            return String(s).replace(/[&<>"']/g,
+                c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+        // Canonical still-path rule (mirrors show.html / now_showing.py)
+        function resolveStillUrl(path) {
+            if (!path) return '';
+            if (path.startsWith('http://') || path.startsWith('https://')) return path;
+            if (path.startsWith('/library/')) return path;
+            return `https://image.tmdb.org/t/p/w500${path}`;
+        }
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const content = `
+                <nav class="p-subnav" aria-label="TV Shows sections">
+                    <a href="/static/tv_shows.html" class="p-subnav-link active">Watch</a>
+                    <a href="/static/tv_shows_admin.html" class="p-subnav-link krevon-master-only" data-cap="library.browse">Manage</a>
+                </nav>
+                <div id="tvw-billboard" class="tvw-billboard" style="display:none;"></div>
+                <div id="tvw-continue" class="tvw-continue" style="display:none;">
+                    <h3 class="tvw-continue-head">Continue watching</h3>
+                    <div class="tvw-continue-rail" id="tvw-continue-rail"></div>
+                </div>
+                <div class="tvw-toolbar">
+                    <h2>All shows</h2><span class="n" id="tvw-count"></span>
+                    <input type="text" id="tvw-search" placeholder="Search shows…" autocomplete="off">
+                    <select id="tvw-sort">
+                        <option value="alpha">A–Z</option>
+                        <option value="added">Recently added</option>
+                    </select>
+                </div>
+                <div class="tvw-wall" id="tvw-wall"></div>
+                <div class="tvw-empty" id="tvw-empty" style="display:none;"></div>
+            `;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout('TV Shows', content);
+            } else {
+                document.body.innerHTML = content;
+            }
+
+            const search = document.getElementById('tvw-search');
+            let searchDebounce;
+            search.addEventListener('input', () => {
+                clearTimeout(searchDebounce);
+                searchDebounce = setTimeout(() => {
+                    currentSearch = search.value.trim().toLowerCase();
+                    renderWall();
+                }, 150);
+            });
+            document.getElementById('tvw-sort').addEventListener('change', (e) => {
+                currentSort = e.target.value;
+                loadShows();   // server orders 'added'; cheap re-fetch
+            });
+
+            loadShows();
+            // Quick-resume data — optional endpoint, degrade to plain
+            // posters on any failure (older master, signed-out, etc.).
+            loadResumeByShow();
+            loadContinueWatching();
+        });
+
+        async function loadShows() {
+            const qs = new URLSearchParams({ offset: '0', limit: '2000' });
+            if (currentSort === 'added') qs.set('sort', 'added');
+            try {
+                const data = await window.krevonApi.get(`library/tv-shows?${qs.toString()}`);
+                ALL_SHOWS = data.shows || [];
+            } catch (e) {
+                document.getElementById('tvw-empty').style.display = '';
+                document.getElementById('tvw-empty').textContent =
+                    `Failed to load TV shows: ${e.message || e}`;
+                return;
+            }
+            renderWall();
+        }
+
+        async function loadResumeByShow() {
+            try {
+                const r = await fetch('/watch-progress/by-show', { credentials: 'same-origin' });
+                if (!r.ok) return;
+                const data = await r.json();
+                RESUME_BY_TAG = (data && data.shows) || {};
+                renderWall();   // repaint with progress edges + quick cards
+            } catch (_) { /* plain posters */ }
+        }
+
+        function renderWall() {
+            const wall = document.getElementById('tvw-wall');
+            const empty = document.getElementById('tvw-empty');
+            let shows = ALL_SHOWS;
+            if (currentSearch) {
+                shows = shows.filter(s =>
+                    String(s.show_title || s.derived_tag || '').toLowerCase().includes(currentSearch));
+            }
+            document.getElementById('tvw-count').textContent =
+                `${shows.length} show${shows.length === 1 ? '' : 's'}`;
+            if (!shows.length) {
+                wall.innerHTML = '';
+                empty.style.display = '';
+                empty.textContent = currentSearch
+                    ? `No shows match "${currentSearch}".`
+                    : 'No TV shows in the library yet.';
+                return;
+            }
+            empty.style.display = 'none';
+            wall.innerHTML = shows.map(renderPoster).join('');
+            wall.querySelectorAll('.tvw-poster').forEach(el => {
+                el.addEventListener('click', () => {
+                    const tag = el.getAttribute('data-tag');
+                    if (tag) location.href = `/static/show.html?show=${encodeURIComponent(tag)}`;
+                });
+            });
+            // Quick-resume anchors navigate themselves — stop the
+            // poster click from also firing.
+            wall.querySelectorAll('.tvw-quick').forEach(a => {
+                a.addEventListener('click', (e) => e.stopPropagation());
+            });
+        }
+
+        function renderPoster(s) {
+            const title = s.show_title || s.derived_tag;
+            const tag = s.derived_tag || '';
+            const initial = (title || '?').trim().charAt(0).toUpperCase();
+            const poster = s.poster_url
+                ? `<img src="${escapeHtml(s.poster_url)}" alt="${escapeHtml(title)} poster" loading="lazy" onerror="this.parentElement.classList.add('empty'); this.remove();">`
+                : '';
+            const counts = `${s.season_count ? `${s.season_count} season${s.season_count === 1 ? '' : 's'} · ` : ''}${s.episode_count} ep${s.episode_count === 1 ? '' : 's'}`;
+
+            const res = RESUME_BY_TAG[tag];
+            let progEdge = '', quick = '';
+            if (res && res.entry_uuid) {
+                if (res.progress_pct > 0) {
+                    progEdge = `<div class="prog" style="width:${Math.min(100, res.progress_pct).toFixed(1)}%"></div>`;
+                }
+                const sub = res.minutes_left > 0
+                    ? `${res.minutes_left} min left${res.watched_count ? ` · ${res.watched_count} watched` : ''}`
+                    : (res.watched_count ? `${res.watched_count} watched` : 'in progress');
+                quick = `<a class="tvw-quick" href="/static/show.html?show=${encodeURIComponent(tag)}&play=${encodeURIComponent(res.entry_uuid)}">
+                            <b>▶ Resume ${escapeHtml(res.label || '')}</b>${escapeHtml(sub)}
+                         </a>`;
+            }
+
+            return `
+                <div class="tvw-poster" data-tag="${escapeHtml(tag)}" title="${escapeHtml(title)}">
+                    <div class="tvw-art${s.poster_url ? '' : ' empty'}">${poster || escapeHtml(initial)}${progEdge}</div>
+                    ${quick}
+                    <div class="tvw-cap">
+                        <div class="tvw-title">${escapeHtml(title)}</div>
+                        <div class="tvw-counts">${counts}</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // ---- billboard + Continue Watching (same machinery the old
+        //      combined page had; moved here wholesale) ----
+        async function loadContinueWatching() {
+            const root = document.getElementById('tvw-continue');
+            const rail = document.getElementById('tvw-continue-rail');
+            const bb = document.getElementById('tvw-billboard');
+            if (!root || !rail) return;
+            try {
+                const r = await fetch('/watch-progress/continue?limit=5',
+                    { credentials: 'same-origin' });
+                if (!r.ok) { root.style.display = 'none'; if (bb) bb.style.display = 'none'; return; }
+                const data = await r.json();
+                const items = (data && data.items) || [];
+                if (!items.length) { root.style.display = 'none'; if (bb) bb.style.display = 'none'; return; }
+                if (bb) renderBillboard(bb, items[0]);
+                rail.innerHTML = items.map(continueCardHtml).join('');
+                root.style.display = '';
+                bindContinueRemove(rail, root);
+            } catch (_) {
+                root.style.display = 'none';
+                if (bb) bb.style.display = 'none';
+            }
+        }
+
+        function renderBillboard(bb, it) {
+            const dur = it.duration_seconds || 0;
+            const pos = it.position_seconds || 0;
+            const pct = (dur > 0 ? Math.min(100, (pos / dur) * 100) : 0).toFixed(1);
+            const left = dur > 0 ? Math.max(0, Math.round((dur - pos) / 60)) : 0;
+            const sn = (it.season_number != null && it.episode_number != null)
+                ? `S${String(it.season_number).padStart(2,'0')}E${String(it.episode_number).padStart(2,'0')}`
+                : '';
+            const still = resolveStillUrl(it.episode_still_path);
+            const tag = it.derived_tag || it.show_title || '';
+            const resumeHref = tag
+                ? `/static/show.html?show=${encodeURIComponent(tag)}&play=${encodeURIComponent(it.entry_uuid)}`
+                : '#';
+            const episodesHref = tag
+                ? `/static/show.html?show=${encodeURIComponent(tag)}`
+                : '#';
+            const isNext = it.kind === 'next';   // server-synthesized "up next"
+            const metaBits = [
+                sn,
+                it.episode_title ? escapeHtml(it.episode_title) : '',
+                isNext ? 'Up next' : (left > 0 ? `${left} min left` : 'in progress'),
+            ].filter(Boolean).join(' · ');
+            if (still) bb.style.backgroundImage = `url('${still.replace(/'/g, "%27")}')`;
+            bb.innerHTML = `
+                <div class="bb-fade"></div>
+                <div class="bb-inner">
+                    <div class="bb-kicker">${isNext ? 'UP NEXT' : 'CONTINUE WATCHING'}</div>
+                    <div class="bb-title">${escapeHtml(it.show_title || tag)}</div>
+                    <div class="bb-meta">${metaBits}</div>
+                    <div class="bb-actions">
+                        <a class="bb-btn primary" href="${resumeHref}">▶&nbsp; ${isNext ? 'Play' : 'Resume'}</a>
+                        <a class="bb-btn" href="${episodesHref}">Episodes</a>
+                    </div>
+                </div>
+                ${pct > 0 ? `<div class="bb-prog" style="width:${pct}%"></div>` : ''}
+            `;
+            bb.style.display = '';
+        }
+
+        function bindContinueRemove(rail, root) {
+            rail.querySelectorAll('.tvw-continue-remove').forEach(btn => {
+                btn.addEventListener('click', async (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const card = btn.closest('.tvw-continue-card');
+                    const uuid = card && card.dataset.uuid;
+                    if (!uuid) return;
+                    btn.disabled = true;
+                    try {
+                        // Takes the SHOW off the rail until it's watched
+                        // again — works for "Up next" cards too.
+                        const r = await fetch('/watch-progress/continue/remove', {
+                            method: 'POST', credentials: 'same-origin',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ entry_uuid: uuid }) });
+                        if (!r.ok) { btn.disabled = false; return; }
+                        loadContinueWatching();
+                        loadResumeByShow();
+                    } catch (_) {
+                        btn.disabled = false;
+                    }
+                });
+            });
+        }
+
+        function continueCardHtml(it) {
+            const dur = it.duration_seconds || 0;
+            const pos = it.position_seconds || 0;
+            const pct = (dur > 0 ? Math.min(100, (pos / dur) * 100) : 0).toFixed(1);
+            const sn  = (it.season_number != null && it.episode_number != null)
+                ? `S${String(it.season_number).padStart(2,'0')}E${String(it.episode_number).padStart(2,'0')}`
+                : '';
+            const left = dur > 0 ? Math.max(0, Math.round((dur - pos) / 60)) : 0;
+            const still = resolveStillUrl(it.episode_still_path);
+            const tag = it.derived_tag || it.show_title || '';
+            const href = tag
+                ? `/static/show.html?show=${encodeURIComponent(tag)}&play=${encodeURIComponent(it.entry_uuid)}`
+                : '#';
+            const epTitle = it.episode_title
+                ? `${sn ? sn + ' — ' : ''}${escapeHtml(it.episode_title)}`
+                : (sn || 'Untitled');
+            // kind:"next" = server-synthesized "up next" card (previous
+            // episode was finished): plays from the top. Its × takes the
+            // show off the rail like any other card (2026-10-10:
+            // finished an episode, done with the show, couldn't clear it).
+            const isNext = it.kind === 'next';
+            return `
+              <a href="${href}" class="tvw-continue-card" data-uuid="${escapeHtml(it.entry_uuid)}">
+                <button type="button" class="tvw-continue-remove" title="Remove from Continue Watching" aria-label="Remove from Continue Watching">×</button>
+                <div class="tvw-continue-still"${still ? ` style="background-image:url('${escapeHtml(still)}')"` : ''}>
+                  ${pct > 0 ? `<div class="tvw-continue-progress" style="width:${pct}%"></div>` : ''}
+                </div>
+                <div class="tvw-continue-body">
+                  <div class="tvw-continue-show">${escapeHtml(it.show_title || tag)}</div>
+                  <div class="tvw-continue-ep">${epTitle}</div>
+                  <div class="tvw-continue-left">${isNext ? '▶ Up next' : (left > 0 ? left + ' min left' : 'in progress')}</div>
+                </div>
+              </a>
+            `;
+        }
+    </script>
+</body>
+</html>

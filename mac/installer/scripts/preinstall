@@ -1,0 +1,24 @@
+#!/bin/bash
+# Pre-install script for KrevonPlayer.pkg. Runs as root before the app
+# payload is laid down.
+#
+# The app's identifier changed from the first maintainer's personal one
+# to tv.krevon.player (2026-11-28). The Installer replaces a bundle
+# cleanly only when the one already at the destination has the SAME
+# identifier; over a different one it writes file by file, and anything
+# the new version no longer ships would stay behind inside the bundle
+# and break its code signature. So an app with any other identifier is
+# removed first. Settings, pairing and logs live in
+# ~/Library/Application Support/KrevonPlayer and are not touched.
+
+APP_PATH="/Applications/KrevonPlayer.app"
+NEW_ID="tv.krevon.player"
+
+if [ -d "$APP_PATH" ]; then
+    OLD_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Contents/Info.plist" 2>/dev/null || true)
+    if [ "$OLD_ID" != "$NEW_ID" ]; then
+        echo "[preinstall] replacing app with identifier '${OLD_ID:-unknown}'"
+        rm -rf "$APP_PATH"
+    fi
+fi
+exit 0

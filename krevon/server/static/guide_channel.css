@@ -1,0 +1,840 @@
+/*
+   Guide Channel — cable-TV style, on-TV display.
+
+   Visual target: matches the Mac SwiftUI guide (GuideView.swift +
+   NowShowingTopHalfView.swift) and the legacy Linux Tk guide
+   (krevon/guide_tk.py). A reference screenshot from the Mac
+   player drove the proportions and color choices below.
+
+   Color/font/scroll values come from /system/guide-config at
+   runtime — applied to CSS custom properties in guide_channel.js.
+   The defaults here match the canonical bedroom guide.json
+   (top_bg=blue3, bottom_bg=blue4, schedule_highlight_fg=yellow,
+   schedule_fg=white) so the page looks roughly right even before
+   the config fetch lands.
+*/
+
+:root {
+    /* Mockup palette (2026-04-27):
+         --guide-top-bg     : darkest navy, top-half text panel
+         --guide-frame-bg   : slightly lighter navy, time row + channel column
+         --guide-content-bg : vivid medium blue, content cells
+         All text white. Genre-tinted cells override --guide-content-bg
+         per cell via the existing inline-style hex+alpha logic. */
+    /* Top half (now-showing card) uses Krevon's deep-navy `--bg`
+       value so it harmonizes with Weather + the rest of the
+       polished Krevon UI. Schedule grid below intentionally keeps
+       its more-saturated `--guide-bottom-bg` navy (the retro-cable
+       identity). */
+    --guide-top-bg: #0b1220;
+    --guide-bottom-bg: #14284b;
+    --guide-frame-bg: #1b3665;
+    --guide-content-bg: #1d3aa6;       /* placeholder bright-blue; tweak if a specific hex is chosen */
+    --guide-message-fg: #ffffff;
+    --guide-schedule-highlight-fg: #ffffff;  /* labels white now (was yellow) */
+    --guide-schedule-fg: #ffffff;
+    /* Borders: solid white. clamp(2px, 0.28vh, 6px) → 6px on 4K
+       (the reference where the 'doubled to 6px' look was tuned),
+       3px on 1080p, 2px floor on smaller. Pure 6px gave Mac WKWebView
+       borders that looked proportionally too thick at lower CSS-pixel
+       viewport heights (grid lines much thicker on the Mac).
+       Subtle inset bevel applied via box-shadow on each cell. */
+    --guide-cell-border: #ffffff;
+    --guide-cell-border-w: clamp(2px, 0.28vh, 6px);
+
+    --guide-message-font: Arial, "Liberation Sans", sans-serif;
+    --guide-schedule-font: Arial, "Liberation Sans", sans-serif;
+    --guide-network-font: Arial, "Liberation Sans", sans-serif;
+
+    /* Font-size defaults pre-JS. Pure vh so cell text scales with the
+       viewport even before guide_channel.js applies the override.
+       Values calibrated so a 4K (2160 CSS px) viewport reads identically
+       to the previous clamp(*, *vh, *px) rules — the px ceilings used
+       to kick in only on 4K, hiding a non-proportional rendering bug
+       on smaller CSS-pixel viewports (Mac WKWebView at 1080p logical
+       was hitting vh values that overflowed the vh-sized cells, since
+       cell-h scaled but text-h was px-clamp pinned). */
+    --guide-message-size: 3.25vh;     /* was 25px → 25 × 0.13 vh */
+    --guide-schedule-size: 2.78vh;    /* was 18px → ~60px on 4K */
+    --guide-network-size: 2.78vh;     /* was 18px → matches schedule */
+
+    /* Top section ratio — overridable per guide.json. 0.5 = 50/50. */
+    --guide-top-ratio: 0.5;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+    font-family: var(--guide-schedule-font);
+    color: var(--guide-message-fg);
+    /* No cursor rule: the player decides whether the pointer shows (hidden
+       full screen on the Linux, Mac and Windows players). "cursor: none"
+       here hid it over the Guide even when the Windows player showed it
+       for its Window / Quit buttons (2026-11-30). */
+}
+
+/* Initial-paint fade-in handled by /static/web_channel_loader.css —
+   it sets body { opacity:0; transition }, body.krevon-page-ready
+   { opacity:1 }. guide_channel.js calls window.krevonPageReady()
+   after the first render so the user doesn't see the empty grid
+   during channel-tune. */
+
+.guide-root {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+/* ====================================================================
+   TOP HALF — now-showing rich card OR legacy image+message rotation
+   ==================================================================== */
+
+.guide-top {
+    flex: 0 0 calc(100vh * var(--guide-top-ratio));
+    background: var(--guide-top-bg);
+    overflow: hidden;
+    position: relative;
+}
+
+.top-loading {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255, 255, 255, 0.5);
+    font-size: 0.83vh;          /* was 18px → vh for proportional render */
+    letter-spacing: 0.09vh;
+    text-transform: uppercase;
+}
+
+/* ----- Now-showing rich card (the preferred path when master returns
+   /system/now-showing entries). Mirrors the Mac
+   NowShowingTopHalfView.swift visual. ----- */
+
+.now-showing-card {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    /* Cross-fade transition: opacity flips during entry swap. The
+       individual swap animation runs in JS (clone-then-fade) since
+       a single CSS transition on the static container would re-fire
+       at every layout. */
+    opacity: 1;
+    transition: opacity 0.35s ease-in-out;
+}
+
+.now-showing-card.fading-out {
+    opacity: 0;
+}
+
+.now-showing-image-pane {
+    /* Image's right edge aligns with the right edge of the first
+       time-slot column. Width = network-col-width + (1 time-slot).
+       JS sets --top-image-width to match. Full top-half height,
+       no padding (image edge-to-edge per the mockup), and
+       object-fit: cover so the image FILLS the pane (cropping ok). */
+    flex: 0 0 var(--top-image-width, 44.45vw);
+    height: 100%;
+    padding: 0;
+    overflow: hidden;
+}
+
+.now-showing-image-pane img {
+    width: 100%;
+    height: 100%;
+    /* cover (NOT contain) — fill the pane, allow cropping. The
+       image fills the space given; cropping is fine and expected on
+       many images. */
+    object-fit: cover;
+    display: block;
+}
+
+.now-showing-text-pane {
+    /* Fills remaining width to the right of the image. Text content
+       inside (.now-showing-text-inner) is centered horizontally
+       between the right edge of the image and the right edge of
+       the screen. Vertically center the inner block too. No padding
+       so the text panel hugs the image edge cleanly. */
+    flex: 1 1 0;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 2vh;
+    overflow: hidden;
+}
+
+.now-showing-text-inner {
+    /* Inner content fills the text-pane minus a small breathing
+       margin. Cap raised 1500 → 1900 so 'THE GOLDEN GIRLS' at the
+       default font fits without forcing the auto-shrink to engage
+       on every render. fitNowShowingTitle in the JS still acts as
+       a backstop for unusually long titles. */
+    max-width: min(95%, 1900px);
+    width: 100%;
+}
+
+.now-showing-header {
+    /* "NOW ON CH 4 — AFTERHOURS" — small uppercase, tracked.
+       Krevon cyan accent so the header label feels like the same
+       channel-ident family as Weather's "DATA · OPEN-METEO" header.
+       Color tweaked from pure white to Krevon accent 2026-05-12. */
+    font-family: var(--guide-message-font);
+    font-size: 2.22vh;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    color: #79b8ff;
+    text-transform: uppercase;
+    margin-bottom: 0.6vh;
+}
+
+.now-showing-divider {
+    /* Subtle hairline (10% white alpha) — matches Krevon Weather's
+       border treatment. Was 60% alpha, which read as a heavy
+       cable-box divider and pulled the eye off the title. */
+    height: 1px;
+    background: rgba(255, 255, 255, 0.18);
+    margin-bottom: 1.5vh;
+}
+
+.now-showing-title {
+    /* Default title font 5.8vh (was clamp(40px, 5.8vh, 130px) — px
+       floor and ceiling were never hit on the typical 4K viewport
+       and hid a sizing bug on smaller CSS-pixel viewports where the
+       40px floor made the title disproportionately large relative
+       to the rest of the top half). 'THE GOLDEN GIRLS' (16 chars)
+       fits the inner content width without wrapping. JS
+       fitNowShowingTitle handles longer titles by scaling further
+       down per cell; the top-half show name must never wrap. Color
+       tweaked from pure white to Krevon soft-white 2026-05-12. */
+    font-family: var(--guide-message-font);
+    font-size: 5.8vh;
+    font-weight: 800;
+    color: #e6edf3;
+    letter-spacing: 0.02em;
+    line-height: 1.05;
+    text-transform: uppercase;
+    margin: 0 0 0.8vh 0;
+}
+
+.now-showing-episode {
+    /* Secondary info (S03E15 — Title). Muted gray fits Krevon's
+       modern type hierarchy — clear visual demotion from the title
+       above without going invisible. Was 88% white. */
+    font-family: var(--guide-message-font);
+    font-size: 2.59vh;          /* 56px on 4K, scales proportionally */
+    color: #8b949e;
+    margin: 0 0 1.4vh 0;
+    /* Inline NEW pill sits next to the episode text. */
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65vh;                /* was 14px; vh keeps spacing proportional */
+}
+
+.new-pill {
+    /* Em-based padding scales with font-size so vertical centering
+       holds at any clamp value. Switched from inline-flex to
+       inline-block — inline-flex was producing a subtle vertical
+       offset on this monospaced font (cap-height vs line-box
+       geometry quirk). Em padding + line-height: 1 + symmetric
+       vertical gives clean visual centering of the 'NEW' text. */
+    display: inline-block;
+    background: #f0b429;
+    color: #111;
+    /* Mac uses .system(design: .monospaced) for the NEW pill — match
+       it on Linux with SF Mono / Menlo / Liberation Mono fallback. */
+    font-family: var(--guide-mono-font);
+    font-size: 1.67vh;          /* 36px on 4K, scales proportionally */
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    vertical-align: middle;
+    /* Em-based padding scales with font-size. Symmetric vertical
+       (0.30em × 2). Horizontal asymmetric — left 0.85em vs right
+       0.55em — compensates for the trailing tracking after the
+       last letter. */
+    padding: 0.30em 0.55em 0.30em 0.85em;
+    border-radius: 0.22em;
+    text-transform: uppercase;
+    line-height: 1;
+}
+
+.now-showing-overview {
+    /* Primary body text. Krevon soft-white — was 92% white. */
+    font-family: var(--guide-message-font);
+    font-size: 2.22vh;          /* 48px on 4K, scales proportionally */
+    color: #e6edf3;
+    line-height: 1.35;
+    /* Truncate at 6 lines and append '...' for any longer
+       description. Both -webkit-line-clamp and the
+       standard line-clamp set so the rule survives whichever
+       browsers pick which up; display: -webkit-box +
+       -webkit-box-orient: vertical are required for line-clamp to
+       render the ellipsis at the cut. text-overflow: ellipsis adds
+       belt-and-suspenders. */
+    display: -webkit-box;
+    -webkit-line-clamp: 6;
+    line-clamp: 6;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ----- Legacy image+message rotation card (fallback when
+   /system/now-showing returns an empty list — e.g. no TMDB
+   enrichment yet, or every channel is in commercials). Same look the
+   bedroom guide_tk.py renders. ----- */
+
+.legacy-card {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: stretch;
+    opacity: 1;
+    transition: opacity 0.35s ease-in-out;
+}
+
+.legacy-card.fading-out {
+    opacity: 0;
+}
+
+.legacy-image-pane,
+.legacy-message-pane {
+    flex: 1 1 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3vh 3vw;
+}
+
+.legacy-image-pane img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+
+.legacy-message-pane {
+    text-align: center;
+    font-family: var(--guide-message-font);
+    font-size: var(--guide-message-size);
+    color: var(--guide-message-fg);
+    white-space: pre-line;       /* honor "\n" in messages array */
+    line-height: 1.3;
+}
+
+/* ----- Krevon card (release review 2026-11-28) -------------------------
+   Shown when nothing is on and the Guide has no pictures of its own
+   (Krevon ships none). Krevon's look: dark navy, soft blue/violet
+   light, a glassy panel with today's date and the Guide's message. No
+   Krevon name or icon: it is the household's TV (2026-12-04).
+
+   A guide can sit on screen for hours, so nothing stays still at high
+   contrast: the light drifts and the panel wanders slowly across the
+   top half. Cheap on the small Linux TVs: only transform and opacity
+   animate (composited, no repaint), the light is plain radial
+   gradients (no blur filter) and the panel has no backdrop blur.
+   Sizes are in vh like the rest of the page, so it reads the same
+   from the sofa at 1080p and 4K; the message follows the Guide's own
+   message size. No yellow anywhere. */
+
+@font-face {
+    font-family: 'Inter';
+    src: url('/static/fonts/InterVariable.woff2') format('woff2-variations'),
+         url('/static/fonts/InterVariable.woff2') format('woff2');
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+}
+
+.legacy-card.krevon-card {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    background: linear-gradient(180deg, #060b18 0%, #08112a 100%);
+    font-family: 'Inter', var(--guide-message-font);
+    -webkit-font-smoothing: antialiased;
+}
+
+.kc-light {
+    position: absolute;
+    border-radius: 50%;
+    pointer-events: none;
+    will-change: transform;
+}
+
+.kc-l1 {
+    width: 70vw; height: 70vw;
+    left: -18vw; top: -42vw;
+    background: radial-gradient(closest-side, rgba(31, 95, 209, 0.55), rgba(31, 95, 209, 0));
+    animation: kc-drift1 28s ease-in-out infinite alternate;
+}
+
+.kc-l2 {
+    width: 64vw; height: 64vw;
+    right: -20vw; bottom: -44vw;
+    background: radial-gradient(closest-side, rgba(109, 63, 214, 0.50), rgba(109, 63, 214, 0));
+    animation: kc-drift2 34s ease-in-out infinite alternate;
+}
+
+.kc-l3 {
+    width: 36vw; height: 36vw;
+    left: 52vw; top: -10vw;
+    background: radial-gradient(closest-side, rgba(56, 189, 248, 0.22), rgba(56, 189, 248, 0));
+    animation: kc-drift1 40s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes kc-drift1 {
+    from { transform: translate(0, 0) scale(1); }
+    to   { transform: translate(12vw, 6vh) scale(1.15); }
+}
+
+@keyframes kc-drift2 {
+    from { transform: translate(0, 0) scale(1); }
+    to   { transform: translate(-14vw, -5vh) scale(1.1); }
+}
+
+/* Soft edge so the light never meets the schedule grid as a hard line. */
+.kc-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.5) 100%);
+}
+
+.kc-stage {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.kc-panel {
+    display: flex;
+    align-items: center;
+    gap: 3.2vh;
+    max-width: 78vw;
+    padding: 3.2vh 4.6vh 3.2vh 3.2vh;
+    border-radius: 3.6vh;
+    background: linear-gradient(160deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03));
+    border: max(1px, 0.09vh) solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 3vh 8vh rgba(0, 0, 0, 0.45),
+                inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    will-change: transform;
+    animation: kc-wander 240s ease-in-out infinite;
+}
+
+/* The whole panel (icon and text) travels a slow loop through the top
+   half so no pixel holds the same bright value for long. */
+@keyframes kc-wander {
+    0%   { transform: translate(0, 0); }
+    20%  { transform: translate(-9vw, -3vh); }
+    40%  { transform: translate(8vw, -4vh); }
+    60%  { transform: translate(10vw, 3.5vh); }
+    80%  { transform: translate(-8vw, 4vh); }
+    100% { transform: translate(0, 0); }
+}
+
+.kc-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1.2vh;
+    min-width: 0;
+}
+
+.kc-brand {
+    font-weight: 600;
+    font-size: calc(var(--guide-message-size) * 0.62);
+    letter-spacing: 0.42em;
+    color: #9fcaff;
+    text-transform: uppercase;
+}
+
+.kc-message {
+    font-weight: 650;
+    font-size: calc(var(--guide-message-size) * 1.45);
+    line-height: 1.12;
+    letter-spacing: -0.01em;
+    color: #eef4ff;
+    text-shadow: 0 0.6vh 3.5vh rgba(31, 95, 209, 0.55);
+    white-space: pre-line;          /* honour "\n" in messages */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    opacity: 0.94;
+    transition: opacity 0.5s ease-in-out;
+}
+
+.kc-message.kc-swap {
+    opacity: 0;
+}
+
+/* No message configured: the date is the text. */
+.krevon-card.kc-no-message .kc-message {
+    display: none;
+}
+
+.krevon-card.kc-no-message .kc-brand {
+    font-size: calc(var(--guide-message-size) * 1.35);
+    letter-spacing: 0.04em;
+    color: #dbe8ff;
+}
+
+/* ====================================================================
+   BOTTOM HALF — schedule grid (cable-TV time-slot table)
+   ==================================================================== */
+
+.guide-bottom {
+    flex: 1 1 auto;
+    background: var(--guide-bottom-bg);
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Header: clock cell on left + N time-slot cells (typically 3 half-
+   hour columns). Row is ~60% the height of a data row (matches
+   guide_tk.py's _sched_header_h = sched_h * 0.60). */
+
+.grid-header {
+    /* Switched from CSS Grid to flex so the column-width math
+       matches the data rows EXACTLY. The header used to use
+       `1fr 1fr 1fr` (Grid) while data rows divided their blocks
+       area as flex `33.333%` items — those compute to the same
+       intent but round to slightly different sub-pixel values,
+       producing a visible misalignment between the time-slot
+       header borders and the block-cell borders below them.
+       (Symptom: the lines at the start and end of the 8:30 block
+       didn't line up, and the frame at the end of the time row sat
+       just off the right edge of the screen.)
+       Now: flex-grow proportional to slot weight, identical to
+       how data row blocks are sized below. */
+    display: flex;
+    flex-direction: row;
+    flex: 0 0 var(--header-row-h, 7vh);
+    color: var(--guide-schedule-highlight-fg);
+    /* NO overflow:hidden — the header cells' negative margin-bottom
+       (-2px) needs to overlap into the first data row so the bottom
+       border of the header collapses with the top border of the data
+       cells into a single 2px seam line. With overflow:hidden the
+       2px got clipped and the seam disappeared (the frame border
+       under the time row was lost). The right-edge
+       overflow that previously needed clipping is now handled by
+       the `:last-child { margin-right: 0 }` rule below. */
+}
+
+.header-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    /* Frame cells (clock + time slots) on the navy frame bg. */
+    background: var(--guide-frame-bg);
+    /* Each cell owns its OWN borders on the sides where there is
+       nothing else providing them. Top edge of header is the grid's
+       top edge → border-top here. Bottom edge of header is the seam
+       to the data grid below → border-bottom here. Right edge =
+       seam to the next cell (or grid right edge) → border-right.
+       Left edge of NON-clock cells is provided by the previous
+       cell's border-right; clock-cell adds its own border-left
+       (rule below) for the grid's left edge.
+
+       Why: the previous `border:` + negative-margin overlap trick
+       was visually fine when neighbors collapsed but doubled-up
+       when a neighbor went away (e.g. the data row scrolled off,
+       leaving the clock cell with no bottom seam — the reported
+       bug). Single-side ownership is consistent regardless
+       of layout state. */
+    border-top: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    border-right: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    border-bottom: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    /* Subtle bevel — bright highlight on top edge, dim shade on
+       bottom. */
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+    font-family: var(--guide-schedule-font);
+    font-size: calc(var(--guide-schedule-size) * 1.3);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-align: center;
+    padding: 0 8px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.clock-cell {
+    /* Fixed-width clock column on the left of the header. Matches
+       the channel-cell width on data rows so the vertical seam
+       between channel column and schedule grid is straight. */
+    flex: 0 0 var(--network-col-width, 14vw);
+    /* Leftmost cell of the grid → owns the grid's left edge. */
+    border-left: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    /* Clock cell font 0.85× schedule-size = 51px on 4K. Sized to
+       host worst-case 'Wednesday  12:00 AM' (19 chars) at this
+       weight: 19 × 0.59 × 51 = 572px in 624 usable px = 92%
+       utilization → fits. */
+    font-size: calc(var(--guide-schedule-size) * 0.85);
+    font-weight: 800;
+}
+
+.time-cell {
+    /* Each time slot grows by 1 unit. Three slots → each gets
+       1/3 of the remaining flex space (after the clock-cell takes
+       its fixed width). Block cells in data rows below use
+       flex-grow proportional to widthSeconds, so a 30-min block
+       (widthSeconds=1800) in a 90-min window (sum=5400) renders
+       at 1800/5400 = 1/3 of the same flex container — identical
+       sub-pixel widths to the time slots above. */
+    flex: 1 0 0;
+    min-width: 0;
+}
+
+.grid-scroll {
+    flex: 1 1 auto;
+    overflow: hidden;        /* JS owns scroll position via translateY */
+    position: relative;
+}
+
+.grid-rows {
+    /* JS sets transform: translateY(-N) to scroll. */
+    will-change: transform;
+}
+
+.grid-row {
+    /* Switched from CSS Grid (network-col + 1fr) to flex so the
+       1fr-vs-flex-percent rounding mismatch between the header
+       and data rows goes away. Channel cell takes a fixed width;
+       row-blocks fills remaining; same flex calc as the header. */
+    display: flex;
+    flex-direction: row;
+    height: var(--data-row-h, 11vh);
+    color: var(--guide-schedule-fg);
+}
+
+/* ----- Channel column (left) — channel name on top, large channel
+   number underneath. White (was yellow; no yellow in the UI). ----- */
+
+.row-channel-cell {
+    /* Fixed-width column matching the header's clock-cell width
+       so the vertical seam runs straight from header through
+       every data row. */
+    flex: 0 0 var(--network-col-width, 14vw);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    /* Frame cell on navy frame bg with subtle bevel (matches the
+       header time-row cells). */
+    background: var(--guide-frame-bg);
+    /* Channel cell is leftmost of its row → owns the grid's left
+       edge (border-left). Top edge is provided by the header
+       (or the previous data row's border-bottom), so no border-top
+       here. Right edge = seam to the first block cell.
+       Bottom edge = seam to the next data row OR the bottom of
+       the grid for the last row. */
+    border-left: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    border-right: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    border-bottom: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    box-sizing: border-box;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+    color: var(--guide-schedule-highlight-fg);
+    font-family: var(--guide-network-font);
+    text-align: center;
+    padding: 0 4px;
+    overflow: hidden;
+}
+
+.ch-name {
+    /* Channel name multiplier 0.9× — analyzed the Mac
+       reference: name fills ~27% of channel-cell height, channel
+       number fills ~59%, total ~90% vertical fill. With ceiling 60
+       and 9vh row (194px on 4K): ch-name = 54px = 28% of row. */
+    font-size: calc(var(--guide-network-size) * 0.9);
+    font-weight: 700;
+    line-height: 0.95;
+    /* Truncate over-long network names rather than wrap — keeps the
+       channel-number area predictable. */
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.ch-number {
+    /* Channel number multiplier 2.0× — analyzed the Mac
+       reference: number fills ~59% of channel-cell height. With
+       ceiling 60 and 9vh row (194px on 4K): ch-number = 120px =
+       62% of row. ch-name (28%) + ch-number (62%) = 90% fill. */
+    font-size: calc(var(--guide-network-size) * 2.0);
+    font-weight: 900;
+    line-height: 0.95;
+    margin-top: 0;
+}
+
+/* ----- Schedule blocks (right of channel column) — one row of cells
+   whose widths sum to the time area, each cell sized in proportion to
+   its block.widthSeconds / kViewWindowSeconds. ----- */
+
+.row-blocks {
+    /* Fills the remaining width to the right of the channel cell.
+       Block-cells inside are POSITION: ABSOLUTE with percentage
+       left + width (set inline by JS) — same approach the portal
+       admin guide page (guide_frame.html) uses. Each block cell
+       knows its own start-time-from-anchor and renders at the
+       correct percentage independently of sibling cells. This
+       eliminates the flex-grow-distribution sub-pixel drift that
+       made 2-block rows (Firefly 60min + 30min) misalign with
+       3-block rows (Golden Girls 30min × 3). The web portal grid
+       didn't show it, so the cause was local to this layout. */
+    flex: 1 1 0;
+    min-width: 0;
+    position: relative;
+    height: 100%;
+}
+
+.block-cell {
+    /* Absolute-positioned within row-blocks. JS sets:
+         left:  ${leftSeconds / VIEW_WINDOW_SECONDS * 100}%
+         width: ${widthSeconds / VIEW_WINDOW_SECONDS * 100}%
+       Each cell's left is computed from its actual start time
+       (visStart - anchor), so cell boundaries land at the correct
+       percentage without depending on sibling sums. Same approach
+       as guide_frame.html. Top/bottom 0 stretches the cell to fill
+       row height. */
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    /* NO explicit background. Cell content colors come from the
+       operator's genre settings and must not be overridden here.
+       The cell shows the bottom-half bg through
+       (= --guide-bottom-bg = the navy band) by default; genre
+       tints inject inline backgroundColor in buildBlockCell when
+       a block's tag has a configured genre color. */
+    box-sizing: border-box;
+    /* Single-side borders: right + bottom only. Left edge of first
+       block in a row = previous cell's (channel-cell) border-right.
+       Left edge of subsequent blocks = previous block's border-right.
+       Top edge = the row above's border-bottom (or the header's
+       border-bottom for row 1). The border at the end of the 1st
+       and 2nd block was thicker than the rest — caused by adjacent
+       absolute-positioned cells each having a full border, which
+       doubled to 12px at every seam vs 6px on the right edge of
+       the last cell. Single-side borders give a uniform 6px line
+       at every seam. */
+    border-right: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    border-bottom: var(--guide-cell-border-w) solid var(--guide-cell-border);
+    /* Same subtle bevel as frame cells for visual coherence. */
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.22);
+    color: var(--guide-schedule-fg);
+    font-family: var(--guide-schedule-font);
+    /* Default font-size 1.4× schedule-size = 84px on 4K. JS may
+       shrink this per-cell (see fitAllCellTexts in
+       guide_channel.js) when the title would otherwise overflow.
+       Auto-shrink by design, NOT ellipsis. */
+    font-size: calc(var(--guide-schedule-size) * 1.4);
+    font-weight: 700;
+    /* Asymmetric padding — extra room on the right so the
+       auto-shrunk title doesn't visually butt against the cell
+       border when shrunk down. */
+    padding: 0 24px 0 12px;
+    /* Single line, no ellipsis (auto-shrink takes care of fit).
+       overflow:hidden as belt-and-suspenders if a cell ever ends
+       up too narrow even at the floor font-size. */
+    overflow: hidden;
+    white-space: nowrap;
+    /* Genre tint applied via inline background-color on .block-cell
+       when the block's tag is in /system/genres. Default cell has no
+       background — only the bottom-half blue shows through. */
+    /* Soft black halo so the white cell text stays legible regardless
+       of what color the operator picked for a genre (bright yellow,
+       neon pink, light gray). Two-layer shadow — tight 3px halo for
+       crispness on dark bgs, softer 4px drop for separation on
+       light bgs. Design decision 2026-05-02 UX pass: cheaper than
+       auto-flipping text color per-block based on luminance, and
+       avoids visual flicker when scrolling through mixed-color
+       genres. Sized for the on-TV guide's bigger viewing distance —
+       bumps roughly proportional to the schedule font size. */
+    text-shadow:
+        0 0 4px rgba(0, 0, 0, 0.85),
+        0 2px 5px rgba(0, 0, 0, 0.7);
+}
+
+/* Placeholder cells (non-standard / liquid_blocks-less channels)
+   render the station's guide_description in the same white-bold
+   style as a normal show title (white text).
+   Genuine error / gap states (no-programming, off-air) stay
+   dimmed + italic so they read as "something is wrong here, not a
+   real description". */
+.block-cell.placeholder {
+    color: var(--guide-schedule-fg);
+    font-style: normal;
+    /* Inherits font-weight 700 + font-size from .block-cell. */
+}
+
+.block-cell.no-programming,
+.block-cell.off-air {
+    color: rgba(255, 255, 255, 0.6);
+    font-style: italic;
+    font-weight: 600;
+    font-size: calc(var(--guide-schedule-size) * 1.1);
+}
+
+/* The ‹ / › markers indicating a block extends beyond this window.
+   Positioned absolutely so they DON'T contribute to the cell's
+   scrollWidth or natural content width — cells with
+   chevrons had their right border subtly pushed right vs cells
+   without. Cause: the chevron span was inline-flow content, which
+   pushed the cell's natural size and shifted the right edge by a
+   sub-pixel amount. Out of flow → no contribution → consistent
+   alignment with non-chevron cells. */
+.block-cell .chevron-leading,
+.block-cell .chevron-trailing {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    opacity: 0.7;
+    pointer-events: none;
+}
+
+.block-cell .chevron-leading {
+    left: 12px;       /* aligns with cell's left padding */
+}
+
+.block-cell .chevron-trailing {
+    right: 24px;      /* aligns with cell's right padding */
+}
+
+/* When a chevron is present, give the title text room so it doesn't
+   visually overlap the absolute-positioned chevron. Padding on the
+   .block-title span is INSIDE the cell's content box — doesn't
+   affect cell width, only shifts where the title text starts. */
+.block-cell.has-leading-chevron > .block-title {
+    padding-left: 30px;
+}
+
+.block-cell.has-trailing-chevron > .block-title {
+    padding-right: 30px;
+}

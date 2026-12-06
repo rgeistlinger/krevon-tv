@@ -1,0 +1,14 @@
+/* Inter, the TV pages' typeface, from Krevon's own copy (fonts/InterVariable.woff2,
+   licence in fonts/Inter-LICENSE.txt). Pages that name 'Inter' without loading it
+   fell back to the system's sans-serif on any TV that has no Inter installed:
+   wider letters, and Music's Albums tile cut off "Albums" (Raspberry Pi test,
+   2026-12-04). Same rule as guide_channel.css, ppv/themes/krevon.css and
+   weather/weather.css. */
+@font-face {
+    font-family: 'Inter';
+    src: url('/static/fonts/InterVariable.woff2') format('woff2-variations'),
+         url('/static/fonts/InterVariable.woff2') format('woff2');
+    font-weight: 100 900;
+    font-style: normal;
+    font-display: swap;
+}

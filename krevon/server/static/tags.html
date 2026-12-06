@@ -1,0 +1,1618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tags - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        /* (The page-specific .p-content override was promoted to
+           portal.css 2026-05-10 — every portal page now uses the
+           full viewport width by default.) */
+        .tags-banner {
+            background: var(--p-surface); border-left: 3px solid var(--p-accent, #1f6feb);
+            padding: 0.7em 1em; border-radius: 4px; margin-bottom: 1.2em;
+            font-size: 0.9em; color: var(--p-text-muted);
+        }
+        .tags-banner strong { color: var(--p-text); }
+        .tags-toolbar {
+            display: flex; gap: 0.5em; align-items: center; flex-wrap: wrap;
+            margin-bottom: 0.8em;
+        }
+        .tags-toolbar input, .tags-toolbar select {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.35em 0.55em; font-size: 0.9em;
+        }
+        .tags-toolbar input.search { width: 14em; }
+
+        /* Three-column layout: tag list | detail | browser.
+           Grid fills the viewport minus portal chrome so the PAGE
+           never scrolls — only the inner panes scroll independently
+           when their content overflows. Caught during Phase 2.5
+           review: previous max-height on the panes plus a 65vh grid
+           min-height summed to >100vh, producing a giant page-level
+           scrollbar in addition to per-pane scrollbars. */
+        .tags-grid {
+            display: grid;
+            /* Left tag-list: fixed-narrow (just needs room for tag
+               names). Center detail: 2fr (the most useful space).
+               Right browser: 1fr but with a sane min so it never
+               crunches on smaller windows. The proportions mean
+               browser growth is balanced with detail growth on wide
+               monitors instead of all extra space landing in one
+               column. */
+            grid-template-columns: 280px 2fr minmax(380px, 1fr);
+            gap: 1em;
+            height: calc(100vh - 240px);
+            min-height: 32em;
+        }
+        .tags-list-pane,
+        .tags-detail-pane,
+        .tags-browser-pane {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 0.8em 1em;
+            display: flex; flex-direction: column;
+            min-height: 0;        /* let flex children shrink */
+            overflow: hidden;     /* outer pane never scrolls */
+        }
+        /* Left + center panes: the whole pane scrolls vertically. */
+        .tags-list-pane { overflow-y: auto; }
+        .tags-detail-pane { overflow-y: auto; }
+        /* Right pane: header / filter / crumb / help DON'T scroll;
+           only the inner .browser-list scrolls. flex: 1 + min-height
+           0 lets the list grow to fill available space. */
+        .tags-browser-pane > h3,
+        .tags-browser-pane > .browser-toolbar,
+        .tags-browser-pane > .browser-crumb,
+        .tags-browser-pane > .browser-help { flex-shrink: 0; }
+        .tag-row {
+            display: flex; align-items: center; gap: 0.6em;
+            padding: 0.45em 0.55em; cursor: pointer;
+            border-radius: 4px; border: 1px solid transparent;
+        }
+        .tag-row:hover { background: var(--p-surface-2); }
+        .tag-row.selected {
+            background: var(--p-surface-2);
+            border-color: var(--p-accent, #1f6feb);
+        }
+        .tag-row.dirty { box-shadow: inset 3px 0 0 var(--p-warning, #ff9357); }
+        .tag-swatch {
+            width: 14px; height: 14px; border-radius: 3px;
+            border: 1px solid var(--p-border); flex-shrink: 0;
+        }
+        .tag-row .name { font-weight: 500; flex: 1; }
+        .tag-row .badges { display: flex; gap: 0.3em; flex-wrap: wrap; }
+        .tag-badge {
+            display: inline-block; padding: 1px 6px; border-radius: 8px;
+            font-size: 0.68em; background: var(--p-border); color: var(--p-text);
+        }
+        .tag-badge.system { background: #555; color: #fff; }
+        .tag-badge.genre  { background: #d946ef; color: #fff; }
+        .tag-badge.scoped { background: #1f6feb; color: #fff; }
+        /* Phase 6a §11 — wired-as-fallback indicator. Burnt-orange
+           hue distinct from the other badge categories so it reads
+           as a "this tag has a system role" hint, not a category
+           classification. */
+        .tag-badge.fallback {
+            background: #b0602a; color: #fff;
+            cursor: help;  /* tooltip lists consumers */
+        }
+        .dirty-marker {
+            color: var(--p-warning, #ff9357); font-style: italic;
+            margin-left: 0.5em; font-size: 0.85em;
+        }
+
+        .tags-empty {
+            padding: 1.2em; text-align: center; color: var(--p-text-muted);
+            font-style: italic;
+        }
+        .tags-detail h2 { margin-top: 0; }
+        .field-row { display: flex; gap: 0.6em; align-items: center; margin-bottom: 0.5em; }
+        .field-row label {
+            color: var(--p-text-muted); font-size: 0.85em;
+            width: 8em; flex-shrink: 0;
+        }
+        .field-row input, .field-row select, .field-row textarea {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.35em 0.55em; font-size: 0.9em; flex: 1;
+        }
+        .field-row input[type="color"] { padding: 1px; height: 1.8em; max-width: 4em; }
+        .field-row textarea { min-height: 2.2em; resize: vertical; }
+
+        .actions { display: flex; gap: 0.5em; margin-top: 1em; flex-wrap: wrap; }
+        .p-btn-danger {
+            background: var(--p-danger, #d12c2c);
+            border-color: var(--p-danger, #d12c2c);
+            color: #fff;
+        }
+        .p-btn-danger:hover { filter: brightness(1.1); }
+
+        /* Membership rules section: now a drop target */
+        .rules-section { margin-top: 1.2em; }
+        .rules-section h3 { margin-bottom: 0.5em; font-size: 1em; }
+        .rules-dropzone {
+            border: 2px dashed var(--p-border);
+            border-radius: 6px;
+            padding: 0.4em;
+            transition: border-color 0.15s, background 0.15s;
+        }
+        .rules-dropzone.drag-over {
+            border-color: var(--p-accent, #1f6feb);
+            background: rgba(31, 111, 235, 0.08);
+        }
+        .rules-dropzone-hint {
+            text-align: center;
+            color: var(--p-text-muted);
+            font-size: 0.82em;
+            font-style: italic;
+            padding: 0.4em;
+        }
+        .rule-row {
+            display: grid;
+            grid-template-columns: 90px 1fr auto;
+            gap: 0.5em; align-items: center;
+            padding: 0.4em 0.55em;
+            border-bottom: 1px solid var(--p-border);
+            font-size: 0.88em;
+        }
+        .rule-row:last-child { border-bottom: none; }
+        .rule-row .rule-type {
+            font-weight: 500; color: var(--p-text-muted);
+            font-size: 0.78em; text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+        .rule-row .rule-display { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+        .rule-row .rule-display .name {
+            font-weight: 500;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .rule-row .rule-display .uuid {
+            font-family: ui-monospace, monospace; font-size: 0.78em;
+            color: var(--p-text-muted);
+        }
+        .rule-row .rule-display.invalid .name { color: var(--p-danger, #f15a59); }
+
+        /* Preview of resolved content */
+        .preview-section { margin-top: 1.2em; }
+        .preview-section h3 { margin-bottom: 0.5em; font-size: 1em; }
+        .preview-list {
+            background: var(--p-bg); border: 1px solid var(--p-border);
+            border-radius: 4px; padding: 0.5em 0.7em; max-height: 14em;
+            overflow-y: auto; font-size: 0.85em;
+        }
+        .preview-list .item {
+            padding: 0.18em 0; border-bottom: 1px dashed var(--p-border);
+        }
+        .preview-list .item:last-child { border-bottom: none; }
+        .preview-list .item .title { color: var(--p-text); }
+        .preview-list .item .meta {
+            color: var(--p-text-muted); font-size: 0.78em; margin-left: 0.4em;
+        }
+        .preview-empty {
+            color: var(--p-text-muted); font-style: italic;
+            padding: 0.5em; text-align: center;
+        }
+
+        /* ----- Right-pane browser ----- */
+        .tags-browser-pane h3 {
+            margin: 0 0 0.5em 0; font-size: 1em;
+            color: var(--p-text);
+        }
+        .browser-toolbar {
+            display: flex; gap: 0.5em; align-items: center;
+            margin-bottom: 0.6em;
+        }
+        .browser-toolbar input[type="text"] {
+            flex: 1;
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.3em 0.5em; font-size: 0.85em;
+        }
+        .browser-crumb {
+            font-size: 0.85em;
+            color: var(--p-text-muted);
+            margin-bottom: 0.4em;
+            min-height: 1.2em;
+        }
+        .browser-crumb .current {
+            color: var(--p-text); font-weight: 500;
+        }
+        .browser-crumb .back-btn {
+            font-size: 0.78em; padding: 0.15em 0.55em;
+            margin-right: 0.5em;
+        }
+        .browser-list {
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            background: var(--p-bg);
+            flex: 1;
+            min-height: 0;        /* required for flex shrink */
+            overflow-y: auto;
+        }
+        .browser-row {
+            display: grid;
+            grid-template-columns: 1.4em 1fr auto;
+            gap: 0.5em; align-items: center;
+            padding: 0.45em 0.65em;
+            border-bottom: 1px solid var(--p-border);
+            font-size: 0.88em;
+            cursor: grab;
+            user-select: none;
+        }
+        .browser-row:active { cursor: grabbing; }
+        .browser-row:last-child { border-bottom: none; }
+        .browser-row:hover { background: var(--p-surface-2); }
+        .browser-row.selected {
+            background: rgba(31, 111, 235, 0.18);
+            outline: 1px solid var(--p-accent, #1f6feb);
+            outline-offset: -1px;
+        }
+        .browser-row.is-folder .icon::before { content: "📁"; }
+        .browser-row.is-virtual-tags .icon::before { content: "🏷"; }
+        .browser-row.is-virtual-genres .icon::before { content: "🎭"; }
+        .browser-row.is-tag .icon::before { content: "🏷"; }
+        .browser-row.is-item .icon::before { content: "•"; color: var(--p-text-muted); }
+        .browser-row .primary {
+            display: flex; flex-direction: column; gap: 1px;
+            min-width: 0;
+        }
+        .browser-row .primary .title {
+            white-space: nowrap; overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .browser-row .primary .subtitle {
+            font-size: 0.76em; color: var(--p-text-muted);
+            white-space: nowrap; overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .browser-row .meta {
+            font-size: 0.76em; color: var(--p-text-muted);
+            white-space: nowrap;
+        }
+        .browser-row.drillable .meta::after { content: " ›"; }
+        .browser-section {
+            background: var(--p-surface);
+            color: var(--p-text-muted);
+            font-size: 0.76em; font-weight: 600;
+            padding: 0.3em 0.65em;
+            border-bottom: 1px solid var(--p-border);
+            text-transform: uppercase; letter-spacing: 0.04em;
+            position: sticky; top: 0;
+        }
+        .browser-empty,
+        .browser-loading {
+            padding: 1.2em; color: var(--p-text-muted);
+            font-style: italic; text-align: center;
+        }
+
+        .browser-help {
+            font-size: 0.78em; color: var(--p-text-muted);
+            margin-top: 0.6em; line-height: 1.4;
+        }
+
+        /* Bottom search-only fallback in the detail pane */
+        .search-fallback {
+            margin-top: 1.2em;
+            padding-top: 0.8em;
+            border-top: 1px solid var(--p-border);
+        }
+        .search-fallback h3 {
+            margin-bottom: 0.4em; font-size: 0.92em;
+            color: var(--p-text-muted);
+        }
+        .search-fallback-row {
+            display: flex; gap: 0.5em;
+            align-items: center;
+        }
+        .search-fallback-row input {
+            flex: 1;
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.35em 0.55em; font-size: 0.9em;
+        }
+        .search-fallback-results {
+            margin-top: 0.5em;
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            max-height: 14em;
+            overflow-y: auto;
+        }
+        .search-fallback-results .browser-row { cursor: default; }
+        .search-fallback-results .browser-row:hover .add-btn { display: inline-block; }
+        .search-fallback-results .add-btn {
+            display: none;
+            font-size: 0.78em;
+            padding: 0.15em 0.55em;
+            margin-left: auto;
+        }
+
+        .toast {
+            position: fixed; bottom: 1.2em; right: 1.2em;
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-left: 3px solid var(--p-success, #4caf50);
+            border-radius: 6px; padding: 0.7em 1em; z-index: 9999;
+            box-shadow: 0 4px 14px rgba(0,0,0,0.3);
+            max-width: 28em; font-size: 0.9em;
+        }
+        .toast.error { border-left-color: var(--p-danger, #f15a59); }
+        .toast pre { font-size: 0.78em; white-space: pre-wrap; margin: 0.4em 0 0 0; }
+    </style>
+</head>
+<body>
+<script src="/static/common.js?v=portal80"></script>
+<script>
+document.addEventListener("DOMContentLoaded", async () => {
+    const content = `
+        <nav class="p-subnav" aria-label="Curation sections">
+            <a href="/static/genres.html" data-cap="library.genres" class="p-subnav-link">Genres</a>
+            <a href="/static/tags.html" data-cap="library.genres" class="p-subnav-link active">Tags</a>
+            <a href="/static/adult.html" data-cap="library.adult.manage" style="display:none" class="p-subnav-link krevon-master-only">Adult</a>
+        </nav>
+        <div class="p-page-title">
+            <div>
+                <h1>Tags</h1>
+                <p class="desc">Drag content from the right panel onto a tag's rules to build pools.</p>
+            </div>
+        </div>
+
+        <div class="tags-banner">
+            <strong>Genres are managed on their own page.</strong> The
+            <a href="/static/genres.html">Genres page</a> is the right place to author show-genre
+            assignments — that workflow stays unchanged.
+        </div>
+
+        <div class="tags-toolbar">
+            <input type="text" id="search" class="search" placeholder="search tags…">
+            <label>Scope:</label>
+            <select id="scope">
+                <option value="">(any)</option>
+                <option value="global">Global</option>
+            </select>
+            <label>Type:</label>
+            <select id="type-filter">
+                <option value="custom" selected>Custom</option>
+                <option value="system">Auto-generated</option>
+                <option value="">All</option>
+            </select>
+            <button id="btn-new" class="p-btn p-btn-primary">+ New tag</button>
+        </div>
+
+        <div class="tags-grid">
+            <!-- Left: tag list -->
+            <div class="tags-list-pane">
+                <div id="tags-list">
+                    <div class="tags-empty">loading…</div>
+                </div>
+            </div>
+
+            <!-- Center: tag detail + rules + search fallback -->
+            <div class="tags-detail-pane" id="detail-pane">
+                <div class="tags-empty">Select a tag on the left, or click <em>+ New tag</em> to create one.</div>
+            </div>
+
+            <!-- Right: browseable tree -->
+            <div class="tags-browser-pane" id="browser-pane">
+                <h3>Library browser</h3>
+                <div class="browser-toolbar">
+                    <input type="text" id="browser-filter" placeholder="filter…" autocomplete="off">
+                </div>
+                <div id="browser-crumb" class="browser-crumb"></div>
+                <div id="browser-list" class="browser-list">
+                    <div class="browser-loading">loading…</div>
+                </div>
+                <div class="browser-help">
+                    Drag a folder, item, or tag onto the rules section to add it.
+                    Cmd/Ctrl-click to multi-select; Shift-click for a range.
+                    Double-click a folder to drill in.
+                </div>
+            </div>
+        </div>
+
+        <div id="toast-host"></div>
+    `;
+
+    if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+        document.body.innerHTML = await window.krevonCommon.createPageLayout(
+            "Tags", content
+        );
+    } else {
+        document.body.innerHTML = content;
+    }
+
+    // ---------------------------------------------------------------
+    // State
+    // ---------------------------------------------------------------
+    let allTags = [];
+    let stations = [];
+    // Phase 6a §11 — Set of tag UUIDs wired up as fallbacks (global
+    // or per-station). Populated by loadFallbackWiring(); used by
+    // renderList() to badge fallback-wired tags.
+    let fallbackTagIds = new Set();
+    // Map: tag UUID → list of human-readable badges
+    // ("global", "Crime TV", ...). Used for badge tooltips so the
+    // operator knows WHO is using a tag as a fallback.
+    let fallbackTagSources = new Map();
+    let selectedTagId = null;
+    const folderCache = new Map();
+    const showCache   = new Map();
+    const tagCache    = new Map();
+    const entryCache  = new Map();
+
+    // Browser state
+    let browserMode = "root";    // "root" | "folder-items" | "tags-list"
+    let browserCurrent = null;   // active folder { id, label } in folder-items mode
+    let browserAllRows = [];
+    const browserSelected = new Set(); // ids currently multi-selected
+    let browserAnchor = null;    // last-clicked id for shift-range select
+
+    // ---------------------------------------------------------------
+    // API helpers
+    // ---------------------------------------------------------------
+    async function fetchJSON(url, opts) {
+        const r = await fetch(url, { credentials: "include", ...opts });
+        const txt = await r.text();
+        let body;
+        try { body = txt ? JSON.parse(txt) : null; } catch { body = txt; }
+        if (!r.ok) {
+            const err = new Error(`${url} → ${r.status}`);
+            err.status = r.status;
+            err.body = body;
+            throw err;
+        }
+        return body;
+    }
+    function postJSON(url, payload) {
+        return fetchJSON(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    }
+    function putJSON(url, payload) {
+        return fetchJSON(url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    }
+    function delJSON(url) { return fetchJSON(url, { method: "DELETE" }); }
+
+    // ---------------------------------------------------------------
+    // Toast
+    // ---------------------------------------------------------------
+    // Delegates to the portal-wide persistent toast in common.js.
+    // Banners stay until the user X's them or navigates — no auto-hide.
+    function toast(msg, opts = {}) {
+        return window.krevonToast(msg, opts);
+    }
+
+    // ---------------------------------------------------------------
+    // Caches
+    // ---------------------------------------------------------------
+    async function refreshCaches() {
+        try {
+            const f = await fetchJSON("/library/phase1/folders");
+            folderCache.clear();
+            for (const x of (f.folders || [])) folderCache.set(x.id, x);
+        } catch {}
+        try {
+            const s = await fetchJSON("/library/phase1/shows");
+            showCache.clear();
+            for (const x of (s.shows || [])) showCache.set(x.id, x);
+        } catch {}
+        try {
+            const t = await fetchJSON("/tags");
+            tagCache.clear();
+            for (const x of (t.tags || [])) tagCache.set(x.id, x);
+        } catch {}
+    }
+
+    async function loadStations() {
+        try {
+            const data = await fetchJSON("/stations");
+            // GET /stations answers {count, stations: [...]}; each entry
+            // is a station_conf wrapper or the conf itself.
+            const list = Array.isArray(data) ? data : ((data && data.stations) || []);
+            stations = list.map(s => (s.station_conf || s).network_name).filter(Boolean);
+        } catch { stations = []; }
+        const scopeSel = document.getElementById("scope");
+        for (const s of stations) {
+            const opt = document.createElement("option");
+            opt.value = s; opt.textContent = s;
+            scopeSel.appendChild(opt);
+        }
+    }
+
+    // Phase 6a §11 LOCKED 2026-05-10 — figure out which tags are
+    // wired as fallback content tags. Two sources:
+    //   * main_config.fallback_tag_id  (global default)
+    //   * each station_conf.fallback_tag_id  (per-station override)
+    // Tags appearing in either get a 'fallback' badge in the list
+    // pane so operators can see at a glance which tags drive the
+    // fallback fill behavior.
+    async function loadFallbackWiring() {
+        fallbackTagIds = new Set();
+        fallbackTagSources = new Map();
+        const addSource = (uuid, label) => {
+            if (!uuid) return;
+            fallbackTagIds.add(uuid);
+            const arr = fallbackTagSources.get(uuid) || [];
+            arr.push(label);
+            fallbackTagSources.set(uuid, arr);
+        };
+        // Global default.
+        try {
+            const r = await fetchJSON("/system/scheduling");
+            const fb = r && r.scheduling && r.scheduling.fallback_tag_id;
+            if (fb) addSource(fb, "global default");
+        } catch (e) {
+            // Endpoint may not exist on older servers; treat as none.
+        }
+        // Per-station overrides. /stations returns the full station
+        // configs; each station_conf may have fallback_tag_id.
+        try {
+            const data = await fetchJSON("/stations");
+            const arr = (data && data.stations) || data || [];
+            for (const row of arr) {
+                const sc = (row && row.station_conf) || row;
+                if (!sc) continue;
+                const fb = sc.fallback_tag_id;
+                if (fb) {
+                    addSource(fb, sc.network_name || sc.name || "?");
+                }
+            }
+        } catch (e) {
+            // Defensive: leave the map empty if /stations fails.
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Tag list (left pane)
+    // ---------------------------------------------------------------
+    async function loadTags() {
+        const search = document.getElementById("search").value.trim();
+        const scope = document.getElementById("scope").value;
+        const typeFilter = document.getElementById("type-filter").value;
+        const qs = new URLSearchParams();
+        if (search) qs.set("search", search);
+        if (scope) qs.set("scope", scope);
+        // Tags page hides genre tags entirely — they're managed on
+        // the Genres page (2026-05-09).
+        qs.set("is_genre", "false");
+        // Type filter:
+        //   "custom"  → user-authored only (is_system=false). DEFAULT.
+        //   "system"  → auto-generated only (is_system=true).
+        //   ""        → no is_system filter — show all.
+        // The system tags are useful as composition targets via the
+        // library browser drag-and-drop, but they'd otherwise drown
+        // out the custom-tag list (after Phase 3b ~99 system tags
+        // exist for every show derived_tag).
+        if (typeFilter === "system") qs.set("is_system", "true");
+        else if (typeFilter === "custom") qs.set("is_system", "false");
+        try {
+            const data = await fetchJSON("/tags?" + qs.toString());
+            allTags = data.tags || [];
+            renderList();
+        } catch (e) {
+            document.getElementById("tags-list").innerHTML =
+                `<div class="tags-empty">load failed: ${e.message}</div>`;
+        }
+    }
+
+    function renderList() {
+        const host = document.getElementById("tags-list");
+        if (!allTags.length) {
+            const tf = document.getElementById("type-filter").value;
+            const search = document.getElementById("search").value.trim();
+            let msg;
+            if (tf === "custom" && !search) {
+                msg = "No custom tags yet. Click + New tag to create one. "
+                    + "(Auto-generated tags from your library exist; "
+                    + "switch the Type filter to view them.)";
+            } else {
+                msg = "no tags match — adjust filters or create one with + New tag.";
+            }
+            host.innerHTML = `<div class="tags-empty">${msg}</div>`;
+            return;
+        }
+        host.innerHTML = allTags.map(t => {
+            const swatch = t.color
+                ? `style="background:${escapeAttr(t.color)};"`
+                : 'style="background:#888;"';
+            const badges = [];
+            // Genre badge removed — genre tags don't show on this page
+            // (they're managed on the legacy Genres page).
+            if (t.is_system) badges.push('<span class="tag-badge system">auto-gen</span>');
+            if (t.station_name)
+                badges.push(`<span class="tag-badge scoped">${escapeHtml(t.station_name)}</span>`);
+            // Phase 6a §11 — fallback-wired tag indicator. Tooltip
+            // lists every consumer (global + per-station names) so
+            // the operator sees at a glance who depends on this tag.
+            if (fallbackTagIds.has(t.id)) {
+                const sources = (fallbackTagSources.get(t.id) || []).join(", ");
+                const tip = sources
+                    ? `Wired as fallback content for: ${sources}`
+                    : "Wired as fallback content";
+                badges.push(
+                    `<span class="tag-badge fallback" title="${escapeAttr(tip)}">⛓ fallback</span>`
+                );
+            }
+            const sel = (t.id === selectedTagId) ? " selected" : "";
+            return `
+                <div class="tag-row${sel}" data-id="${escapeAttr(t.id)}">
+                    <div class="tag-swatch" ${swatch}></div>
+                    <div class="name">${escapeHtml(t.name)}</div>
+                    <div class="badges">${badges.join("")}</div>
+                </div>
+            `;
+        }).join("");
+        host.querySelectorAll(".tag-row").forEach(row => {
+            row.addEventListener("click", () => {
+                selectedTagId = row.dataset.id;
+                renderList();
+                loadDetail(selectedTagId);
+            });
+        });
+    }
+
+    // ---------------------------------------------------------------
+    // Detail (center pane)
+    // ---------------------------------------------------------------
+    function renderEmptyDetail() {
+        document.getElementById("detail-pane").innerHTML =
+            '<div class="tags-empty">Select a tag on the left, or click + New tag to create one.</div>';
+    }
+
+    function renderCreateForm() {
+        const stationOpts = ['<option value="">(global)</option>']
+            .concat(stations.map(s => `<option value="${escapeAttr(s)}">${escapeHtml(s)}</option>`))
+            .join("");
+        document.getElementById("detail-pane").innerHTML = `
+            <h2>New tag</h2>
+            <div class="field-row">
+                <label>Name</label>
+                <input type="text" id="new-name" placeholder="e.g. Friday Night Movie">
+            </div>
+            <div class="field-row">
+                <label>Description</label>
+                <textarea id="new-description" rows="2"></textarea>
+            </div>
+            <div class="field-row">
+                <label>Color</label>
+                <input type="color" id="new-color" value="#888888">
+            </div>
+            <div class="field-row">
+                <label>Scope</label>
+                <select id="new-scope">${stationOpts}</select>
+            </div>
+            <div class="actions">
+                <button id="btn-create" class="p-btn p-btn-primary">Create</button>
+                <button id="btn-cancel" class="p-btn p-btn-outline">Cancel</button>
+            </div>
+        `;
+        document.getElementById("btn-cancel").onclick = () => renderEmptyDetail();
+        document.getElementById("btn-create").onclick = createTag;
+    }
+
+    async function createTag() {
+        const name = document.getElementById("new-name").value.trim();
+        if (!name) { toast("name is required", { error: true }); return; }
+        const payload = {
+            name,
+            description: document.getElementById("new-description").value.trim() || null,
+            color: document.getElementById("new-color").value || null,
+            station_name: document.getElementById("new-scope").value || null,
+            // Genres are managed on the legacy Genres page; new tags
+            // created here are always non-genre.
+            is_genre: false,
+        };
+        try {
+            const t = await postJSON("/tags", payload);
+            toast(`created tag ${t.name}`);
+            selectedTagId = t.id;
+            await refreshCaches();
+            await loadTags(); loadDetail(selectedTagId);
+        } catch (e) {
+            const msg = (e.body && e.body.detail && e.body.detail.message) || e.message;
+            toast("create failed: " + msg, { error: true });
+        }
+    }
+
+    async function loadDetail(tagId) {
+        try {
+            const t = await fetchJSON(`/tags/${encodeURIComponent(tagId)}`);
+            renderDetail(t);
+        } catch (e) {
+            document.getElementById("detail-pane").innerHTML =
+                `<div class="tags-empty">load failed: ${e.message}</div>`;
+        }
+    }
+
+    function renderRuleDisplay(rule) {
+        const rt = rule.rule_type;
+        const rv = rule.ref_value || "";
+        let name = null, kind = null;
+        if (rt === "folder_ref") {
+            const f = folderCache.get(rv);
+            name = f ? (f.derived_tag || f.current_path) : null;
+            kind = "folder";
+        } else if (rt === "show_ref") {
+            const s = showCache.get(rv);
+            name = s ? s.display_show_title : null;
+            kind = "show";
+        } else if (rt === "tag_ref") {
+            const t = tagCache.get(rv);
+            name = t ? t.name : null;
+            kind = "tag";
+        } else if (rt === "static_item") {
+            const cached = entryCache.get(rv);
+            // Use only the title; if the row has no title (rare —
+            // every library_entries row should), show the rule as
+            // unresolved rather than leaking the filename.
+            name = cached ? cached.title : null;
+            kind = "entry";
+        }
+        const invalid = !name;
+        const display = name || `(unresolved ${kind || ''})`;
+        // UUID prefix dropped 2026-05-09 — noise. Title alone.
+        return `
+            <div class="rule-display${invalid ? " invalid" : ""}">
+                <div class="name">${escapeHtml(display)}</div>
+            </div>
+        `;
+    }
+
+    function ruleTypeLabel(rt) {
+        return {
+            folder_ref: "Folder",
+            show_ref: "TV Show",
+            static_item: "Item",
+            tag_ref: "Tag",
+        }[rt] || rt;
+    }
+
+    function renderDetail(tag) {
+        const stationOpts = ['<option value="">(global)</option>']
+            .concat(stations.map(s =>
+                `<option value="${escapeAttr(s)}"${s===tag.station_name?' selected':''}>${escapeHtml(s)}</option>`
+            )).join("");
+
+        const ruleRows = (tag.rules || []).map(r => `
+            <div class="rule-row"
+                 data-rule-id="${escapeAttr(r.id)}"
+                 data-rule-type="${escapeAttr(r.rule_type)}"
+                 data-ref-value="${escapeAttr(r.ref_value)}">
+                <div class="rule-type">${escapeHtml(ruleTypeLabel(r.rule_type))}</div>
+                ${renderRuleDisplay(r)}
+                <button class="p-btn p-btn-outline btn-remove-rule">remove</button>
+            </div>
+        `).join("");
+
+        const rulesContent = (tag.rules || []).length
+            ? ruleRows
+            : '<div class="rules-dropzone-hint">Drag a folder, item, or tag here from the right panel to add a rule.</div>';
+
+        document.getElementById("detail-pane").innerHTML = `
+            <h2>
+                <span class="tag-swatch" style="display:inline-block; vertical-align:middle; background:${escapeAttr(tag.color || '#888')};"></span>
+                ${escapeHtml(tag.name)}
+                ${tag.is_system ? '<span class="tag-badge system" style="vertical-align:middle;">auto-generated</span>' : ''}
+                <span id="dirty-marker" class="dirty-marker" style="display:none;">(unsaved changes)</span>
+            </h2>
+            <div class="field-row">
+                <label>Name</label>
+                <input type="text" id="edit-name" value="${escapeAttr(tag.name)}">
+            </div>
+            <div class="field-row">
+                <label>Description</label>
+                <textarea id="edit-description" rows="2">${escapeHtml(tag.description || "")}</textarea>
+            </div>
+            <div class="field-row">
+                <label>Color</label>
+                <input type="color" id="edit-color" value="${escapeAttr(tag.color || '#888888')}">
+            </div>
+            <div class="field-row">
+                <label>Scope</label>
+                <select id="edit-scope">${stationOpts}</select>
+            </div>
+            <div class="actions">
+                <button id="btn-save" class="p-btn p-btn-primary">Save changes</button>
+                <button id="btn-delete" class="p-btn p-btn-danger">Delete tag</button>
+            </div>
+
+            <div class="rules-section">
+                <h3>Membership rules <span style="color: var(--p-text-muted); font-weight: 400;">(<span id="total-count">…</span> items expanded)</span></h3>
+                <div id="rules-dropzone" class="rules-dropzone">
+                    ${rulesContent}
+                </div>
+            </div>
+
+            <div class="preview-section">
+                <h3>Resolved content (top items)</h3>
+                <div id="preview-list" class="preview-list">
+                    <div class="preview-empty">resolving…</div>
+                </div>
+            </div>
+
+            <div class="search-fallback">
+                <h3>Search shortcut</h3>
+                <div class="search-fallback-row">
+                    <input type="text" id="fallback-search" placeholder="search folders / items / tags by name…">
+                </div>
+                <div id="fallback-results" class="search-fallback-results" style="display:none;"></div>
+            </div>
+        `;
+        document.getElementById("btn-save").onclick = () => saveTag(tag);
+        document.getElementById("btn-delete").onclick = () => deleteTag(tag);
+        document.querySelectorAll(".btn-remove-rule").forEach(btn => {
+            btn.onclick = () => {
+                const ruleId = btn.closest(".rule-row").dataset.ruleId;
+                removeRule(tag.id, ruleId);
+            };
+        });
+
+        wireDirtyTracking();
+        wireRulesDropzone(tag);
+        wireSearchFallback(tag);
+        loadExpandedContent(tag.id);
+    }
+
+    function wireDirtyTracking() {
+        const fields = ["edit-name", "edit-description", "edit-color", "edit-scope"];
+        const initial = {};
+        fields.forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            initial[id] = el.type === "checkbox" ? el.checked : el.value;
+        });
+        const marker = document.getElementById("dirty-marker");
+        function check() {
+            let dirty = false;
+            for (const id of fields) {
+                const el = document.getElementById(id);
+                if (!el) continue;
+                const v = el.type === "checkbox" ? el.checked : el.value;
+                if (v !== initial[id]) { dirty = true; break; }
+            }
+            if (marker) marker.style.display = dirty ? "" : "none";
+            const row = document.querySelector(`.tag-row[data-id="${selectedTagId}"]`);
+            if (row) row.classList.toggle("dirty", dirty);
+        }
+        fields.forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener("input", check);
+            el.addEventListener("change", check);
+        });
+    }
+
+    // ---------------------------------------------------------------
+    // Drop zone — accepts payloads dragged from the right panel.
+    // Payload shape: array of { kind, id, label }
+    // kind ∈ { "folder", "item", "tag", "virtual-tags", "virtual-genres" }
+    // The kind maps to rule_type:
+    //   folder         → folder_ref
+    //   item           → static_item
+    //   tag            → tag_ref      (covers both Tags + Genres drills)
+    //   virtual-tags   → ignored (header, drag-prevented at source)
+    //   virtual-genres → ignored (header, drag-prevented at source)
+    // ---------------------------------------------------------------
+    function wireRulesDropzone(tag) {
+        const zone = document.getElementById("rules-dropzone");
+        if (!zone) return;
+        zone.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            zone.classList.add("drag-over");
+        });
+        zone.addEventListener("dragleave", () => zone.classList.remove("drag-over"));
+        zone.addEventListener("drop", async (e) => {
+            e.preventDefault();
+            zone.classList.remove("drag-over");
+            const raw = e.dataTransfer.getData("application/json");
+            if (!raw) return;
+            let payload;
+            try { payload = JSON.parse(raw); } catch { return; }
+            if (!Array.isArray(payload) || !payload.length) return;
+            await addRulesFromDrop(tag.id, payload);
+        });
+    }
+
+    async function addRulesFromDrop(tagId, items) {
+        const kindToRuleType = {
+            folder: "folder_ref",
+            item: "static_item",
+            tag: "tag_ref",
+        };
+        let added = 0, dupes = 0;
+        let cycleErr = null;
+        let lastErr = null;
+        for (const it of items) {
+            const rt = kindToRuleType[it.kind];
+            if (!rt) continue;
+            try {
+                await postJSON(`/tags/${encodeURIComponent(tagId)}/rules`,
+                                { rule_type: rt, ref_value: it.id });
+                added++;
+            } catch (e) {
+                if (e.status === 409 && e.body && e.body.detail && e.body.detail.cycle_path) {
+                    cycleErr = e.body.detail.cycle_path;
+                    break;
+                }
+                lastErr = e;
+            }
+        }
+        if (added > 0) {
+            await refreshCaches();
+            loadDetail(tagId);
+            toast(added === 1 ? "rule added" : `${added} rules added`);
+        }
+        if (cycleErr) {
+            toast("cycle detected", {
+                error: true, detail: cycleErr.join(" → "), duration: 10000,
+            });
+        } else if (lastErr) {
+            toast("some rules failed: " + lastErr.message, { error: true });
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Search fallback — single search box; results draggable + click-to-add.
+    // ---------------------------------------------------------------
+    function wireSearchFallback(tag) {
+        const input = document.getElementById("fallback-search");
+        const host = document.getElementById("fallback-results");
+        if (!input || !host) return;
+        let timer;
+        input.addEventListener("input", () => {
+            clearTimeout(timer);
+            const q = input.value.trim();
+            if (q.length < 1) { host.style.display = "none"; host.innerHTML = ""; return; }
+            timer = setTimeout(() => doSearch(q), 220);
+        });
+
+        async function doSearch(q) {
+            const results = [];
+            try {
+                const f = await fetchJSON("/library/phase1/folders?search=" + encodeURIComponent(q));
+                for (const x of (f.folders || []).slice(0, 6)) {
+                    results.push({
+                        kind: "folder",
+                        id: x.id,
+                        primary: x.derived_tag || x.current_path,
+                        subtitle: x.current_path,
+                        meta: `${x.entry_count} items`,
+                    });
+                }
+            } catch {}
+            try {
+                const t = await fetchJSON("/tags?search=" + encodeURIComponent(q));
+                for (const x of (t.tags || []).filter(t => t.id !== tag.id).slice(0, 6)) {
+                    results.push({
+                        kind: "tag",
+                        id: x.id,
+                        primary: x.name,
+                        subtitle: x.description || "",
+                        meta: x.is_genre ? "genre" : "tag",
+                    });
+                }
+            } catch {}
+            try {
+                const e = await fetchJSON("/library/search?query=" + encodeURIComponent(q) + "&limit=10");
+                for (const x of (e.entries || []).slice(0, 10)) {
+                    // Build a clean subtitle: TV items show S01E07,
+                    // movies/commercials/etc. show nothing extra
+                    // (filename was noise, 2026-05-09).
+                    let sub = "";
+                    if (x.season_number != null && x.episode_number != null) {
+                        const sn = String(x.season_number).padStart(2, "0");
+                        const en = String(x.episode_number).padStart(2, "0");
+                        const show = x.show_title || x.derived_tag || "";
+                        sub = `S${sn}E${en}${show ? " — " + show : ""}`;
+                    }
+                    results.push({
+                        kind: "item",
+                        id: x.uuid || ("id:" + x.id),
+                        primary: x.title || "(no title)",
+                        subtitle: sub,
+                        meta: x.category || "",
+                    });
+                }
+            } catch {}
+
+            if (!results.length) {
+                host.innerHTML = '<div class="browser-empty">no matches</div>';
+                host.style.display = "";
+                return;
+            }
+            host.innerHTML = results.map(r => `
+                <div class="browser-row is-${r.kind}"
+                     draggable="true"
+                     data-kind="${escapeAttr(r.kind)}"
+                     data-id="${escapeAttr(r.id)}"
+                     data-label="${escapeAttr(r.primary)}">
+                    <div class="icon"></div>
+                    <div class="primary">
+                        <div class="title">${escapeHtml(r.primary)}</div>
+                    </div>
+                    <div class="meta">${escapeHtml(r.meta || "")}</div>
+                    <button class="p-btn p-btn-outline add-btn">+ Add</button>
+                </div>
+            `).join("");
+            host.style.display = "";
+            host.querySelectorAll(".browser-row").forEach(row => {
+                attachDragHandlersSingle(row);
+                const addBtn = row.querySelector(".add-btn");
+                if (addBtn) {
+                    addBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        addRulesFromDrop(tag.id, [{
+                            kind: row.dataset.kind, id: row.dataset.id, label: row.dataset.label,
+                        }]);
+                    };
+                }
+            });
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Resolved content preview + total count
+    // ---------------------------------------------------------------
+    async function loadExpandedContent(tagId) {
+        const totalEl = document.getElementById("total-count");
+        const previewEl = document.getElementById("preview-list");
+        try {
+            const r = await fetchJSON(`/tags/${encodeURIComponent(tagId)}/expanded-content?limit=2000`);
+            if (totalEl) totalEl.textContent = r.total ?? "?";
+            for (const e of (r.items || [])) {
+                if (e.uuid) entryCache.set(e.uuid, e);
+            }
+            // Refresh static_item rule rows now that titles are cached.
+            document.querySelectorAll(".rule-row").forEach(row => {
+                if (row.dataset.ruleType !== "static_item") return;
+                const display = row.querySelector(".rule-display");
+                if (!display) return;
+                const wrapper = document.createElement("div");
+                wrapper.innerHTML = renderRuleDisplay({
+                    rule_type: row.dataset.ruleType,
+                    ref_value: row.dataset.refValue,
+                });
+                const fresh = wrapper.firstElementChild;
+                if (fresh) display.replaceWith(fresh);
+            });
+            if (!previewEl) return;
+            const items = r.items || [];
+            if (!items.length) {
+                previewEl.innerHTML =
+                    '<div class="preview-empty">No content resolves yet. Drag a folder or item from the right.</div>';
+                return;
+            }
+            const cap = 30;
+            const top = items.slice(0, cap);
+            previewEl.innerHTML = top.map(e => {
+                const title = e.title || "(no title)";
+                const meta = [e.category, e.derived_tag].filter(Boolean).join(" / ");
+                return `<div class="item">
+                    <span class="title">${escapeHtml(title)}</span>
+                    ${meta ? `<span class="meta">${escapeHtml(meta)}</span>` : ""}
+                </div>`;
+            }).join("") + (
+                items.length > cap
+                    ? `<div class="item meta">…and ${items.length - cap} more</div>`
+                    : ""
+            );
+        } catch (e) {
+            if (totalEl) totalEl.textContent = "?";
+            if (previewEl) previewEl.innerHTML =
+                `<div class="preview-empty">load failed: ${escapeHtml(e.message)}</div>`;
+        }
+    }
+
+    async function saveTag(tag) {
+        const payload = {
+            name: document.getElementById("edit-name").value.trim() || tag.name,
+            description: document.getElementById("edit-description").value.trim(),
+            color: document.getElementById("edit-color").value,
+            station_name: document.getElementById("edit-scope").value || null,
+            // is_genre intentionally NOT submitted — the Tags page no
+            // longer surfaces this field (Genres page handles genres).
+            // Existing is_genre flag (if any) is preserved by omission.
+        };
+        try {
+            await putJSON(`/tags/${encodeURIComponent(tag.id)}`, payload);
+            toast("saved");
+            await refreshCaches();
+            await loadTags(); loadDetail(tag.id);
+        } catch (e) {
+            const msg = (e.body && e.body.detail && e.body.detail.message) || e.message;
+            toast("save failed: " + msg, { error: true });
+        }
+    }
+
+    async function deleteTag(tag) {
+        if (!confirm(`Delete tag "${tag.name}"? Membership rules cascade away.`)) return;
+        try {
+            await delJSON(`/tags/${encodeURIComponent(tag.id)}`);
+            toast(`deleted ${tag.name}`);
+            selectedTagId = null;
+            await refreshCaches();
+            await loadTags(); renderEmptyDetail();
+        } catch (e) {
+            if (e.status === 409 && e.body && e.body.detail && e.body.detail.references) {
+                const refs = e.body.detail.references;
+                const lines = [];
+                for (const [kind, list] of Object.entries(refs)) {
+                    if (Array.isArray(list) && list.length) {
+                        lines.push(`${kind} (${list.length}):`);
+                        for (const r of list) {
+                            lines.push("  • " + (r.tag_name || JSON.stringify(r)));
+                        }
+                    }
+                }
+                toast("can't delete — tag is in use", {
+                    error: true, detail: lines.join("\n"), duration: 10000,
+                });
+            } else {
+                toast("delete failed: " + e.message, { error: true });
+            }
+        }
+    }
+
+    async function removeRule(tagId, ruleId) {
+        try {
+            await delJSON(`/tags/${encodeURIComponent(tagId)}/rules/${encodeURIComponent(ruleId)}`);
+            toast("rule removed");
+            loadDetail(tagId);
+        } catch (e) {
+            toast("remove rule failed: " + e.message, { error: true });
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // RIGHT PANE BROWSER — tree-like, with drag-drop + multi-select
+    // ---------------------------------------------------------------
+    // Cached on every loadBrowserRoot() call so the drill helpers can
+    // compute parent/child relationships without a backend round-trip.
+    let allFolders = [];
+
+    function topLevelFolders(folders) {
+        // A "top-level" folder is one that is NOT a child of any other
+        // folder in the set. For Krevon's data this picks out the
+        // category roots (Movies, Commercials, TV Shows, Bumps, etc.)
+        // because show folders all live UNDER TV Shows / etc.
+        return folders.filter(f => !folders.some(other =>
+            other.id !== f.id &&
+            f.current_path.startsWith(other.current_path + "/")
+        ));
+    }
+
+    function directChildFolders(parentPath, folders) {
+        // Folders whose current_path is exactly one segment deeper than
+        // parentPath. Excludes grandchildren.
+        const prefix = parentPath.endsWith("/") ? parentPath : parentPath + "/";
+        return folders.filter(f => {
+            if (!f.current_path.startsWith(prefix)) return false;
+            const remainder = f.current_path.substring(prefix.length);
+            return remainder.length > 0 && !remainder.includes("/");
+        });
+    }
+
+    // Category roots that don't get composed into scheduler tags —
+    // they have their own management surfaces. Hiding them keeps the
+    // tag-browser focused on what's actually pickable for pools.
+    //   * Music — Music station picks per-album, not via tags
+    //   * Games — Game stations route via system + ROM picker
+    // Match is case-insensitive on derived_tag (which is what
+    // Phase 1.7 stamps on category-root folders, title-cased from
+    // the library_roots key).
+    const HIDDEN_BROWSER_CATEGORIES = ["music", "games"];
+
+    function isHiddenCategoryFolder(folder, allFolders) {
+        // Folder itself is the hidden category root → hide.
+        const dt = (folder.derived_tag || "").toLowerCase();
+        if (HIDDEN_BROWSER_CATEGORIES.includes(dt)) return true;
+        // Folder is a descendant of a hidden category root → hide.
+        for (const other of allFolders) {
+            const odt = (other.derived_tag || "").toLowerCase();
+            if (!HIDDEN_BROWSER_CATEGORIES.includes(odt)) continue;
+            if (folder.id === other.id) continue;
+            if (folder.current_path.startsWith(other.current_path + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    async function loadBrowserRoot() {
+        browserMode = "root";
+        browserCurrent = null;
+        browserSelected.clear();
+        browserAnchor = null;
+        document.getElementById("browser-crumb").innerHTML = "";
+        document.getElementById("browser-filter").value = "";
+        const listEl = document.getElementById("browser-list");
+        listEl.innerHTML = '<div class="browser-loading">loading…</div>';
+        try {
+            const r = await fetchJSON("/library/phase1/folders");
+            // Filter Music / Games subtrees BEFORE computing
+            // top-level so their children don't bubble up as roots
+            // when their parent is hidden.
+            const rawFolders = r.folders || [];
+            allFolders = rawFolders.filter(f =>
+                !isHiddenCategoryFolder(f, rawFolders));
+            const tops = topLevelFolders(allFolders);
+            // Sort category roots alphabetically by display name.
+            tops.sort((a, b) =>
+                (a.derived_tag || a.current_path).localeCompare(
+                    b.derived_tag || b.current_path));
+            browserAllRows = tops.map(f => {
+                const childCount = directChildFolders(f.current_path, allFolders).length;
+                const meta = childCount > 0
+                    ? `${childCount} folders, ${f.entry_count} items`
+                    : `${f.entry_count} items`;
+                return {
+                    kind: "folder",
+                    id: f.id,
+                    primary: f.derived_tag || f.current_path,
+                    subtitle: f.current_path,
+                    meta,
+                    drillable: true,
+                };
+            });
+            // Prepend the virtual Genres + Tags folders. Genres
+            // first so users see their authored groupings before
+            // the broader tag list. Both produce kind="tag" rows
+            // when drilled — a drop creates a tag_ref rule on the
+            // currently-selected custom tag.
+            browserAllRows.unshift({
+                kind: "virtual-tags",
+                id: "__tags_virtual__",
+                primary: "Tags",
+                subtitle: "custom + auto-generated tags",
+                meta: "",
+                drillable: true,
+            });
+            browserAllRows.unshift({
+                kind: "virtual-genres",
+                id: "__genres_virtual__",
+                primary: "Genres",
+                subtitle: "groupings authored on the Genres page",
+                meta: "",
+                drillable: true,
+            });
+            renderBrowser();
+        } catch (e) {
+            listEl.innerHTML = `<div class="browser-empty">load failed: ${escapeHtml(e.message)}</div>`;
+        }
+    }
+
+    async function drillIntoFolder(folderId, label) {
+        browserMode = "folder-items";
+        browserCurrent = { id: folderId, label };
+        browserSelected.clear();
+        browserAnchor = null;
+        document.getElementById("browser-filter").value = "";
+        renderCrumb(label);
+        const listEl = document.getElementById("browser-list");
+        listEl.innerHTML = '<div class="browser-loading">loading…</div>';
+        try {
+            // Find the folder object so we can compute children.
+            const folder = allFolders.find(f => f.id === folderId);
+            const children = folder
+                ? directChildFolders(folder.current_path, allFolders)
+                : [];
+            // Sort children alphabetically.
+            children.sort((a, b) =>
+                (a.derived_tag || a.current_path).localeCompare(
+                    b.derived_tag || b.current_path));
+
+            // Direct items (entries with folder_id = this folder).
+            // For category roots that have child folders (TV Shows),
+            // this comes back empty because entries live in the
+            // deeper subfolders. For Movies / Commercials / leaf
+            // show folders, this returns the actual items.
+            const r = await fetchJSON("/library/entries/by-folder/" + encodeURIComponent(folderId));
+            const items = (r.items || []).map(e => ({
+                kind: "item",
+                id: e.uuid || ("id:" + e.id),
+                // Title only — no realpath fallback. Since
+                // 2026-05-09: filename is technical noise.
+                primary: e.episode_title || e.title || "(no title)",
+                subtitle: formatItemSubtitle(e),
+                meta: e.category || "",
+                season: e.season_number,
+                drillable: false,
+            }));
+
+            // Merge: child folders FIRST, then items. Operators see
+            // the structure (folders to drill into) before the
+            // individual files.
+            const folderRows = children.map(f => ({
+                kind: "folder",
+                id: f.id,
+                primary: f.derived_tag || f.current_path,
+                subtitle: f.current_path,
+                meta: `${f.entry_count} items`,
+                drillable: true,
+            }));
+            browserAllRows = [...folderRows, ...items];
+            renderBrowser();
+        } catch (e) {
+            listEl.innerHTML = `<div class="browser-empty">load failed: ${escapeHtml(e.message)}</div>`;
+        }
+    }
+
+    async function drillIntoTags() {
+        browserMode = "tags-list";
+        browserCurrent = { id: "__tags_virtual__", label: "Tags" };
+        browserSelected.clear();
+        browserAnchor = null;
+        document.getElementById("browser-filter").value = "";
+        renderCrumb("Tags");
+        const listEl = document.getElementById("browser-list");
+        listEl.innerHTML = '<div class="browser-loading">loading tags…</div>';
+        try {
+            // Exclude is_genre tags here — they have their own
+            // virtual root ("Genres") so we don't list them twice.
+            const r = await fetchJSON("/tags?is_genre=false");
+            browserAllRows = (r.tags || [])
+                .filter(t => t.id !== selectedTagId) // can't drag onto self
+                .map(t => ({
+                    kind: "tag",
+                    id: t.id,
+                    primary: t.name,
+                    subtitle: t.description || "",
+                    meta: t.is_system ? "auto-gen" : "",
+                    drillable: false,
+                }));
+            renderBrowser();
+        } catch (e) {
+            listEl.innerHTML = `<div class="browser-empty">load failed: ${escapeHtml(e.message)}</div>`;
+        }
+    }
+
+    async function drillIntoGenres() {
+        // Genres = global_tags rows with is_genre=1. Authored on
+        // the Genres page; surfaced here as drag sources so a
+        // custom tag can pull in an entire genre's show pool via
+        // a single tag_ref rule.
+        browserMode = "tags-list";
+        browserCurrent = { id: "__genres_virtual__", label: "Genres" };
+        browserSelected.clear();
+        browserAnchor = null;
+        document.getElementById("browser-filter").value = "";
+        renderCrumb("Genres");
+        const listEl = document.getElementById("browser-list");
+        listEl.innerHTML = '<div class="browser-loading">loading genres…</div>';
+        try {
+            const r = await fetchJSON("/tags?is_genre=true");
+            browserAllRows = (r.tags || [])
+                .filter(t => t.id !== selectedTagId) // can't drag onto self
+                .map(t => ({
+                    kind: "tag",
+                    id: t.id,
+                    primary: t.name,
+                    subtitle: t.description || "",
+                    meta: "genre",
+                    drillable: false,
+                }));
+            if (!browserAllRows.length) {
+                listEl.innerHTML = '<div class="browser-empty">'
+                    + 'No genres yet. Author them on the Genres page; '
+                    + 'they appear here automatically.</div>';
+                return;
+            }
+            renderBrowser();
+        } catch (e) {
+            listEl.innerHTML = `<div class="browser-empty">load failed: ${escapeHtml(e.message)}</div>`;
+        }
+    }
+
+    function renderCrumb(currentLabel) {
+        const crumbEl = document.getElementById("browser-crumb");
+        if (!crumbEl) return;
+        if (browserMode === "root") {
+            crumbEl.innerHTML = "";
+        } else {
+            crumbEl.innerHTML = `
+                <button id="browser-back" class="p-btn p-btn-outline back-btn">← Back</button>
+                <span class="current">${escapeHtml(currentLabel)}</span>
+            `;
+            document.getElementById("browser-back").onclick = loadBrowserRoot;
+        }
+    }
+
+    function formatItemSubtitle(e) {
+        if (e.season_number != null && e.episode_number != null) {
+            const sn = String(e.season_number).padStart(2, "0");
+            const en = String(e.episode_number).padStart(2, "0");
+            const show = e.show_title || e.derived_tag || "";
+            return `S${sn}E${en}${show ? " — " + show : ""}`;
+        }
+        // Non-TV items: no subtitle. Since 2026-05-09: the title alone,
+        // no filename. Operators already
+        // know the category from the breadcrumb above, and showing the
+        // raw filename was technical noise.
+        return "";
+    }
+
+    function renderBrowser() {
+        const filter = document.getElementById("browser-filter").value.trim().toLowerCase();
+        const rows = filter
+            ? browserAllRows.filter(r =>
+                (r.primary || "").toLowerCase().includes(filter) ||
+                (r.subtitle || "").toLowerCase().includes(filter))
+            : browserAllRows;
+        const listEl = document.getElementById("browser-list");
+        if (!rows.length) {
+            listEl.innerHTML = '<div class="browser-empty">no matches</div>';
+            return;
+        }
+        const isItemsView = browserMode === "folder-items";
+        const isTv = isItemsView && rows.some(r => r.season != null);
+        let html = "";
+        if (isTv) {
+            let lastSeason = "_init_";
+            for (const r of rows) {
+                if (r.season !== lastSeason) {
+                    const label = (r.season != null)
+                        ? `Season ${String(r.season).padStart(2, "0")}`
+                        : "Other";
+                    html += `<div class="browser-section">${escapeHtml(label)}</div>`;
+                    lastSeason = r.season;
+                }
+                html += renderBrowserRow(r);
+            }
+        } else {
+            html = rows.map(renderBrowserRow).join("");
+        }
+        listEl.innerHTML = html;
+        // Wire row interactions
+        listEl.querySelectorAll(".browser-row").forEach(row => {
+            wireBrowserRow(row);
+        });
+    }
+
+    function renderBrowserRow(r) {
+        const isVirtual = r.kind === "virtual-tags"
+            || r.kind === "virtual-genres";
+        const isSelected = browserSelected.has(r.id);
+        // Virtual rows are draggable=false (you don't drag the
+        // "Tags" / "Genres" headers themselves — drill in first).
+        const draggable = !isVirtual;
+        // Subtitles dropped 2026-05-09 — they were noise.
+        // Title + meta column (entry/folder count, category) is enough.
+        return `
+            <div class="browser-row is-${r.kind}${r.drillable ? " drillable" : ""}${isSelected ? " selected" : ""}"
+                 ${draggable ? 'draggable="true"' : ""}
+                 data-kind="${escapeAttr(r.kind)}"
+                 data-id="${escapeAttr(r.id)}"
+                 data-label="${escapeAttr(r.primary)}">
+                <div class="icon"></div>
+                <div class="primary">
+                    <div class="title">${escapeHtml(r.primary)}</div>
+                </div>
+                <div class="meta">${escapeHtml(r.meta || "")}</div>
+            </div>
+        `;
+    }
+
+    function wireBrowserRow(row) {
+        const kind = row.dataset.kind;
+        const id = row.dataset.id;
+        const isVirtual = kind === "virtual-tags" || kind === "virtual-genres";
+        // Click → multi-select toggling (cmd/ctrl/shift)
+        row.addEventListener("click", (e) => {
+            if (isVirtual) return; // headers aren't selectable
+            if (e.shiftKey && browserAnchor) {
+                // Range select between anchor and this row
+                const visibleRows = Array.from(document.querySelectorAll(".browser-row[data-id]"))
+                    .filter(r => r.dataset.kind !== "virtual-tags"
+                              && r.dataset.kind !== "virtual-genres");
+                const ids = visibleRows.map(r => r.dataset.id);
+                const a = ids.indexOf(browserAnchor);
+                const b = ids.indexOf(id);
+                if (a >= 0 && b >= 0) {
+                    const lo = Math.min(a, b), hi = Math.max(a, b);
+                    browserSelected.clear();
+                    for (let i = lo; i <= hi; i++) browserSelected.add(ids[i]);
+                    visibleRows.forEach(r =>
+                        r.classList.toggle("selected", browserSelected.has(r.dataset.id)));
+                }
+            } else if (e.metaKey || e.ctrlKey) {
+                if (browserSelected.has(id)) browserSelected.delete(id);
+                else browserSelected.add(id);
+                browserAnchor = id;
+                row.classList.toggle("selected", browserSelected.has(id));
+            } else {
+                // Plain click — clear and select just this
+                document.querySelectorAll(".browser-row.selected").forEach(r => r.classList.remove("selected"));
+                browserSelected.clear();
+                browserSelected.add(id);
+                browserAnchor = id;
+                row.classList.add("selected");
+            }
+        });
+        // Double-click → drill in (folders + virtual Tags / Genres)
+        row.addEventListener("dblclick", (e) => {
+            e.preventDefault();
+            if (kind === "folder") drillIntoFolder(id, row.dataset.label);
+            else if (kind === "virtual-tags") drillIntoTags();
+            else if (kind === "virtual-genres") drillIntoGenres();
+        });
+        // Drag — if dragging a row that's in the selection, drag the
+        // whole selection. Otherwise drag just this row.
+        row.addEventListener("dragstart", (e) => {
+            if (isVirtual) { e.preventDefault(); return; }
+            let payload;
+            if (browserSelected.has(id) && browserSelected.size > 1) {
+                payload = Array.from(browserSelected).map(sid => {
+                    const el = document.querySelector(`.browser-row[data-id="${cssEsc(sid)}"]`);
+                    return el ? {
+                        kind: el.dataset.kind, id: el.dataset.id, label: el.dataset.label,
+                    } : null;
+                }).filter(Boolean);
+            } else {
+                payload = [{ kind, id, label: row.dataset.label }];
+            }
+            e.dataTransfer.effectAllowed = "copy";
+            e.dataTransfer.setData("application/json", JSON.stringify(payload));
+        });
+    }
+
+    // For drag handlers in the search-fallback (single-pick rows).
+    function attachDragHandlersSingle(row) {
+        row.addEventListener("dragstart", (e) => {
+            e.dataTransfer.effectAllowed = "copy";
+            e.dataTransfer.setData("application/json", JSON.stringify([{
+                kind: row.dataset.kind, id: row.dataset.id, label: row.dataset.label,
+            }]));
+        });
+    }
+
+    function cssEsc(s) {
+        // Minimal CSS attr-selector escape for IDs that might contain
+        // weird chars. Most UUIDs don't, but defensive.
+        return String(s).replace(/(["\\])/g, "\\$1");
+    }
+
+    // Filter input drives both list and items views
+    document.getElementById("browser-filter").addEventListener("input", () => {
+        renderBrowser();
+    });
+
+    // ---------------------------------------------------------------
+    // Toolbar
+    // ---------------------------------------------------------------
+    document.getElementById("btn-new").onclick = () => {
+        selectedTagId = null;
+        renderList();
+        renderCreateForm();
+    };
+    let searchTimer;
+    document.getElementById("search").addEventListener("input", () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(loadTags, 250);
+    });
+    document.getElementById("scope").addEventListener("change", loadTags);
+    document.getElementById("type-filter").addEventListener("change", loadTags);
+
+    // HTML escaping
+    function escapeHtml(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        }[c]));
+    }
+    function escapeAttr(s) { return escapeHtml(s); }
+
+    // Boot
+    await loadStations();
+    // Phase 6a §11 — figure out which tags are fallback-wired so
+    // renderList can badge them. Independent of loadStations but
+    // depends on /stations returning station_conf data, so kick it
+    // off after.
+    await loadFallbackWiring();
+    await refreshCaches();
+    await loadTags();
+    await loadBrowserRoot();
+});
+</script>
+</body>
+</html>

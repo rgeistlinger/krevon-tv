@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auto-Extend Schedules - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .config-card {
+            background: var(--p-surface);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            padding: 1.5em;
+            margin-bottom: 1.5em;
+        }
+        .config-card h2 {
+            margin-top: 0;
+            margin-bottom: 1em;
+        }
+        .config-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0.6em 0;
+            border-bottom: 1px solid var(--p-border);
+        }
+        .config-row:last-child {
+            border-bottom: none;
+        }
+        .config-label {
+            color: var(--p-text);
+            font-weight: 600;
+            min-width: 220px;
+        }
+        .config-help {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+            margin-top: 0.25em;
+        }
+        .config-control select,
+        .config-control input[type=number] {
+            background: var(--p-bg);
+            color: var(--p-text);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 0.35em 0.6em;
+            font-size: 1em;
+            min-width: 140px;
+        }
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 50px;
+            height: 26px;
+        }
+        .toggle-switch input { display: none; }
+        .toggle-slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: var(--p-border);
+            transition: .2s;
+            border-radius: 26px;
+        }
+        .toggle-slider:before {
+            position: absolute;
+            content: "";
+            height: 20px;
+            width: 20px;
+            left: 3px;
+            bottom: 3px;
+            background: var(--p-text);
+            transition: .2s;
+            border-radius: 50%;
+        }
+        .toggle-switch input:checked + .toggle-slider {
+            background: #3fb950;
+        }
+        .toggle-switch input:checked + .toggle-slider:before {
+            transform: translateX(24px);
+            background: #ffffff;
+        }
+        .save-row {
+            margin-top: 1em;
+            text-align: right;
+        }
+        .status-grid {
+            display: grid;
+            grid-template-columns: max-content 1fr;
+            gap: 0.4em 1em;
+            color: var(--p-text);
+            font-size: 0.92em;
+        }
+        .status-grid .label { color: var(--p-text-muted); }
+        .actions-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 0.5em;
+            font-size: 0.9em;
+        }
+        .actions-table th, .actions-table td {
+            padding: 0.4em 0.6em;
+            text-align: left;
+            border-bottom: 1px solid var(--p-border);
+        }
+        .actions-table th {
+            color: var(--p-text-muted);
+            font-weight: 600;
+        }
+        .status-ok { color: var(--p-success); }
+        .status-error { color: #ffa198; }
+    </style>
+</head>
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+        let currentConfig = null;
+
+        document.addEventListener('DOMContentLoaded', async function () {
+            window.krevonCommon.initTheme();
+
+            // Build the page body as a string and let createPageLayout
+            // wrap it with the shared nav. Original code called a
+            // non-existent generateNavHTML helper which silently threw
+            // and left the page stuck on "Loading...".
+            const content = `
+                <nav class="p-subnav" aria-label="Schedule sections">
+                    <a href="/static/lineup.html" class="p-subnav-link">Lineup</a>
+                    <a href="/static/schedule.html" class="p-subnav-link">Grid (legacy)</a>
+                    <a href="/static/programming.html" class="p-subnav-link">Overrides</a>
+                    <a href="/static/sequences.html" class="p-subnav-link">Sequences</a>
+                    <a href="/static/auto_extend.html" class="p-subnav-link active">Auto-Extend</a>
+                    <a href="/static/scheduling_audit.html" class="p-subnav-link">Audit</a>
+                </nav>
+                <div class="p-page-title">
+                    <div>
+                        <h1>Auto-Extend</h1>
+                        <p class="desc">Background schedule extension settings.</p>
+                    </div>
+                </div>
+
+<p style="color:var(--p-text-muted);">
+                    Automatically extend each station's schedule when it's about to run out, so TVs don't go silent.
+                    Runs in the background on the server.
+                </p>
+
+                <div id="banner" class="banner" style="display:none;"></div>
+
+                <div class="config-card">
+                    <h2>Configuration</h2>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Enabled</div>
+                            <div class="config-help">When off, schedules won't be auto-extended.</div>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="enabledToggle">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Extend when within</div>
+                            <div class="config-help">If a station's schedule ends within this many days, extend it.</div>
+                        </div>
+                        <div class="config-control">
+                            <input type="number" id="triggerWithinDays" min="1" max="90" step="1"> days
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Extend by</div>
+                            <div class="config-help">How much schedule to add each time the trigger fires.</div>
+                        </div>
+                        <div class="config-control">
+                            <select id="extendBy">
+                                <option value="day">1 day</option>
+                                <option value="week">1 week</option>
+                                <option value="month">1 month</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="config-row">
+                        <div>
+                            <div class="config-label">Check every</div>
+                            <div class="config-help">How often the agent checks. 60 minutes is a good default.</div>
+                        </div>
+                        <div class="config-control">
+                            <input type="number" id="checkIntervalMinutes" min="5" max="1440" step="5"> minutes
+                        </div>
+                    </div>
+                    <div class="save-row">
+                        <button id="ae-save-btn" class="p-btn p-btn-primary" onclick="saveConfig()">Save</button>
+                    </div>
+                </div>
+
+                <div class="config-card">
+                    <h2>Status</h2>
+                    <div id="statusBody">
+                        <div class="p-empty">Loading…</div>
+                    </div>
+                </div>
+            `;
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('Auto-Extend Schedules', content);
+
+            // Run loaders in parallel; each has its own try/catch.
+            loadConfig();
+            loadStatus();
+            // Refresh status every 30s so the "next check at" + last actions stay fresh
+            setInterval(loadStatus, 30000);
+        });
+
+        async function loadConfig() {
+            try {
+                const res = await fetch('/system/auto-extend/config');
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                currentConfig = await res.json();
+                renderConfig();
+            } catch (err) {
+                showBanner('Failed to load config: ' + err.message, 'error');
+            }
+        }
+
+        function renderConfig() {
+            document.getElementById('enabledToggle').checked = !!currentConfig.enabled;
+            document.getElementById('triggerWithinDays').value = currentConfig.trigger_within_days;
+            document.getElementById('extendBy').value = currentConfig.extend_by;
+            document.getElementById('checkIntervalMinutes').value = currentConfig.check_interval_minutes;
+        }
+
+        async function saveConfig() {
+            await window.krevonCommon.guardedSave('ae-save-btn', async () => {
+                const updates = {
+                    enabled: document.getElementById('enabledToggle').checked,
+                    trigger_within_days: parseInt(document.getElementById('triggerWithinDays').value, 10),
+                    extend_by: document.getElementById('extendBy').value,
+                    check_interval_minutes: parseInt(document.getElementById('checkIntervalMinutes').value, 10),
+                };
+                try {
+                    const res = await fetch('/system/auto-extend/config', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(updates),
+                    });
+                    const body = await res.json();
+                    if (!res.ok) {
+                        showBanner('Save failed: ' + (body.detail || res.statusText), 'error');
+                        return;
+                    }
+                    currentConfig = body;
+                    renderConfig();
+                    showBanner('Saved. Changes take effect on the agent\'s next tick.', 'success');
+                    // Refresh status so "current_config" updates
+                    setTimeout(loadStatus, 500);
+                } catch (err) {
+                    showBanner('Save failed: ' + err.message, 'error');
+                }
+            });
+        }
+
+        async function loadStatus() {
+            try {
+                const res = await fetch('/system/auto-extend/status');
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const status = await res.json();
+                renderStatus(status);
+            } catch (err) {
+                document.getElementById('statusBody').innerHTML =
+                    `<div class="empty">Failed to load status: ${err.message}</div>`;
+            }
+        }
+
+        function renderStatus(status) {
+            const body = document.getElementById('statusBody');
+            if (!status.running && status.note) {
+                body.innerHTML = `<div class="banner banner-info">${escapeHTML(status.note)}</div>`;
+                return;
+            }
+
+            const lastTick = status.last_tick_at || '—';
+            const nextCheck = status.next_check_at || '—';
+            const lastAction = status.last_action_at || 'never';
+
+            let actionsHTML = '';
+            const actions = status.last_actions || [];
+            if (!actions.length) {
+                actionsHTML = '<div class="empty">No extensions triggered yet.</div>';
+            } else {
+                actionsHTML = `
+                    <table class="actions-table">
+                        <thead>
+                            <tr>
+                                <th>When</th>
+                                <th>Station</th>
+                                <th>Previous end</th>
+                                <th>Extended to</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${actions.map(a => `
+                                <tr>
+                                    <td>${escapeHTML(a.at || '—')}</td>
+                                    <td>${escapeHTML(a.station || '—')}</td>
+                                    <td>${escapeHTML(a.previous_end || '—')}</td>
+                                    <td>${escapeHTML(a.extended_to || '—')}</td>
+                                    <td class="status-${a.status === 'ok' ? 'ok' : 'error'}">
+                                        ${escapeHTML(a.status || '—')}
+                                        ${a.error ? `<br><small>${escapeHTML(a.error)}</small>` : ''}
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+            }
+
+            body.innerHTML = `
+                <div class="status-grid">
+                    <span class="label">Last tick:</span><span>${escapeHTML(lastTick)}</span>
+                    <span class="label">Next check:</span><span>${escapeHTML(nextCheck)}</span>
+                    <span class="label">Last extension at:</span><span>${escapeHTML(lastAction)}</span>
+                </div>
+                <h3 style="margin-top:1.5em;">Recent extensions</h3>
+                ${actionsHTML}
+            `;
+        }
+
+        function escapeHTML(s) {
+            if (s === null || s === undefined) return '';
+            return String(s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+    </script>
+</body>
+</html>

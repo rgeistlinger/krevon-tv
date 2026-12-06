@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Logs - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .logs-controls {
+            display: flex;
+            gap: 0.6em;
+            flex-wrap: wrap;
+            align-items: center;
+            margin-bottom: 0.75em;
+        }
+        .logs-controls label {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+            margin-right: 0.2em;
+        }
+        .logs-controls select,
+        .logs-controls input[type="text"] {
+            background: var(--p-bg);
+            color: var(--p-text);
+            border: 1px solid var(--p-border);
+            padding: 0.4em 0.65em;
+            border-radius: 3px;
+            font-family: inherit;
+            font-size: 0.9em;
+        }
+        .logs-controls input[type="text"] {
+            min-width: 220px;
+        }
+        .logs-meta {
+            color: var(--p-text-muted);
+            font-size: 0.85em;
+            margin-bottom: 0.4em;
+        }
+        .logs-viewer {
+            background: var(--p-bg);
+            border: 1px solid var(--p-border);
+            border-radius: 4px;
+            padding: 0.75em 1em;
+            font-family: "SF Mono", Consolas, Menlo, monospace;
+            font-size: 0.85em;
+            line-height: 1.45;
+            white-space: pre-wrap;
+            overflow-x: auto;
+            max-height: 70vh;
+            overflow-y: auto;
+            min-height: 300px;
+        }
+        .logs-viewer .log-line {
+            display: block;
+            padding: 0 0.25em;
+            border-radius: 2px;
+        }
+        .logs-viewer .log-line.lvl-debug    { color: #6a737d; }
+        .logs-viewer .log-line.lvl-info     { color: var(--p-text); }
+        .logs-viewer .log-line.lvl-warning  { color: #ff9357; }
+        .logs-viewer .log-line.lvl-error    { color: #f85149; }
+        .logs-viewer .log-line.lvl-critical {
+            color: #ffffff;
+            background: rgba(248, 81, 73, 0.35);
+            font-weight: 600;
+        }
+        .logs-viewer .log-line.lvl-unknown  { color: var(--p-text-muted); }
+        .logs-viewer mark {
+            background: rgba(255, 147, 87, 0.45);
+            color: inherit;
+            border-radius: 2px;
+            padding: 0 2px;
+        }
+        .autorefresh-indicator {
+            display: inline-block;
+            width: 0.6em;
+            height: 0.6em;
+            border-radius: 50%;
+            background: var(--p-border);
+            margin-right: 0.3em;
+            vertical-align: middle;
+        }
+        .autorefresh-indicator.live {
+            background: #3fb950;
+            box-shadow: 0 0 5px #3fb950;
+        }
+        .logs-error-banner {
+            background: #2e1a1a;
+            border-left: 3px solid #f85149;
+            color: #ffa198;
+            padding: 0.6em 0.9em;
+            border-radius: 3px;
+            margin-bottom: 0.75em;
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+        // Current viewer state. Everything the poller needs lives here
+        // so we can just re-call fetchLogs() on a timer.
+        let viewerState = {
+            file: 'current',
+            lines: 500,
+            level: '',      // empty = all levels
+            search: '',
+            autoRefresh: 0, // ms interval; 0 = off
+            availableFiles: [],
+        };
+        let pollTimer = null;
+        let lastFetchOk = true;
+
+        document.addEventListener('DOMContentLoaded', async function () {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <nav class="p-subnav" aria-label="Server sections">
+            <a href="/static/clients.html" data-cap="system.clients" class="p-subnav-link">Health</a>
+            <a href="/static/users.html" class="p-subnav-link krevon-admin-only" style="display:none">Users</a>
+            <a href="/static/features.html" data-cap="system.features" class="p-subnav-link">Features</a>
+            <a href="/static/api_keys.html" data-cap="system.features" class="p-subnav-link">API Keys</a>
+            <a href="/static/backups.html" data-cap="system.backups" class="p-subnav-link">Backups</a>
+            <a href="/static/logs.html" data-cap="system.logs" class="p-subnav-link active">Logs</a>
+        </nav>
+        <div class="p-page-title">
+                    <div>
+                        <h1>Logs</h1>
+                        <p class="desc">Recent server and player-sync logs.</p>
+                    </div>
+                </div>
+<h1 style="margin-top:0;">Logs</h1>
+                <p style="color:var(--p-text-muted); margin-top:-0.5em;">
+                    The newest lines of the server's log (<code>runtime/krevon.log</code> on Docker; the Mac and Windows apps' own log, the one <b>Show Log</b> opens). Older logs are listed in the file picker when they exist.
+                </p>
+
+                <div class="logs-controls">
+                    <div>
+                        <label for="log-file-select">File:</label>
+                        <select id="log-file-select"></select>
+                    </div>
+                    <div>
+                        <label for="log-lines-select">Lines:</label>
+                        <select id="log-lines-select">
+                            <option value="100">100</option>
+                            <option value="500" selected>500</option>
+                            <option value="1000">1000</option>
+                            <option value="2500">2500</option>
+                            <option value="5000">5000</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="log-level-select">Min level:</label>
+                        <select id="log-level-select">
+                            <option value="">All</option>
+                            <option value="debug">Debug+</option>
+                            <option value="info">Info+</option>
+                            <option value="warning">Warning+</option>
+                            <option value="error">Error+</option>
+                            <option value="critical">Critical</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="log-search-input">Search:</label>
+                        <input type="text" id="log-search-input" placeholder="substring filter" spellcheck="false">
+                    </div>
+                    <div>
+                        <label for="log-refresh-select">Auto-refresh:</label>
+                        <select id="log-refresh-select">
+                            <option value="0" selected>Off</option>
+                            <option value="2000">2s</option>
+                            <option value="5000">5s</option>
+                            <option value="10000">10s</option>
+                        </select>
+                    </div>
+                    <button id="log-refresh-btn" class="p-btn p-btn-outline" type="button">Refresh now</button>
+                    <button id="log-download-btn" class="p-btn p-btn-outline" type="button">Download</button>
+                    <button id="log-bottom-btn" class="p-btn p-btn-outline" type="button">Jump to bottom</button>
+                </div>
+
+                <div class="logs-meta" id="logs-meta">
+                    <span id="logs-status-dot" class="autorefresh-indicator"></span>
+                    <span id="logs-status-text">Loading…</span>
+                </div>
+
+                <div id="logs-error-banner" class="logs-error-banner" style="display:none;"></div>
+
+                <div id="logs-viewer" class="logs-viewer">Loading…</div>
+            `;
+
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('', content);
+
+            // Wire controls
+            document.getElementById('log-file-select').addEventListener('change', onFileChange);
+            document.getElementById('log-lines-select').addEventListener('change', onLinesChange);
+            document.getElementById('log-level-select').addEventListener('change', onLevelChange);
+            document.getElementById('log-search-input').addEventListener('input', onSearchChange);
+            document.getElementById('log-refresh-select').addEventListener('change', onRefreshChange);
+            document.getElementById('log-refresh-btn').addEventListener('click', () => fetchLogs({scroll: true}));
+            document.getElementById('log-download-btn').addEventListener('click', downloadCurrentLog);
+            document.getElementById('log-bottom-btn').addEventListener('click', scrollToBottom);
+
+            await fetchLogs({scroll: true});
+        });
+
+        // ---------- Control handlers ----------
+
+        function onFileChange(e) {
+            viewerState.file = e.target.value;
+            fetchLogs({scroll: true});
+        }
+        function onLinesChange(e) {
+            viewerState.lines = parseInt(e.target.value, 10) || 500;
+            fetchLogs({scroll: true});
+        }
+        function onLevelChange(e) {
+            viewerState.level = e.target.value;
+            fetchLogs({scroll: true});
+        }
+
+        // Debounce the search input so we don't spam the backend on
+        // every keystroke. 250ms is enough to avoid per-character
+        // refetches without feeling laggy.
+        let searchDebounce = null;
+        function onSearchChange(e) {
+            viewerState.search = e.target.value;
+            if (searchDebounce) clearTimeout(searchDebounce);
+            searchDebounce = setTimeout(() => fetchLogs({scroll: true}), 250);
+        }
+
+        function onRefreshChange(e) {
+            viewerState.autoRefresh = parseInt(e.target.value, 10) || 0;
+            restartPollTimer();
+            updateStatusDot();
+        }
+
+        function restartPollTimer() {
+            if (pollTimer) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+            if (viewerState.autoRefresh > 0) {
+                pollTimer = setInterval(() => fetchLogs({scroll: 'if-at-bottom'}), viewerState.autoRefresh);
+            }
+        }
+
+        // ---------- Fetch + render ----------
+
+        async function fetchLogs(opts) {
+            opts = opts || {};
+            const viewerEl = document.getElementById('logs-viewer');
+            const wasAtBottom = isScrolledToBottom(viewerEl);
+
+            const params = new URLSearchParams();
+            if (viewerState.file && viewerState.file !== 'current') {
+                params.set('file', viewerState.file);
+            }
+            if (viewerState.lines) params.set('lines', String(viewerState.lines));
+            if (viewerState.level) params.set('level', viewerState.level);
+            if (viewerState.search) params.set('search', viewerState.search);
+
+            const url = 'system/logs' + (params.toString() ? '?' + params.toString() : '');
+
+            try {
+                const resp = await window.krevonApi.get(url);
+                lastFetchOk = true;
+                hideErrorBanner();
+                renderFilePicker(resp.available_files || [], resp.live_file || 'krevon.log');
+                renderLines(resp.lines || []);
+                updateMeta(resp);
+
+                // Scroll behavior: always scroll when a control
+                // changed (opts.scroll === true); on auto-refresh only
+                // scroll if the user was already pinned to the
+                // bottom, so we don't yank them back down if they've
+                // scrolled up to read history.
+                if (opts.scroll === true) {
+                    scrollToBottom();
+                } else if (opts.scroll === 'if-at-bottom' && wasAtBottom) {
+                    scrollToBottom();
+                }
+            } catch (err) {
+                lastFetchOk = false;
+                showErrorBanner('Failed to load logs: ' + (err.detail || err.message || String(err)));
+                // A first request that fails must not leave "Loading…"
+                // on screen as if it were still coming.
+                const viewerEl = document.getElementById('logs-viewer');
+                if (viewerEl && viewerEl.textContent === 'Loading…') {
+                    viewerEl.textContent = '(could not load the log — see the message above)';
+                }
+                const statusEl = document.getElementById('logs-status-text');
+                if (statusEl && statusEl.textContent === 'Loading…') {
+                    statusEl.textContent = 'Not loaded';
+                }
+            }
+            updateStatusDot();
+        }
+
+        function renderFilePicker(availableFiles, liveName) {
+            const sel = document.getElementById('log-file-select');
+            if (!sel) return;
+            // Only rebuild the options if the set of files changed,
+            // so we don't reset the user's selection on every poll.
+            const signature = availableFiles.map(f => f.name).join('|');
+            if (sel.dataset.signature === signature) return;
+            sel.dataset.signature = signature;
+
+            const previous = viewerState.file;
+            sel.innerHTML = '';
+
+            const currentOpt = document.createElement('option');
+            currentOpt.value = 'current';
+            currentOpt.textContent = `${liveName} (live)`;
+            sel.appendChild(currentOpt);
+
+            for (const f of availableFiles) {
+                if (f.name === liveName) continue;   // already listed as "live"
+                const opt = document.createElement('option');
+                opt.value = f.name;
+                opt.textContent = `${f.name}  (${formatSize(f.size_bytes)})`;
+                sel.appendChild(opt);
+            }
+            sel.value = previous;
+            viewerState.availableFiles = availableFiles;
+        }
+
+        function renderLines(lines) {
+            const viewerEl = document.getElementById('logs-viewer');
+            if (!lines.length) {
+                viewerEl.textContent = '(no matching log lines)';
+                return;
+            }
+            const frag = document.createDocumentFragment();
+            for (const line of lines) {
+                const span = document.createElement('span');
+                span.className = 'log-line ' + levelClassFor(line);
+                applyLineContent(span, line, viewerState.search);
+                frag.appendChild(span);
+                frag.appendChild(document.createTextNode('\n'));
+            }
+            viewerEl.innerHTML = '';
+            viewerEl.appendChild(frag);
+        }
+
+        function levelClassFor(line) {
+            const m = line.match(/\b(DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL|FATAL)\b(?=:[A-Za-z0-9_.-]+:)/);
+            if (!m) return 'lvl-unknown';
+            const tok = m[1].toUpperCase();
+            if (tok === 'WARN') return 'lvl-warning';
+            if (tok === 'FATAL') return 'lvl-critical';
+            return 'lvl-' + tok.toLowerCase();
+        }
+
+        // Apply the rendered line to the span, highlighting search
+        // matches with <mark> if a search term is active. Always
+        // text-node everything else so we never interpret log content
+        // as HTML.
+        function applyLineContent(span, line, searchTerm) {
+            if (!searchTerm) {
+                span.textContent = line;
+                return;
+            }
+            const needle = searchTerm.toLowerCase();
+            const lower = line.toLowerCase();
+            let idx = 0;
+            let next;
+            while ((next = lower.indexOf(needle, idx)) !== -1) {
+                if (next > idx) {
+                    span.appendChild(document.createTextNode(line.slice(idx, next)));
+                }
+                const mark = document.createElement('mark');
+                mark.textContent = line.slice(next, next + needle.length);
+                span.appendChild(mark);
+                idx = next + needle.length;
+            }
+            if (idx < line.length) {
+                span.appendChild(document.createTextNode(line.slice(idx)));
+            }
+        }
+
+        function updateMeta(resp) {
+            const el = document.getElementById('logs-status-text');
+            if (!el) return;
+            const shown = (resp.lines || []).length;
+            const pre = resp.pre_filter_count || shown;
+            const filterNote = (viewerState.level || viewerState.search)
+                ? ` (filtered from ${pre})` : '';
+            el.textContent = `${resp.file || viewerState.file} · ${shown} lines${filterNote}`;
+        }
+
+        function updateStatusDot() {
+            const dot = document.getElementById('logs-status-dot');
+            if (!dot) return;
+            if (viewerState.autoRefresh > 0 && lastFetchOk) {
+                dot.classList.add('live');
+                dot.title = `Auto-refresh every ${viewerState.autoRefresh / 1000}s`;
+            } else {
+                dot.classList.remove('live');
+                dot.title = '';
+            }
+        }
+
+        // ---------- Helpers ----------
+
+        function isScrolledToBottom(el) {
+            if (!el) return true;
+            return (el.scrollHeight - el.scrollTop - el.clientHeight) < 20;
+        }
+
+        function scrollToBottom() {
+            const el = document.getElementById('logs-viewer');
+            if (el) el.scrollTop = el.scrollHeight;
+        }
+
+        function showErrorBanner(msg) {
+            const el = document.getElementById('logs-error-banner');
+            if (!el) return;
+            el.textContent = msg;
+            el.style.display = '';
+        }
+        function hideErrorBanner() {
+            const el = document.getElementById('logs-error-banner');
+            if (el) el.style.display = 'none';
+        }
+
+        function downloadCurrentLog() {
+            const params = new URLSearchParams();
+            if (viewerState.file && viewerState.file !== 'current') {
+                params.set('file', viewerState.file);
+            }
+            const url = `${window.location.protocol}//${window.location.host}/system/logs/download`
+                + (params.toString() ? '?' + params.toString() : '');
+            window.open(url, '_blank');
+        }
+
+        function formatSize(bytes) {
+            if (bytes == null) return '';
+            const kb = bytes / 1024;
+            if (kb < 1024) return kb.toFixed(1) + ' KB';
+            return (kb / 1024).toFixed(1) + ' MB';
+        }
+    </script>
+</body>
+</html>

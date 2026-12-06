@@ -1,0 +1,32 @@
+#!/bin/bash
+# Krevon Server .pkg, before the app is laid down (runs as root).
+#
+# An update installs over the running server: quit it first, the way its
+# own Quit does (the app stops the server and its helpers), so nothing has
+# files open in the bundle while it is replaced. Whatever is still running
+# from a Krevon Server.app after 30 seconds is ended.
+
+LOG_TAG="[krevon-server preinstall]"
+GUI_USER=$(stat -f '%Su' /dev/console)
+GUI_UID=$(id -u "$GUI_USER" 2>/dev/null || true)
+
+running() { pgrep -f "Krevon Server.app/Contents/" >/dev/null 2>&1; }
+
+if running; then
+    echo "$LOG_TAG quitting the running Krevon Server"
+    if [ -n "$GUI_UID" ] && [ "$GUI_USER" != root ]; then
+        launchctl asuser "$GUI_UID" sudo -u "$GUI_USER" \
+            osascript -e 'tell application id "tv.krevon.server" to quit' >/dev/null 2>&1 || true
+    fi
+    for _ in $(seq 1 30); do
+        running || break
+        sleep 1
+    done
+    if running; then
+        echo "$LOG_TAG still running after 30 s; ending it"
+        pkill -TERM -f "Krevon Server.app/Contents/" || true
+        sleep 3
+        pkill -KILL -f "Krevon Server.app/Contents/" || true
+    fi
+fi
+exit 0

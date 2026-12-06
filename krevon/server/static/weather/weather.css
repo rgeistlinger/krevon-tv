@@ -1,0 +1,369 @@
+/* Krevon Weather — Channel 2
+ *
+ * Resolution-agnostic via the 1920×1080 stage + transform: scale.
+ * All design decisions ported from the original mockup; see
+ * memory/backlog/krevon_weather_channel.md for the rationale behind
+ * each block. */
+
+@font-face {
+  font-family: 'Inter';
+  src: url('/static/fonts/InterVariable.woff2') format('woff2-variations'),
+       url('/static/fonts/InterVariable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --bg:           #0b1220;
+  --bg-elev:      #0f1828;
+  --bg-deep:      #060b16;
+  --text:         #e6edf3;
+  --text-muted:   #8b949e;
+  --text-faint:   #5e6372;
+  --accent:       #79b8ff;
+  --accent-hover: #9fcaff;
+  --accent-soft:  rgba(121,184,255,0.14);
+  --border:       rgba(255,255,255,0.10);
+  --border-strong:rgba(255,255,255,0.18);
+  --warm:         #ff9357;   /* warm orange, never yellow (house rule) */
+  --cool:         #6dd3fe;
+  --edge-pad:     88px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; }
+body {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  background: var(--bg-deep);
+  color: var(--text);
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: 0.01em;
+  position: relative;
+  overflow: hidden;
+}
+
+.stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 1920px;
+  height: 1080px;
+  transform: translate(-50%, -50%) scale(min(100vw / 1920px, 100vh / 1080px));
+  transform-origin: center center;
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 30%, rgba(121,184,255,0.06) 0%, transparent 70%),
+    linear-gradient(180deg, var(--bg) 0%, var(--bg-deep) 100%);
+  overflow: hidden;
+}
+
+.scanlines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0,0,0,0) 0px,
+    rgba(0,0,0,0) 3px,
+    rgba(0,0,0,0.05) 4px,
+    rgba(0,0,0,0) 5px
+  );
+  z-index: 10;
+}
+
+/* ====== TOP BAR ====== */
+.topbar {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  padding: 48px var(--edge-pad) 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  z-index: 5;
+}
+.ident { display: flex; align-items: center; gap: 18px; letter-spacing: 0.08em; }
+.ident-name {
+  font-size: 26px;
+  color: var(--text);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.28em;
+  line-height: 1;
+}
+.clock { text-align: right; font-variant-numeric: tabular-nums; }
+.clock-time { font-size: 40px; color: var(--text); font-weight: 400; letter-spacing: 0.06em; line-height: 1; }
+.clock-date { font-size: 16px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.28em; margin-top: 10px; }
+.clock-source { font-size: 12px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.32em; margin-top: 18px; font-weight: 500; }
+.clock-source .accent { color: var(--accent); }
+.clock-source .sep-soft { color: var(--text-faint); opacity: 0.5; margin: 0 10px; }
+/* RainViewer asks for its credit as a link; on a TV it reads as plain text. */
+.clock-source .credit-link { color: inherit; text-decoration: none; }
+
+/* ====== SCREEN STACK ====== */
+.screen-stack {
+  position: absolute;
+  inset: 160px 0 120px 0;
+}
+.screen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: 0 var(--edge-pad);
+  opacity: 0;
+  transform: translateX(60px);
+  transition: opacity 0.6s ease 0.7s, transform 0.6s ease 0.7s;
+  pointer-events: none;
+}
+.screen.active { opacity: 1; transform: translateX(0); pointer-events: auto; }
+.screen.leaving {
+  opacity: 0;
+  transform: translateX(-60px);
+  transition: opacity 0.6s ease 0s, transform 0.6s ease 0s;
+}
+.screen-header { padding-top: 8px; }
+.screen-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-bottom: 80px;
+}
+.screen-label { font-size: 22px; color: var(--accent); letter-spacing: 0.36em; text-transform: uppercase; margin-bottom: 16px; font-weight: 600; }
+.screen-location { font-size: 28px; color: var(--text); letter-spacing: 0.18em; text-transform: uppercase; font-weight: 400; }
+
+/* ====== Screen 1: Current Conditions ====== */
+/* No max-width — the screen-content already has var(--edge-pad)
+   padding (88px). Letting cc-grid fill that gives each column a
+   full half of the visible content area, so when cc-temp-col
+   centers "49" inside its column the digits sit roughly at the
+   visual midpoint of screen-edge ↔ right-stat-content (where the
+   eye expects "centered"). The previous 1560px cap pulled both
+   halves inward, biasing the 49's apparent position toward the
+   right column. */
+.cc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 60px;
+  align-items: center;
+}
+/* 3-column grid: [1fr spacer] [49 digits] [1fr spacer that also
+   contains °F at its left edge]. The two 1fr spacers absorb equal
+   amounts of free space, so the "49" cell sits at the horizontal
+   center of cc-temp-col regardless of how wide its digits render.
+   °F anchors to the LEFT of its column so it hangs immediately
+   to the right of the digits, not floating somewhere in the
+   spacer. Conditions text spans the full column with text-align
+   center, which lands it under the 49 since the 49 IS the
+   horizontal center of cc-temp-col. */
+.cc-temp-col {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  row-gap: 4px;
+  align-items: start;
+}
+.cc-temp { grid-column: 2; grid-row: 1; font-size: 340px; font-weight: 300; line-height: 0.82; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -0.04em; }
+.cc-unit { grid-column: 3; grid-row: 1; align-self: start; justify-self: start; margin-top: 32px; font-size: 80px; font-weight: 300; color: var(--accent); letter-spacing: -0.02em; }
+.cc-conditions { grid-column: 1 / -1; grid-row: 2; font-size: 56px; font-weight: 400; color: var(--text); text-align: center; letter-spacing: 0.04em; }
+.cc-supporting { display: grid; grid-template-columns: 1fr 1fr; gap: 60px 72px; }
+.cc-stat { display: flex; flex-direction: column; gap: 16px; border-left: 2px solid var(--border); padding-left: 36px; }
+.cc-stat-label { font-size: 22px; color: var(--text-muted); letter-spacing: 0.28em; text-transform: uppercase; font-weight: 500; }
+.cc-stat-value { font-size: 96px; font-weight: 400; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1; }
+.cc-stat-unit { font-size: 34px; color: var(--text-muted); margin-left: 10px; font-weight: 400; }
+
+/* ====== Screen 2: Extended Forecast ====== */
+.forecast-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 28px; }
+.forecast-day { display: flex; flex-direction: column; align-items: center; padding: 56px 20px; border: 1px solid var(--border); border-radius: 6px; background: rgba(255,255,255,0.025); gap: 28px; }
+.fd-day { font-size: 36px; color: var(--accent); letter-spacing: 0.32em; text-transform: uppercase; font-weight: 600; }
+.fd-date { font-size: 20px; color: var(--text-muted); letter-spacing: 0.24em; text-transform: uppercase; margin-top: -16px; font-weight: 500; }
+.fd-icon { width: 140px; height: 140px; stroke: var(--accent); fill: none; stroke-width: 1.5; }
+.fd-cond { font-size: 30px; color: var(--text); letter-spacing: 0.04em; font-weight: 400; }
+.fd-temps { display: flex; gap: 26px; align-items: baseline; font-variant-numeric: tabular-nums; }
+.fd-hi { font-size: 88px; color: var(--text); font-weight: 400; line-height: 1; }
+.fd-lo { font-size: 52px; color: var(--text-muted); font-weight: 400; }
+
+/* ====== Screen 3: Regional Roundup ====== */
+.regional-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 32px; }
+.regional-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto 1fr auto;
+  column-gap: 32px;
+  row-gap: 12px;
+  padding: 40px 48px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: rgba(255,255,255,0.025);
+  align-items: center;
+}
+.rc-city { grid-column: 1; grid-row: 1; font-size: 36px; color: var(--text); font-weight: 400; letter-spacing: 0.04em; }
+.rc-cond { grid-column: 1; grid-row: 2; font-size: 22px; color: var(--text-muted); letter-spacing: 0.06em; align-self: start; }
+.rc-wind { grid-column: 1; grid-row: 3; font-size: 18px; color: var(--text-faint); font-variant-numeric: tabular-nums; letter-spacing: 0.18em; text-transform: uppercase; font-weight: 500; }
+.rc-temp { grid-column: 2; grid-row: 1 / 4; font-size: 96px; color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 300; line-height: 1; letter-spacing: -0.02em; align-self: center; }
+
+/* ====== Screen 4: Almanac ====== */
+.almanac-grid { display: grid; grid-template-columns: 1fr auto 1fr; gap: 60px; align-items: center; }
+.almanac-col { display: flex; flex-direction: column; gap: 56px; align-items: center; text-align: center; }
+.almanac-col--right { align-items: center; text-align: center; }
+.almanac-center { display: flex; flex-direction: column; align-items: center; gap: 28px; }
+.moon-svg-big { width: 360px; height: 360px; }
+.almanac-center .almanac-label { text-align: center; }
+.almanac-center .moon-name { font-size: 56px; color: var(--text); font-weight: 400; letter-spacing: 0.04em; text-align: center; }
+.almanac-center .moon-illum { font-size: 22px; color: var(--text-muted); letter-spacing: 0.18em; text-transform: uppercase; text-align: center; font-weight: 500; }
+.almanac-item { display: flex; flex-direction: column; gap: 8px; }
+.almanac-label { font-size: 18px; color: var(--accent); letter-spacing: 0.32em; text-transform: uppercase; font-weight: 600; margin-bottom: 4px; }
+.almanac-value { font-size: 80px; color: var(--text); font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; line-height: 1; }
+.almanac-value .ampm, .almanac-value .unit { font-size: 36px; color: var(--text-muted); margin-left: 8px; }
+.almanac-sub { font-size: 20px; color: var(--text-muted); letter-spacing: 0.12em; margin-top: 10px; font-weight: 400; }
+.record { display: flex; align-items: baseline; gap: 16px; margin-top: 6px; }
+.record-temp { font-size: 56px; font-weight: 400; font-variant-numeric: tabular-nums; line-height: 1; }
+.record-temp.high { color: var(--warm); }
+.record-temp.low  { color: var(--cool); }
+.record-meta { font-size: 20px; color: var(--text-muted); letter-spacing: 0.16em; text-transform: uppercase; }
+
+/* ====== Screen 5: Live Radar ====== */
+.radar-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.radar-map {
+  flex: 1;
+  min-height: 0;
+  margin-top: 16px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 40%, rgba(121,184,255,0.04) 0%, transparent 70%),
+    var(--bg);
+}
+.leaflet-control-attribution,
+.leaflet-control-zoom { display: none !important; }
+.radar-map::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 80px rgba(121,184,255,0.08);
+  border-radius: 6px;
+}
+.radar-map .leaflet-container { background: transparent; font-family: inherit; }
+.city-label {
+  font-family: 'Inter', sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-shadow:
+    -1px -1px 2px var(--bg-deep),
+     1px -1px 2px var(--bg-deep),
+    -1px  1px 2px var(--bg-deep),
+     1px  1px 2px var(--bg-deep),
+     0    0   8px var(--bg-deep);
+  pointer-events: none;
+}
+.city-label--primary { color: #fff; font-weight: 700; font-size: 16px; letter-spacing: 0.22em; }
+.city-label--major { color: #79b8ff; font-weight: 700; font-size: 15px; letter-spacing: 0.20em; }
+.radar-timeline { display: flex; align-items: center; gap: 24px; padding: 28px 4px 0; font-variant-numeric: tabular-nums; }
+.radar-time-start, .radar-time-end { font-size: 18px; color: var(--text-muted); letter-spacing: 0.2em; text-transform: uppercase; font-weight: 500; min-width: 100px; }
+.radar-time-end { text-align: right; }
+.radar-timeline-bar { flex: 1; height: 4px; background: var(--border); border-radius: 2px; position: relative; }
+.radar-timeline-progress { position: absolute; top: 0; left: 0; height: 100%; width: 0%; background: var(--accent); border-radius: 2px; transition: width 1.7s linear; }
+.radar-timeline-marker { position: absolute; top: 50%; left: 0%; width: 14px; height: 14px; background: var(--accent); border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 14px var(--accent); transition: left 1.7s linear; }
+.radar-unavailable {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 22px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-weight: 500;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.radar-unavailable.show { opacity: 1; }
+
+/* ====== Bottom marquee ====== */
+.marquee-strip {
+  position: absolute;
+  bottom: 0;
+  left: 0; right: 0;
+  height: 72px;
+  background: linear-gradient(0deg, var(--bg-deep), var(--bg));
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: stretch;
+  z-index: 6;
+}
+.marquee-prefix {
+  flex-shrink: 0;
+  padding: 0 36px;
+  font-size: 18px;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--accent);
+  border-right: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  background: var(--bg-deep);
+  z-index: 2;
+}
+/* Track clips the scrolling text. Old impl mixed display:flex on
+   the track with padding-left:100% on the content — percentage
+   padding resolved against a wonky basis in the flex container,
+   so the animation visually ended before the text had fully
+   cleared the left edge. Absolute-positioned content + a
+   --marquee-shift custom prop driven by JS gives a deterministic
+   full pass: text starts off-screen right and exits off-screen
+   left, regardless of track or text width. */
+.marquee-track {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+  height: 100%;
+}
+.marquee-content {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  white-space: nowrap;
+  font-size: 24px;
+  letter-spacing: 0.1em;
+  color: var(--text);
+  font-weight: 400;
+  will-change: transform;
+  animation: marquee 90s linear infinite;
+}
+.marquee-content span { margin-right: 96px; }
+.marquee-content .sep { color: var(--accent); margin: 0 32px; }
+/* Severity tints for hazard alerts in the marquee. NWS levels
+   collapse to three bands here: minor/unknown stay quiet, default
+   reads at full text weight, severe/extreme glow warm so the
+   urgent items lead the eye even if they're mid-scroll. */
+.marquee-content .alert { font-weight: 500; }
+.marquee-content .alert.alert-severe {
+  color: var(--warm);
+  font-weight: 600;
+  text-shadow: 0 0 12px rgba(255, 147, 87, 0.35);   /* --warm */
+}
+.marquee-content .alert.alert-minor { color: var(--text-muted); }
+@keyframes marquee {
+  /* translateX uses the var so JS can set the per-instance shift
+     distance based on actual rendered text width (see weather.js). */
+  from { transform: translate(var(--marquee-start, 100vw), -50%); }
+  to   { transform: translate(var(--marquee-end, -100%), -50%); }
+}
+
+.vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 100% 100% at 50% 50%, transparent 50%, rgba(0,0,0,0.4) 100%);
+  z-index: 9;
+}

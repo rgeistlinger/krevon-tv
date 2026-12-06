@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Base Info.plist. The project uses GENERATE_INFOPLIST_FILE=YES, so
+  Xcode merges the build-setting-generated keys (bundle id, version
+  from MARKETING_VERSION, the INFOPLIST_KEY_* usage strings, etc.)
+  ON TOP of this file. We only put keys here that Xcode's
+  INFOPLIST_KEY_ mechanism refuses to pass through — namely
+  Sparkle's, which aren't on Apple's allowlist (verified 2026-05-15:
+  INFOPLIST_KEY_SUPublicEDKey was silently dropped from the built
+  app, leaving Sparkle with no key to verify updates).
+
+  SURequireSignedFeed (2026-12-04): a feed must carry an EdDSA signature
+  by the same key, so nobody between the Mac and its server can offer a
+  build the server didn't name. Sparkle requires
+  SUVerifyUpdateBeforeExtraction with it. The release tools sign every
+  feed; a server's "nothing new" feed is signed once
+  (krevon/mac_update_relay.py _EMPTY_APPCAST in the server repository).
+
+  SUFeedURL is intentionally absent — the feed is derived per-run
+  from the player's configured masterURL via
+  UpdateController's SPUUpdaterDelegate.feedURLString(for:).
+-->
+<plist version="1.0">
+<dict>
+	<key>SUPublicEDKey</key>
+	<string>tu6uyleF2htA5iOfNugDqwzynz/E9AHHwvunzi7i5HI=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUAutomaticallyUpdate</key>
+	<false/>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+</dict>
+</plist>

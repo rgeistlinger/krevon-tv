@@ -1,0 +1,25 @@
+# Krevon Server for Mac: what reads picture subtitles, pinned (2026-12-02).
+#
+# Read by Server/build-tesseract.sh (the format of tools-versions.txt):
+#   <package> <version> <sha256 of the download> <url>
+#
+# Picture subtitles (Blu-ray PGS) are read into text by pgsrip, which runs
+# the tesseract program on each subtitle picture (the Docker image takes
+# Debian's tesseract-ocr and tesseract-ocr-eng). Tesseract and Leptonica at
+# their newest releases that day; libpng (the only picture format the
+# subtitles need) likewise. Leptonica's checksum is the one its GitHub
+# release publishes; Tesseract's and libpng's are of their release tags'
+# source archives. eng.traineddata is tessdata_fast's (the LSTM English
+# model, as Debian's tesseract-ocr-eng), pinned to a commit. OpenCV is the
+# version the Docker image's opencv-python is pinned to (pgsrip uses it to
+# turn subtitle pictures into PNGs), built with only the modules pgsrip
+# needs (build-tesseract.sh cv2, called by build-python.sh); its checksum
+# is of the release tag's source archive. zlib is macOS's own.
+
+set server-tesseract5.5.5
+
+libpng      1.6.59  2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5  https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.59.tar.gz
+leptonica   1.87.0  c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7  https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz
+tesseract   5.5.5   b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79  https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.5.tar.gz
+tessdata    87416418  7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2  https://github.com/tesseract-ocr/tessdata_fast/raw/87416418657359cb625c412a48b6e1d6d41c29bd/eng.traineddata
+opencv      5.0.0   b0528f5a1d379d59d4701cb28c36e22214cc51cf64594e5b56f2d3e6c0233095  https://github.com/opencv/opencv/archive/refs/tags/5.0.0.tar.gz

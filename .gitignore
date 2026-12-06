@@ -1,0 +1,305 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# my specific stuff
+*.bin
+*.bak
+catalog/
+env/
+local/
+
+# Local-only internal design / planning / investigation docs.
+# These live in the working tree for muscle-memory but are NEVER
+# committed. Public clones don't need them.
+/CRIME_TV_V2_PARITY_DIFF*.md
+/KREVON_GLOBAL_TAGS.md
+/KREVON_OVERRIDES_REDESIGN.md
+/KREVON_SCHEDULER_V2.md
+/KREVON_SEQUENCE_CONTRACT.md
+/KREVON_SPAN_CELLS.md
+/KREVON_TAG_METADATA.md
+/PROD_CUTOVER_RUNBOOK.md
+/RATE_LIMITING.md
+/docs/IOS_REMOTE_APP_PLAN.md
+/docs/STATION_UI_PLAN.md
+/docs/iOS-Remote-Catchup-*.md
+/docs/v1.5-Production-Cutover-Playbook.md
+/docs/Krevon-*-Kickoff.md
+/docs/Krevon-Guide-Vision.md
+/docs/Krevon-Studio-Catchup-*.md
+/docs/Krevon-Studio-Genres.md
+/docs/Krevon-Studio-Guide-Changes.md
+/docs/Krevon-Studio-Programming-and-Library.md
+/docs/Krevon-Airtime-Refactor.md
+/docs/Krevon-QtPlayer-P5-FinalBug-*.md
+
+# runtime/ holds two kinds of things:
+#   1. Static default assets that every install needs (off-air video,
+#      sign-off, standby image, BRB image, guide logo PNGs, guide
+#      background music). These ARE checked in so a fresh clone has
+#      a working install out of the box.
+#   2. Per-install dynamic state (synced DB, sockets, logs, HLS
+#      segments, tmdb caches, backup snapshots). These are NEVER
+#      checked in.
+# Pattern: ignore the dynamic stuff explicitly; everything else under
+# runtime/ stays tracked.
+runtime/krevon_fluid.db
+runtime/krevon_fluid.db-shm
+runtime/krevon_fluid.db-wal
+runtime/krevon_fluid.db.tmp
+runtime/krevon_fluid_*.db
+runtime/*.socket
+runtime/*.log
+runtime/*.log.[0-9]*
+runtime/hls/
+runtime/guide_videos/
+runtime/ppv_tmdb_cache/
+runtime/.tmdb_cache/
+runtime/tmdb_cache/
+runtime/backups/
+# Mac player updates (placed by hand or relayed; krevon/mac_update_relay.py).
+runtime/updates/
+# User secrets (TMDB / IGDB keys, PPV PIN, auto-generated
+# media-access secret). Master writes these in response to portal
+# saves; never source-of-truth defaults.
+runtime/secrets.json
+# Player-side cached media-access secret (bound to its master_url).
+runtime/media_secret.txt
+# Player durable state (last channel, PIN-gate state, etc.).
+runtime/player_state.json
+runtime/player_state.json.lock
+# Last-sync marker dropped by the player's master-sync agent.
+runtime/.last_sync
+# Left by krevon.service when systemd's watchdog stopped a hung player;
+# the next start reports it and removes it.
+runtime/watchdog_fired
+# Operator-curated fleet client list + auto-extend config + caches.
+runtime/fleet_targets.json
+runtime/auto_extend_config.json
+runtime/show_poster_cache.json
+# Master-generated runtime caches.
+runtime/music_art/
+runtime/musicbrainz_cache/
+runtime/system_art/
+runtime/channel_logos/
+runtime/screens/
+*.kdev4*
+*.kate-swp
+*confs/*.json
+*confs/mine
+.idea/
+
+# C extensions
+*.so
+
+#kate
+*.kate-swap
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+#  Usually these files are written by a python script from a template
+#  before PyInstaller builds the exe, so as to inject date/other infos into it.
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# Translations
+*.mo
+*.pot
+
+# Django stuff:
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Flask stuff:
+instance/
+.webassets-cache
+
+# Scrapy stuff:
+.scrapy
+
+# Sphinx documentation
+docs/_build/
+
+# PyBuilder
+.pybuilder/
+target/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyenv
+#   For a library or package, you might want to ignore these files since the code is
+#   intended to run in multiple environments; otherwise, check them in:
+# .python-version
+
+# pipenv
+#   According to pypa/pipenv#598, it is recommended to include Pipfile.lock in version control.
+#   However, in case of collaboration, if having platform-specific dependencies or dependencies
+#   having no cross-platform support, pipenv may install dependencies that don't work, or not
+#   install all needed dependencies.
+#Pipfile.lock
+
+# poetry
+#   Similar to Pipfile.lock, it is generally recommended to include poetry.lock in version control.
+#   This is especially recommended for binary packages to ensure reproducibility, and is more
+#   commonly ignored for libraries.
+#   https://python-poetry.org/docs/basic-usage/#commit-your-poetrylock-file-to-version-control
+#poetry.lock
+
+# pdm
+#   Similar to Pipfile.lock, it is generally recommended to include pdm.lock in version control.
+#pdm.lock
+#   pdm stores project-wide configurations in .pdm.toml, but it is recommended to not include it
+#   in version control.
+#   https://pdm.fming.dev/#use-with-ide
+.pdm.toml
+
+# PEP 582; used by e.g. github.com/David-OConnor/pyflow and github.com/pdm-project/pdm
+__pypackages__/
+
+# Celery stuff
+celerybeat-schedule
+celerybeat.pid
+
+# SageMath parsed files
+*.sage.py
+
+# Environments — `.env` holds per-install paths for docker-compose
+# (KREVON_MEDIA_DIR, etc). `.env.example` IS tracked as the template.
+.env
+# Same pattern: `docker-compose.override.yml` is per-install, the
+# `.example` template ships in the repo.
+docker-compose.override.yml
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Spyder project settings
+.spyderproject
+.spyproject
+
+# Rope project settings
+.ropeproject
+
+# mkdocs documentation
+/site
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# pytype static type analyzer
+.pytype/
+
+# Cython debug symbols
+cython_debug/
+
+# VSCode
+.vscode
+
+# PyCharm
+#  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
+#  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore
+#  and can be added to the global gitignore or merged into this file.  For a more nuclear
+#  option (not recommended) you can uncomment the following to ignore the entire idea folder.
+#.idea/
+
+.fuse_hidden*
+.DS_Store
+confs.dev-backup/
+runtime/guide_audio/jazz0_loud_backup.mp3
+
+# docs/ is mostly a working folder — design docs, kickoff docs,
+# catchup notes. Those are local-only and never committed. The public
+# documentation set is tracked file by file: to publish a new doc, add
+# a `!docs/<file>` line here.
+docs/*
+!docs/install-master.md
+!docs/install-server-app.md
+!docs/install-player.md
+!docs/install-windows-player.md
+!docs/first-channel.md
+!docs/optional-services.md
+!docs/config-reference.md
+!docs/troubleshooting.md
+!docs/releasing.md
+!docs/add-ons.md
+
+# Mac player lives in its own sibling repo (krevon-player-mac).
+mac-player/
+runtime/cf_access.json
+
+# Hand-authored PyInstaller build spec (tracked; the *.spec ignore above is for generated ones)
+!packaging/krevon-player.spec
+
+# Private working notes — never part of the repository.
+memory/
+
+# Add-ons (krevon/addons.py, docs/add-ons.md): optional channels that
+# are not part of this repository. Whatever is in this folder belongs to
+# the install, not to Krevon.
+/addons/
+
+# ./krevon-server's own notes: build and update logs, downloads,
+# backups of .env. Per install.
+.krevon-server/
+# Output of tools/release-server.sh (images, source bundles: GBs).
+/dist/
+# Everything the server writes into runtime/ as JSON is per-install
+# state (accounts, sessions, task state); one such file ships.
+runtime/*.json
+!runtime/igdb_abbreviations.json
+krevon/windows_build.json

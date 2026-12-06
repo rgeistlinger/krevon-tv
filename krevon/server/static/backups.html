@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Backups - Krevon</title>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .backup-actions button {
+            margin-right: 0.4em;
+            font-size: 0.85em;
+        }
+        .backup-size {
+            white-space: nowrap;
+        }
+        .backup-label-auto {
+            color: var(--p-text-muted);
+            font-style: italic;
+        }
+        .backup-pinned {
+            color: #ff9357;
+        }
+        .retention-note {
+            background: #1c222b;
+            border-left: 3px solid #61afef;
+            padding: 0.75em 1em;
+            margin-bottom: 1.5em;
+            color: var(--p-text);
+        }
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.6);
+            z-index: 3000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .modal-box {
+            background: var(--p-popover);
+            border: 1px solid var(--p-border);
+            border-radius: 6px;
+            padding: 1.5em;
+            min-width: 320px;
+            max-width: 500px;
+        }
+        .modal-box h3 {
+            margin-top: 0;
+        }
+        .modal-box .p-btn {
+            margin-right: 0.5em;
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/krevon_client.js"></script>
+    <script>
+        let backupsCache = [];
+
+        document.addEventListener('DOMContentLoaded', async function () {
+            window.krevonCommon.initTheme();
+
+            const content = `
+                <nav class="p-subnav" aria-label="Server sections">
+            <a href="/static/clients.html" data-cap="system.clients" class="p-subnav-link">Health</a>
+            <a href="/static/users.html" class="p-subnav-link krevon-admin-only" style="display:none">Users</a>
+            <a href="/static/features.html" data-cap="system.features" class="p-subnav-link">Features</a>
+            <a href="/static/api_keys.html" data-cap="system.features" class="p-subnav-link">API Keys</a>
+            <a href="/static/backups.html" data-cap="system.backups" class="p-subnav-link active">Backups</a>
+            <a href="/static/logs.html" data-cap="system.logs" class="p-subnav-link">Logs</a>
+        </nav>
+        <div class="p-page-title">
+                    <div>
+                        <h1>Backups</h1>
+                        <p class="desc">
+                            Snapshots of <code>runtime/krevon_fluid.db</code>. Create one before any
+                            risky operation, restore to roll back. Pinned snapshots are kept beyond
+                            the rolling retention window.
+                        </p>
+                    </div>
+                </div>
+
+                <div id="banner" style="display:none;"></div>
+
+                <div class="retention-note" id="retention-note">
+                    Loading retention settings...
+                </div>
+
+                <div style="display:flex; gap:0.5em; margin-bottom:1em; flex-wrap:wrap;">
+                    <button id="btn-create" class="p-btn p-btn-primary">
+                        + Create Backup
+                    </button>
+                    <button id="btn-refresh" class="p-btn p-btn-outline">
+                        Refresh
+                    </button>
+                </div>
+
+                <div id="backup-list">
+                    <p>Loading backups...</p>
+                </div>
+
+                <div id="modal-host"></div>
+            `;
+
+            document.body.innerHTML = await window.krevonCommon.createPageLayout('', content);
+
+            document.getElementById('btn-create').addEventListener('click', showCreateModal);
+            document.getElementById('btn-refresh').addEventListener('click', loadBackups);
+
+            loadBackups();
+        });
+
+        // ---------------- Data loading ----------------
+
+        async function loadBackups() {
+            const listEl = document.getElementById('backup-list');
+            listEl.innerHTML = '<p>Loading backups...</p>';
+            try {
+                const resp = await window.krevonApi.get('system/backups');
+                backupsCache = resp.backups || [];
+                renderRetention(resp.retention_count);
+                renderBackups(backupsCache);
+            } catch (err) {
+                listEl.innerHTML =
+                    '<p style="color:#f85149">Failed to load backups: ' +
+                    escapeHtml(err.message || String(err)) +
+                    '</p>';
+            }
+        }
+
+        function renderRetention(count) {
+            const el = document.getElementById('retention-note');
+            if (!el) return;
+            el.innerHTML =
+                `Keeping the <strong>${count}</strong> most recent backups. ` +
+                `Pinned backups are excluded from auto-pruning and kept indefinitely.`;
+        }
+
+        function renderBackups(backups) {
+            const listEl = document.getElementById('backup-list');
+            if (!backups.length) {
+                listEl.innerHTML = '<p style="color:var(--p-text-muted)">No backups yet. Create one to get started.</p>';
+                return;
+            }
+
+            let html = '<table class="pure-table pure-table-horizontal" style="width:100%;">';
+            html += '<thead><tr>' +
+                '<th>Timestamp</th>' +
+                '<th>Label</th>' +
+                '<th>Size</th>' +
+                '<th>Pinned</th>' +
+                '<th>Actions</th>' +
+                '</tr></thead><tbody>';
+
+            for (const b of backups) {
+                const ts = formatTimestamp(b.timestamp);
+                const labelDisplay = renderLabel(b);
+                const size = formatSize(b.size_bytes);
+                const pin = b.pinned
+                    ? '<span class="backup-pinned" title="Excluded from auto-prune">&#9733; pinned</span>'
+                    : '<span style="color:#6a737d">&#9734;</span>';
+                const pinBtnText = b.pinned ? 'Unpin' : 'Pin';
+
+                html += `<tr>
+                    <td data-label="Timestamp">${escapeHtml(ts)}</td>
+                    <td data-label="Label">${labelDisplay}</td>
+                    <td data-label="Size" class="backup-size">${size}</td>
+                    <td data-label="Pinned">${pin}</td>
+                    <td data-label="Actions" class="backup-actions">
+                        <button class="p-btn p-btn-primary"
+                                onclick="showRestoreModal(${escapeHtml(JSON.stringify(b.filename))})">Restore</button>
+                        <button class="p-btn p-btn-outline"
+                                onclick="togglePin(this, ${escapeHtml(JSON.stringify(b.filename))}, ${!b.pinned})">${pinBtnText}</button>
+                        <button class="p-btn p-btn-outline"
+                                style="background:#da3633;color:white;"
+                                onclick="showDeleteModal(${escapeHtml(JSON.stringify(b.filename))})">Delete</button>
+                    </td>
+                </tr>`;
+            }
+            html += '</tbody></table>';
+            listEl.innerHTML = html;
+        }
+
+        function renderLabel(b) {
+            if (b.is_auto) {
+                const labelText = b.label ? `auto: ${b.label}` : 'auto';
+                return `<span class="backup-label-auto">${escapeHtml(labelText)}</span>`;
+            }
+            if (b.label) return escapeHtml(b.label);
+            return '<span style="color:#6a737d">—</span>';
+        }
+
+        function formatTimestamp(iso) {
+            if (!iso) return 'unknown';
+            try {
+                const d = new Date(iso);
+                if (isNaN(d.getTime())) return iso;
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
+                       `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+            } catch (e) {
+                return iso;
+            }
+        }
+
+        function formatSize(bytes) {
+            if (!bytes && bytes !== 0) return '—';
+            const kb = bytes / 1024;
+            if (kb < 1024) return kb.toFixed(1) + ' KB';
+            const mb = kb / 1024;
+            if (mb < 1024) return mb.toFixed(1) + ' MB';
+            return (mb / 1024).toFixed(2) + ' GB';
+        }
+
+        // ---------------- Create backup ----------------
+
+        function showCreateModal() {
+            showModal(`
+                <h3>Create Backup</h3>
+                <p style="color:var(--p-text-muted)">
+                    Takes a consistent snapshot of the live database right now.
+                    Optional label helps you find it later.
+                </p>
+                <div class="pure-form" style="margin-bottom:1em;">
+                    <label for="create-label">Label (optional)</label>
+                    <input id="create-label" type="text" class="pure-input-1"
+                           maxlength="40" placeholder="e.g. beforeMetadataCleanup">
+                    <div style="margin-top:0.75em; display:flex; align-items:center; gap:0.6em;">
+                        <label class="toggle-switch" style="display:inline-block;min-width:0;margin:0;"><input id="create-pinned" type="checkbox"><span class="toggle-slider"></span></label>
+                        <span>Pin this backup (excludes it from auto-pruning)</span>
+                    </div>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:0.5em;">
+                    <button class="p-btn p-btn-outline" onclick="closeModal()">Cancel</button>
+                    <button class="p-btn p-btn-primary" id="create-confirm">
+                        Create Backup
+                    </button>
+                </div>
+            `);
+            document.getElementById('create-confirm').addEventListener('click', confirmCreate);
+        }
+
+        async function confirmCreate() {
+            const labelInput = document.getElementById('create-label');
+            const pinnedInput = document.getElementById('create-pinned');
+            const btn = document.getElementById('create-confirm');
+            const label = labelInput ? labelInput.value.trim() : '';
+            const pinned = pinnedInput ? pinnedInput.checked : false;
+
+            btn.disabled = true;
+            btn.textContent = 'Creating...';
+            try {
+                const resp = await window.krevonApi.post('system/backups', {
+                    label: label || null,
+                    pinned: pinned,
+                });
+                closeModal();
+                showBanner(`Backup created: ${resp.backup.filename}`, 'success');
+                await loadBackups();
+            } catch (err) {
+                btn.disabled = false;
+                btn.textContent = 'Create Backup';
+                showBanner('Backup failed: ' + (err.detail || err.message || String(err)), 'error');
+            }
+        }
+
+        // ---------------- Pin / unpin ----------------
+
+        async function togglePin(btn, filename, newValue) {
+            try {
+                await window.krevonCommon.withButtonBusy(btn, newValue ? 'Pinning…' : 'Unpinning…', async () => {
+                    await window.krevonApi.post(`system/backups/${encodeURIComponent(filename)}/pin`, {
+                        pinned: newValue,
+                    });
+                    await loadBackups();
+                });
+            } catch (err) {
+                showBanner('Pin update failed: ' + (err.detail || err.message || String(err)), 'error');
+            }
+        }
+
+        // ---------------- Delete ----------------
+
+        function showDeleteModal(filename) {
+            showModal(`
+                <h3>Delete Backup?</h3>
+                <p>This permanently deletes <code>${escapeHtml(filename)}</code>.</p>
+                <p style="color:#ffa198">This action cannot be undone.</p>
+                <div style="display:flex; justify-content:flex-end; gap:0.5em;">
+                    <button class="p-btn p-btn-outline" onclick="closeModal()">Cancel</button>
+                    <button class="p-btn p-btn-outline" id="delete-confirm"
+                            style="background:#da3633;color:white;">Delete</button>
+                </div>
+            `);
+            document.getElementById('delete-confirm').addEventListener('click', () => confirmDelete(filename));
+        }
+
+        async function confirmDelete(filename) {
+            const btn = document.getElementById('delete-confirm');
+            btn.disabled = true;
+            btn.textContent = 'Deleting...';
+            try {
+                await window.krevonApi.delete(`system/backups/${encodeURIComponent(filename)}`);
+                closeModal();
+                showBanner(`Deleted ${filename}`, 'success');
+                await loadBackups();
+            } catch (err) {
+                btn.disabled = false;
+                btn.textContent = 'Delete';
+                showBanner('Delete failed: ' + (err.detail || err.message || String(err)), 'error');
+            }
+        }
+
+        // ---------------- Restore ----------------
+
+        function showRestoreModal(filename) {
+            showModal(`
+                <h3>Restore this backup?</h3>
+                <p>
+                    This will replace the live database with
+                    <code>${escapeHtml(filename)}</code> and restart the player.
+                </p>
+                <p style="color:#ffa198">
+                    Any changes made to the catalog, schedules, sequences, or metadata
+                    <strong>since this backup was taken</strong> will be lost. A safety
+                    copy of the current database is automatically saved alongside.
+                </p>
+                <div class="pure-form" style="margin-bottom:1em;">
+                    <label for="restore-code">Your password</label>
+                    <input id="restore-code" type="password" class="pure-input-1"
+                           placeholder="Password" autocomplete="current-password">
+                    <p style="color:var(--p-text-muted); font-size:0.85em; margin-top:0.25em;">
+                        Enter the password you signed in with to confirm.
+                    </p>
+                </div>
+                <div style="display:flex; justify-content:flex-end; gap:0.5em;">
+                    <button class="p-btn p-btn-outline" onclick="closeModal()">Cancel</button>
+                    <button class="p-btn p-btn-outline" id="restore-confirm"
+                            style="background:#da3633;color:white;">Restore</button>
+                </div>
+            `);
+            setTimeout(() => {
+                const input = document.getElementById('restore-code');
+                if (input) input.focus();
+            }, 50);
+            document.getElementById('restore-confirm').addEventListener('click', () => confirmRestore(filename));
+        }
+
+        async function confirmRestore(filename) {
+            const codeInput = document.getElementById('restore-code');
+            const btn = document.getElementById('restore-confirm');
+            const code = codeInput ? codeInput.value : '';
+            if (!code) {
+                showBanner('Enter your password to confirm.', 'error');
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = 'Restoring...';
+            try {
+                const resp = await window.krevonApi.post(
+                    `system/backups/${encodeURIComponent(filename)}/restore`,
+                    { password: code }
+                );
+                closeModal();
+                if (resp.player_signalled) {
+                    showBanner(
+                        'Restore queued. The player is restarting itself now — ' +
+                        'the web UI may briefly disconnect. Refresh in a few seconds ' +
+                        'to reconnect once the player is back up.',
+                        'success',
+                    );
+                } else {
+                    showBanner(
+                        'Restore queued, but the player was not running. ' +
+                        'Start krevon_player.py to apply the restore.',
+                        'success',
+                    );
+                }
+                // Refresh the list after a short delay so the user can see
+                // any new prerestore snapshot show up. The player process
+                // restart will briefly drop API connectivity so we retry
+                // a few times if the first call fails.
+                setTimeout(async () => {
+                    for (let attempt = 0; attempt < 5; attempt++) {
+                        try { await loadBackups(); return; }
+                        catch (e) { await new Promise(r => setTimeout(r, 1500)); }
+                    }
+                }, 3000);
+            } catch (err) {
+                btn.disabled = false;
+                btn.textContent = 'Restore';
+                showBanner('Restore failed: ' + (err.detail || err.message || String(err)), 'error');
+            }
+        }
+
+        // ---------------- Modal plumbing ----------------
+
+        function showModal(innerHtml) {
+            const host = document.getElementById('modal-host');
+            host.innerHTML = `
+                <div class="modal-overlay" onclick="if(event.target===this)closeModal()">
+                    <div class="modal-box">${innerHtml}</div>
+                </div>
+            `;
+        }
+
+        function closeModal() {
+            const host = document.getElementById('modal-host');
+            if (host) host.innerHTML = '';
+        }
+
+        window.showCreateModal = showCreateModal;
+        window.showDeleteModal = showDeleteModal;
+        window.showRestoreModal = showRestoreModal;
+        window.togglePin = togglePin;
+        window.closeModal = closeModal;
+    </script>
+</body>
+</html>

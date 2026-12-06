@@ -1,0 +1,881 @@
+<!--
+  Krevon — Games library landing page.
+
+  Lists every game system that has at least one ROM on disk, as a
+  card per system (NES / SNES / Genesis / N64 / etc.). Click a card
+  → game_system_detail.html?system=<slug> for the per-platform game
+  grid with alphabet bar + search + paginate.
+
+  Master + client both use this page (it's a browse view). M3 hooks
+  master-only edit affordances inside the per-game modal on the
+  detail page; this landing page itself doesn't need role gating.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Games - Krevon</title>
+    <script>window.Krevon_NAV = 'games';</script>
+    <link rel="stylesheet" href="/static/vendor/pure-min.css">
+    <link rel="stylesheet" href="/static/vendor/grids-responsive-min.css">
+    <link rel="stylesheet" id="theme-css" href="/static/themes/default.css?v=portal7">
+    <style>
+        .gms-toolbar {
+            display: flex; align-items: center; gap: 0.8em;
+            margin-bottom: 1em; flex-wrap: wrap;
+        }
+        .gms-toolbar .summary {
+            color: var(--p-text-muted); font-size: 0.9em;
+        }
+        .gms-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 1em;
+        }
+        .gms-card {
+            background: var(--p-surface); border: 1px solid var(--p-border);
+            border-radius: 6px;
+            cursor: pointer;
+            overflow: hidden;
+            transition: transform 0.08s, border-color 0.08s;
+            display: flex; flex-direction: column;
+            position: relative;
+        }
+        .gms-card:hover {
+            border-color: var(--p-accent);
+            transform: translateY(-2px);
+        }
+        .gms-card-banner {
+            width: 100%;
+            aspect-ratio: 16 / 5;        /* recommended source: 1600 × 500 */
+            background: var(--p-bg) center / cover no-repeat;
+            border-bottom: 1px solid var(--p-border);
+            display: block;
+        }
+        .gms-card-body {
+            padding: 1.25em 1.4em;
+            display: flex; flex-direction: column; gap: 0.5em;
+        }
+        .gms-card .gms-system-label {
+            font-size: 1.4em; font-weight: 600;
+            color: var(--p-text); letter-spacing: 0.02em;
+        }
+        .gms-card .gms-system-meta {
+            color: var(--p-text-muted); font-size: 0.9em;
+            display: flex; gap: 0.6em; flex-wrap: wrap;
+        }
+        /* AZURE de-pill: quiet text labels */
+        .gms-card .gms-meta-pill {
+            font-size: 0.82em; font-weight: 600; color: var(--p-text-muted);
+        }
+        .gms-card .gms-meta-pill.enriched { color: #a7f3d0; }
+        /* Master-only image affordance — appears as a small overlay
+           in the bottom-right of the card. Click stops propagation so
+           it doesn't navigate to the system detail. Hidden on players
+           by the body-role CSS rule in default.css. */
+        .gms-card .gms-image-edit {
+            position: absolute;
+            top: 0.5em; right: 0.5em;
+            background: rgba(0,0,0,0.6);
+            color: var(--p-text);
+            border: 1px solid var(--p-border-strong, var(--p-border));
+            border-radius: 4px;
+            padding: 0.2em 0.55em;
+            font-size: 0.78em;
+            cursor: pointer;
+            opacity: 0;
+            transition: opacity 0.12s;
+        }
+        .gms-card:hover .gms-image-edit { opacity: 1; }
+        /* When there's no banner yet, the edit affordance has no
+           contrast to hide behind — keep it always-visible on master. */
+        .gms-card.no-banner .gms-image-edit { opacity: 1; }
+        .gms-empty {
+            text-align: center; padding: 3em 1em;
+            color: var(--p-text-muted);
+        }
+        /* IGDB attribution — required by IGDB's free-tier TOS on any
+           UI surface that displays IGDB-sourced data (titles, cover
+           art, descriptions, release years). Small + linkback per
+           their docs. */
+        .gms-igdb-attribution {
+            margin-top: 2.5em; padding-top: 1em;
+            border-top: 1px solid var(--p-border);
+            text-align: center;
+            color: var(--p-text-muted);
+            font-size: 0.82em;
+        }
+        .gms-igdb-attribution a {
+            color: var(--p-text-muted);
+            text-decoration: underline;
+        }
+        .gms-empty strong { color: var(--p-text); }
+
+        /* ============== Game Rentals admin sections ==============
+           Folded in from the standalone game_rentals.html so all
+           Games + Game Rentals admin lives on this single page
+           (design decision 2026-04-25). Visible master-only via the
+           .krevon-master-only wrapper class on each section. */
+        .gms-admin-divider {
+            margin: 3em 0 1.6em;
+            border: 0; border-top: 1px solid var(--p-border);
+        }
+        .gms-admin-h {
+            font-size: 1.5em; font-weight: 600;
+            color: var(--p-text); margin: 0 0 1em;
+        }
+        .gms-admin-h .desc {
+            display: block; font-size: 0.55em; font-weight: 400;
+            color: var(--p-text-muted); margin-top: 0.2em;
+        }
+        .gr-systems {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 0.8em;
+        }
+        .gr-system-card {
+            background: var(--p-bg); border: 1px solid var(--p-border);
+            border-radius: 6px; padding: 0.9em 1.0em;
+        }
+        .gr-system-card .gr-system-name {
+            font-size: 1.05em; font-weight: 600; color: var(--p-text);
+            display: flex; justify-content: space-between; align-items: center; gap: 0.6em;
+        }
+        /* AZURE de-pill: plain mono count; red text when full */
+        .gr-system-card .gr-slot-count {
+            font-family: ui-monospace, monospace;
+            font-size: 0.85em; font-weight: 700;
+            color: var(--p-text-muted);
+            white-space: nowrap; flex-shrink: 0;
+        }
+        .gr-system-card .gr-slot-count.full { color: #ff7b72; }
+        /* (.empty state styling intentionally absent — all pills should
+           look identical regardless of usage. Earlier rule muted the
+           text on 0-slots-in-use and made it look like a different
+           element type. Only the "full" state earns a visual
+           distinction, since that's an operator-actionable condition.) */
+        /* Base table styling comes from .p-table (portal.css). The
+           rules below extend that with rentals-specific bits — state
+           pill, returned-row dimming, the inline danger button. */
+        .gr-table tr.returned td { opacity: 0.55; }
+        /* AZURE de-pill: dot + word rental states */
+        .gr-table .gr-state-pill {
+            display: inline-flex; align-items: center; gap: 0.5em;
+            font-size: 0.78em; font-weight: 600;
+            text-transform: uppercase; letter-spacing: 0.04em; white-space: nowrap;
+        }
+        .gr-table .gr-state-pill::before { content: ''; width: 7px; height: 7px;
+            border-radius: 50%; background: currentColor; flex-shrink: 0; }
+        .gr-table .gr-state-pill.active   { color: #56d364; }
+        .gr-table .gr-state-pill.returned { color: var(--p-text-muted); }
+        .gr-table .danger-btn {
+            background: #2e1a1a; color: #ffa198;
+            border: 1px solid #f85149; border-radius: 4px;
+            padding: 0.2em 0.6em; cursor: pointer; font-size: 0.85em;
+        }
+        .gr-empty { color: var(--p-text-muted); font-style: italic; padding: 1.2em; text-align: center; }
+        .gr-meta-line { color: var(--p-text-muted); font-size: 0.88em; margin-bottom: 0.6em; }
+
+        /* Game Credits panel — separate ledger from PPV. */
+        .cr-week {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 0.7em;
+        }
+        .cr-tile {
+            background: var(--p-bg); border: 1px solid var(--p-border);
+            border-radius: 5px; padding: 0.7em 0.9em;
+        }
+        .cr-tile .label {
+            font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.08em;
+            color: var(--p-text-muted); margin-bottom: 0.2em;
+        }
+        .cr-tile .value {
+            font-family: ui-monospace, monospace; color: var(--p-text);
+            font-size: 1.55em; font-weight: 600;
+        }
+        .cr-tile.remaining .value { color: #56d364; }
+        .cr-tile.remaining.empty .value { color: #f85149; }
+        .cr-tile.used .value { color: #79b8ff; }
+        .cr-tile.bonus .value { color: #5dcaa5; }   /* green: no yellow in the UI */
+        .cr-week-meta {
+            margin-top: 0.7em; font-size: 0.85em;
+            color: var(--p-text-muted);
+            display: flex; gap: 1.2em; flex-wrap: wrap;
+        }
+        .cr-week-meta strong {
+            color: var(--p-text); font-family: ui-monospace, monospace;
+        }
+        .cr-form-row {
+            display: flex; gap: 0.5em; margin-top: 0.7em; flex-wrap: wrap;
+            align-items: center;
+        }
+        .cr-form-row label { min-width: 5em; color: var(--p-text-muted); font-size: 0.9em; }
+        .cr-form-row input[type="number"],
+        .cr-form-row input[type="text"],
+        .cr-form-row input[type="password"] {
+            background: var(--p-bg); color: var(--p-text);
+            border: 1px solid var(--p-border); border-radius: 4px;
+            padding: 0.45em 0.6em; font-size: 0.95em;
+            font-family: ui-monospace, monospace;
+        }
+        .cr-form-row input[type="number"] { width: 6em; text-align: right; }
+        .cr-form-row input[type="text"]   { flex: 1 1 22em; min-width: 14em; }
+        .cr-form-row input[type="password"] { width: 7em; letter-spacing: 0.2em; }
+        .cr-feedback { margin-top: 0.5em; min-height: 1.1em; font-size: 0.9em; }
+        .cr-feedback.ok  { color: #56d364; }
+        .cr-feedback.err { color: #f85149; }
+        .cr-amount-pos { color: #56d364; font-family: ui-monospace, monospace; font-weight: 600; }
+        .cr-amount-neg { color: #f85149; font-family: ui-monospace, monospace; font-weight: 600; }
+
+        /* On/Off toggle for the game credit ledger — same look as the
+           PPV credits toggle. When off, body gets .krevon-game-credits-off
+           and the grant form + week tiles dim out (toggle stays clickable
+           so admin can flip it back on). */
+        .gc-toggle-row {
+            display: flex; align-items: center; gap: 0.7em;
+            margin-bottom: 0.9em;
+        }
+        .credits-enable-toggle {
+            display: inline-flex; align-items: center;
+            gap: 0.55em;
+            color: var(--p-text); font-size: 0.9em;
+            cursor: pointer; user-select: none;
+        }
+        .credits-enable-toggle input {
+            position: absolute; opacity: 0; pointer-events: none;
+        }
+        .credits-enable-toggle .switch {
+            position: relative; display: inline-block;
+            width: 36px; height: 20px;
+            background: var(--p-surface-3, #2a3142);
+            border: 1px solid var(--p-border);
+            border-radius: 999px;
+            transition: background 0.15s, border-color 0.15s;
+            flex-shrink: 0;
+        }
+        .credits-enable-toggle .switch::after {
+            content: ''; position: absolute;
+            top: 1px; left: 1px;
+            width: 16px; height: 16px;
+            background: var(--p-text); border-radius: 50%;
+            transition: transform 0.15s, background 0.15s;
+        }
+        .credits-enable-toggle input:checked + .switch {
+            background: var(--p-accent); border-color: var(--p-accent);
+        }
+        .credits-enable-toggle input:checked + .switch::after {
+            transform: translateX(16px); background: #fff;
+        }
+        .credits-enable-toggle .label-text { color: var(--p-text-muted); }
+        .credits-enable-toggle input:checked ~ .label-text { color: var(--p-text); }
+        .gc-off-hint {
+            font-size: 0.85em; color: var(--p-text-muted);
+            font-style: italic;
+            display: none;
+        }
+        body.krevon-game-credits-off .gc-off-hint { display: inline; }
+        /* When credits are off, hide everything in the section except
+           the toggle row itself so the admin can flip it back on.
+           Mirrors the PPV pattern (body.krevon-ppv-credits-off in
+           ppv_movies.html). */
+        body.krevon-game-credits-off #gms-gc-card .cr-week,
+        body.krevon-game-credits-off #gms-gc-card .cr-week-meta,
+        body.krevon-game-credits-off #gms-gc-card .cr-form-row,
+        body.krevon-game-credits-off #gms-gc-card .cr-feedback,
+        body.krevon-game-credits-off #gms-gc-card h3,
+        body.krevon-game-credits-off #gms-gc-card > p {
+            display: none !important;
+        }
+        /* When off, strip the card entirely — no bg, no border, no
+           padding. Only the toggle row floats free, right-aligned,
+           matching the PPV behavior where the credits card vanishes
+           and just the toggle remains in the upper-right. */
+        body.krevon-game-credits-off #gms-gc-card {
+            background: transparent;
+            border: none;
+            padding: 0;
+            margin-bottom: 0.6em;
+        }
+        body.krevon-game-credits-off #gms-gc-card .gc-toggle-row {
+            margin-bottom: 0;
+            justify-content: flex-end;
+        }
+        /* The h2 title still lives in the toggle row — hide it too so
+           only the toggle + "OFF" hint show. */
+        body.krevon-game-credits-off #gms-gc-card .gc-toggle-row h2 {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <script src="/static/krevon_client.js"></script>
+    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/games_systems.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', initGamesPage);
+
+        async function initGamesPage() {
+            const content = `
+                <div class="p-page-title">
+                    <div>
+                        <h1>Games</h1>
+                        <p class="desc">Every retro game system in your library.
+                        Click a system to browse its games.</p>
+                    </div>
+                </div>
+                <div class="gms-toolbar">
+                    <span class="summary" id="gms-summary">Loading…</span>
+                </div>
+                <div class="gms-grid" id="gms-grid"></div>
+                <div class="gms-empty" id="gms-empty" style="display:none;"></div>
+                <!-- =========================================================
+                     Game Rentals admin (master-only). Folded in from the
+                     standalone game_rentals.html so all Games + Game Rentals
+                     master tools live here. Hidden on player portals via
+                     .krevon-master-only. -->
+                <div class="krevon-master-only">
+                    <hr class="gms-admin-divider">
+                    <h2 class="gms-admin-h">Game Rentals
+                        <span class="desc">Slot pool, active rentals, history, and the credit ledger that powers them.</span>
+                    </h2>
+
+                    <!-- Game Credits panel -->
+                    <div class="gr-section" id="gms-gc-card" style="display:none;">
+                        <div class="gc-toggle-row">
+                            <h2 style="margin:0; flex:1;">Game credits — this week</h2>
+                            <span class="gc-off-hint">credits OFF — rentals are free</span>
+                            <label class="credits-enable-toggle"
+                                   title="When off, game rentals don't debit credits. History is preserved across flips.">
+                                <input type="checkbox" id="gms-gc-enable-checkbox"
+                                       onchange="window.gmsGameCredits.toggleEnabled(this.checked)">
+                                <span class="switch" aria-hidden="true"></span>
+                                <span class="label-text">Credits</span>
+                            </label>
+                        </div>
+                        <div class="cr-week" id="gms-gc-tiles">
+                            <div class="cr-tile remaining"><div class="label">Remaining</div><div class="value" id="gms-gc-remaining">–</div></div>
+                            <div class="cr-tile used"><div class="label">Used</div><div class="value" id="gms-gc-used">–</div></div>
+                            <div class="cr-tile"><div class="label">Total</div><div class="value" id="gms-gc-total">–</div></div>
+                            <div class="cr-tile"><div class="label">Base</div><div class="value" id="gms-gc-base">–</div></div>
+                            <div class="cr-tile bonus"><div class="label">Bonuses</div><div class="value" id="gms-gc-bonus">–</div></div>
+                        </div>
+                        <div class="cr-week-meta">
+                            <span>Week: <strong id="gms-gc-weekkey">–</strong></span>
+                            <span>Resets: <strong id="gms-gc-weekend">–</strong></span>
+                            <span>Refund grace: <strong id="gms-gc-grace">–</strong></span>
+                        </div>
+                        <h3 style="margin:1.4em 0 0; font-size:1em; color:var(--p-text);">Grant bonus</h3>
+                        <p style="font-size:0.88em; color:var(--p-text-muted); margin:0.3em 0 0;">
+                            Add (or revoke, with negative amount) game credits for the current week. Same PIN that protects PPV settings.
+                        </p>
+                        <div class="cr-form-row">
+                            <label for="gms-gc-amount">Amount</label>
+                            <input type="number" id="gms-gc-amount" min="-99" max="99" step="1" placeholder="e.g. 25">
+                            <label for="gms-gc-note" style="min-width:auto;">Note</label>
+                            <input type="text" id="gms-gc-note" placeholder="Optional — what's it for?" maxlength="200">
+                        </div>
+                        <div class="cr-form-row">
+                            <label for="gms-gc-pin">PIN</label>
+                            <input type="password" id="gms-gc-pin" autocomplete="off" inputmode="numeric" placeholder="••••">
+                            <button type="button"
+                                    class="p-btn p-btn-primary"
+                                    onclick="window.gmsGameCredits.grant()">Grant</button>
+                        </div>
+                        <div id="gms-gc-feedback" class="cr-feedback"></div>
+                    </div>
+
+                    <div class="gr-section" id="gms-gr-pool-card" style="display:none;">
+                        <h2>Slot pool</h2>
+                        <div class="gr-meta-line" id="gms-gr-pool-meta"></div>
+                        <div class="gr-systems" id="gms-gr-systems"></div>
+                    </div>
+
+                    <div class="gr-section" id="gms-gr-active-card" style="display:none;">
+                        <h2>Active rentals</h2>
+                        <div id="gms-gr-active-body"></div>
+                    </div>
+
+                    <div class="gr-section" id="gms-gr-history-card" style="display:none;">
+                        <h2>Recent rentals (active + returned)</h2>
+                        <div class="gr-meta-line">Most recent first, capped at 200 rows.</div>
+                        <div id="gms-gr-history-body"></div>
+                    </div>
+                </div>
+
+                <div class="gms-igdb-attribution">
+                    Game cover art, titles, and descriptions powered by
+                    <a href="https://www.igdb.com/" target="_blank" rel="noopener noreferrer">IGDB.com</a>.
+                </div>
+            `;
+            if (window.krevonCommon && window.krevonCommon.createPageLayout) {
+                document.body.innerHTML = await window.krevonCommon.createPageLayout('Games', content);
+            } else {
+                document.body.innerHTML = content;
+            }
+            await loadSystems();
+            // Master-only: load rental admin + game credit panels.
+            // No-op on player portals because the routes 503 (player
+            // role doesn't ship a games_rentals config).
+            loadRentalAdmin();
+            window.gmsGameCredits.refresh();
+            // Auto-refresh rentals + credits every 15s when visible.
+            // Stash the interval ID + cancel on pagehide so a soft-
+            // navigation away doesn't leave a zombie timer chasing
+            // detached DOM nodes.
+            const refreshTimer = setInterval(() => {
+                if (!document.hidden) {
+                    loadRentalAdmin();
+                    window.gmsGameCredits.refresh();
+                }
+            }, 15000);
+            window.addEventListener('pagehide', () => clearInterval(refreshTimer));
+            const pinEl = document.getElementById('gms-gc-pin');
+            if (pinEl) pinEl.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') window.gmsGameCredits.grant();
+            });
+        }
+
+        async function loadSystems() {
+            const grid = document.getElementById('gms-grid');
+            const empty = document.getElementById('gms-empty');
+            const summary = document.getElementById('gms-summary');
+            grid.innerHTML = '';
+            empty.style.display = 'none';
+
+            let systems = [];
+            try {
+                systems = await window.krevonApi.get('library/games/systems');
+            } catch (e) {
+                summary.textContent = 'Failed to load systems.';
+                console.error('library/games/systems failed:', e);
+                return;
+            }
+
+            if (!systems.length) {
+                summary.textContent = '';
+                empty.style.display = '';
+                empty.innerHTML = `
+                    <p><strong>No game systems found yet.</strong></p>
+                    <p>Put your game files in your Games folder, one folder per
+                       console (<code>nes</code>, <code>snes</code>, <code>genesis</code> …),
+                       then rescan under <strong>Library Admin</strong>. No Games folder yet?
+                       Add one there too.</p>
+                `;
+                return;
+            }
+
+            const totalGames = systems.reduce((acc, s) => acc + (s.game_count || 0), 0);
+            summary.textContent = `${systems.length} system${systems.length === 1 ? '' : 's'} · ${totalGames} game${totalGames === 1 ? '' : 's'} total`;
+
+            grid.innerHTML = systems.map(renderSystemCard).join('');
+            grid.querySelectorAll('.gms-card').forEach(el => {
+                el.addEventListener('click', () => {
+                    const sys = el.getAttribute('data-system');
+                    if (sys) location.href = `/static/game_system_detail.html?system=${encodeURIComponent(sys)}`;
+                });
+            });
+            // Master-only: edit affordance opens upload/remove flow
+            // and stops click bubbling so the card itself doesn't
+            // navigate. The button is hidden on player portals
+            // anyway via .krevon-master-only.
+            grid.querySelectorAll('.gms-image-edit').forEach(btn => {
+                btn.addEventListener('click', (ev) => handleSystemImageEditClick(btn, ev));
+            });
+        }
+
+        function renderSystemCard(s) {
+            const sys = s.system || '';
+            const label = systemDisplayName(sys);
+            const count = s.game_count || 0;
+            const enriched = s.has_metadata_count || 0;
+            const enrichPct = count > 0 ? Math.round((enriched / count) * 100) : 0;
+            // Enrichment count is admin-only metadata (clients don't
+            // need to see how complete the IGDB sweep is). The
+            // .krevon-master-only class is hidden on player boxes by
+            // common.js's role-aware nav pass — no per-render gate
+            // needed beyond the class.
+            const enrichPill = enriched > 0
+                ? `<span class="gms-meta-pill enriched krevon-master-only">${enriched} enriched (${enrichPct}%)</span>`
+                : '';
+
+            // Cache-bust the banner URL with a per-load random tag so
+            // an admin who just uploaded a replacement sees the new
+            // image instead of the cached old one.
+            const banner = s.image_url
+                ? `<div class="gms-card-banner" style="background-image:url('${escapeHtml(s.image_url)}?v=${Date.now()}');"></div>`
+                : '';
+            const noBannerClass = s.image_url ? '' : ' no-banner';
+            // Edit affordance is master-only via the .krevon-master-only
+            // class — hidden on player portals by default.css.
+            const hasImage = !!s.image_url;
+            const editLabel = hasImage ? '📷 Change' : '📷 Add image';
+            const imageEdit = `
+                <button type="button" class="gms-image-edit krevon-master-only"
+                        data-system="${escapeHtml(sys)}"
+                        data-has-image="${hasImage ? '1' : '0'}"
+                        title="Upload a banner image for ${escapeHtml(label)} (recommended 1600×500 px, JPG/PNG/WebP, ≤5 MB)">${escapeHtml(editLabel)}</button>`;
+
+            return `
+                <div class="gms-card${noBannerClass}" data-system="${escapeHtml(sys)}" title="${escapeHtml(label)}">
+                    ${banner}
+                    ${imageEdit}
+                    <div class="gms-card-body">
+                        <div class="gms-system-label">${escapeHtml(label)}</div>
+                        <div class="gms-system-meta">
+                            <span class="gms-meta-pill">${count} game${count === 1 ? '' : 's'}</span>
+                            ${enrichPill}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Hidden file input shared by all card edit buttons. Created
+        // once per page load — single per-card inputs would balloon
+        // the DOM unnecessarily.
+        function _ensureSystemArtFileInput() {
+            let inp = document.getElementById('gms-art-file-input');
+            if (inp) return inp;
+            inp = document.createElement('input');
+            inp.type = 'file';
+            inp.id = 'gms-art-file-input';
+            inp.accept = 'image/jpeg,image/png,image/webp';
+            inp.style.display = 'none';
+            document.body.appendChild(inp);
+            return inp;
+        }
+
+        async function handleSystemImageEditClick(btn, ev) {
+            // Stop the click from bubbling up to the card (which
+            // would navigate to the detail page).
+            ev.stopPropagation();
+            const sys = btn.getAttribute('data-system');
+            const hasImage = btn.getAttribute('data-has-image') === '1';
+            if (!sys) return;
+
+            // If there's already an image, give a quick choose: replace
+            // or remove. Tiny native confirm — keeps this feature
+            // out of modal-heavy territory.
+            if (hasImage) {
+                const choice = window.prompt(
+                    `Banner image for "${systemDisplayName(sys)}":\n\n` +
+                    `Type "remove" to delete it, or just click OK to choose a new file.`,
+                    ''
+                );
+                if (choice === null) return;     // cancel
+                if (choice.trim().toLowerCase() === 'remove') {
+                    await removeSystemImage(sys);
+                    return;
+                }
+            }
+
+            const inp = _ensureSystemArtFileInput();
+            inp.value = '';
+            inp.onchange = async () => {
+                const file = inp.files && inp.files[0];
+                if (!file) return;
+                await uploadSystemImage(sys, file);
+            };
+            inp.click();
+        }
+
+        async function uploadSystemImage(sys, file) {
+            const form = new FormData();
+            form.append('file', file);
+            try {
+                const url = `/library/games/system/${encodeURIComponent(sys)}/image`;
+                const resp = await fetch(url, { method: 'POST', body: form });
+                if (!resp.ok) {
+                    const body = await resp.json().catch(() => ({}));
+                    alert(`Upload failed: ${body.detail || resp.statusText}`);
+                    return;
+                }
+                await loadSystems();
+            } catch (e) {
+                alert(`Upload failed: ${e.message || e}`);
+            }
+        }
+
+        async function removeSystemImage(sys) {
+            try {
+                const url = `/library/games/system/${encodeURIComponent(sys)}/image`;
+                const resp = await fetch(url, { method: 'DELETE' });
+                if (!resp.ok) {
+                    const body = await resp.json().catch(() => ({}));
+                    alert(`Remove failed: ${body.detail || resp.statusText}`);
+                    return;
+                }
+                await loadSystems();
+            } catch (e) {
+                alert(`Remove failed: ${e.message || e}`);
+            }
+        }
+
+        // System slug → display name. Slugs come from the immediate
+        // subfolder name under library_roots.games (lowercased). Map
+        // common platforms to friendly names; fall back to capitalize-
+        // first-letter for unknown ones.
+        // systemDisplayName(slug) — provided by /static/games_systems.js
+        // (shared with game_system_detail.html and games_tv_browse.html).
+        // ============================================================
+        // Game Rentals admin (folded in from game_rentals.html). All
+        // master-only — these calls 503 on player portals and the
+        // markup is wrapped in .krevon-master-only so it's hidden anyway.
+        // ============================================================
+
+        let _gmsRentalSystemsCache = [];
+
+        async function loadRentalAdmin() {
+            // Probe one available-slots call to detect rentals config.
+            let systems = _gmsRentalSystemsCache;
+            if (!systems.length) {
+                try {
+                    systems = await window.krevonApi.get('library/games/systems');
+                } catch (e) { console.warn('library/games/systems failed:', e); }
+                _gmsRentalSystemsCache = systems || [];
+            }
+            let poolEnabled = true;
+            let perSystem = [];
+            if (!systems.length) {
+                try {
+                    await window.krevonApi.get('games/rentals/available-slots/__probe__');
+                } catch (e) {
+                    if (e && e.status === 503) poolEnabled = false;
+                }
+            } else {
+                for (const s of systems) {
+                    try {
+                        const slot = await window.krevonApi.get(
+                            'games/rentals/available-slots/' + encodeURIComponent(s.system),
+                        );
+                        perSystem.push({ system: s.system, ...slot });
+                    } catch (e) {
+                        if (e && e.status === 503) { poolEnabled = false; break; }
+                    }
+                }
+            }
+            // Game rentals are always-on as of 2026-05-01; the
+            // "not configured" banner was removed since users no
+            // longer need to set a games_rentals block to enable.
+            // poolEnabled can still come back false transiently
+            // during boot — hide the cards in that case so the page
+            // doesn't render half-empty grids.
+            const gcCard = document.getElementById('gms-gc-card');
+            const poolCard = document.getElementById('gms-gr-pool-card');
+            const activeCard = document.getElementById('gms-gr-active-card');
+            const histCard = document.getElementById('gms-gr-history-card');
+            if (gcCard) gcCard.style.display = poolEnabled ? '' : 'none';
+            if (poolCard) poolCard.style.display = poolEnabled ? '' : 'none';
+            if (activeCard) activeCard.style.display = poolEnabled ? '' : 'none';
+            if (histCard) histCard.style.display = poolEnabled ? '' : 'none';
+            if (!poolEnabled) return;
+
+            renderGmsPool(perSystem);
+
+            let active = [], history = [];
+            try { active  = (await window.krevonApi.get('games/rentals')).rentals || []; } catch (e) {}
+            try { history = (await window.krevonApi.get('games/rentals/all')).rentals || []; } catch (e) {}
+            renderGmsActive(active);
+            renderGmsHistory(history);
+        }
+
+        function renderGmsPool(perSystem) {
+            const meta = document.getElementById('gms-gr-pool-meta');
+            const grid = document.getElementById('gms-gr-systems');
+            if (!perSystem.length) {
+                meta.textContent = 'No systems configured.'; grid.innerHTML = ''; return;
+            }
+            const totalSlots = perSystem.reduce((acc, s) => acc + (s.total || 0), 0);
+            const totalUsed = perSystem.reduce((acc, s) => acc + (s.used || 0), 0);
+            meta.textContent = `${perSystem.length} system${perSystem.length === 1 ? '' : 's'} · ${totalUsed} of ${totalSlots} slots in use`;
+            grid.innerHTML = perSystem.map(s => {
+                const cls = s.available === 0 ? 'full' : (s.used === 0 ? 'empty' : '');
+                return `
+                    <div class="gr-system-card">
+                        <div class="gr-system-name">
+                            <span>${escapeHtml(systemDisplayName(s.system))}</span>
+                            <span class="gr-slot-count ${cls}">${s.used} / ${s.total}</span>
+                        </div>
+                        <div style="font-size:0.82em; color:var(--p-text-muted); margin-top:0.3em;">
+                            Channels ${s.pool_channels[0]}–${s.pool_channels[s.pool_channels.length - 1]}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderGmsActive(rentals) {
+            const body = document.getElementById('gms-gr-active-body');
+            if (!rentals.length) { body.innerHTML = '<div class="gr-empty">No active rentals right now.</div>'; return; }
+            body.innerHTML = `
+                <table class="p-table gr-table">
+                    <thead><tr>
+                        <th>System</th><th>Slot ch</th><th>Rented at</th><th>Library entry</th><th></th>
+                    </tr></thead>
+                    <tbody>${rentals.map(gmsActiveRow).join('')}</tbody>
+                </table>
+            `;
+            body.querySelectorAll('button[data-rental-id]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const id = btn.getAttribute('data-rental-id');
+                    if (!confirm(`End rental ${id} now? The slot frees up and the channel goes back to hidden.`)) return;
+                    btn.disabled = true; btn.textContent = '…';
+                    try {
+                        await window.krevonApi.delete(`games/rentals/${id}`);
+                        await loadRentalAdmin();
+                    } catch (e) {
+                        alert('Force-return failed: ' + (e.detail || e.message || e));
+                        btn.disabled = false; btn.textContent = 'Force return';
+                    }
+                });
+            });
+        }
+
+        function gmsActiveRow(r) {
+            // library_title comes from the LEFT JOIN in
+            // GameRentalsIO._list_where. Falls back to the bare entry
+            // id if the library row was deleted under us — rare, but
+            // possible during operator cleanup, and "#123" still tells
+            // you which rental you're looking at.
+            const titleCell = r.library_title
+                ? escapeHtml(r.library_title)
+                : `<span class="krevon-text-muted">#${r.library_entry_id}</span>`;
+            return `
+                <tr>
+                    <td>${escapeHtml(systemDisplayName(r.system))}</td>
+                    <td><strong>${r.slot_channel}</strong></td>
+                    <td>${escapeHtml(gmsFmtTime(r.rented_at))}</td>
+                    <td>${titleCell}</td>
+                    <td><button class="danger-btn" data-rental-id="${r.id}">Force return</button></td>
+                </tr>
+            `;
+        }
+
+        function renderGmsHistory(rentals) {
+            const body = document.getElementById('gms-gr-history-body');
+            if (!rentals.length) { body.innerHTML = '<div class="gr-empty">No rentals yet.</div>'; return; }
+            body.innerHTML = `
+                <table class="p-table gr-table">
+                    <thead><tr>
+                        <th>#</th><th>State</th><th>System</th><th>Slot ch</th>
+                        <th>Library entry</th><th>Rented</th><th>Returned</th>
+                    </tr></thead>
+                    <tbody>${rentals.map(gmsHistoryRow).join('')}</tbody>
+                </table>
+            `;
+        }
+
+        function gmsHistoryRow(r) {
+            const cls = r.state === 'returned' ? 'returned' : '';
+            const titleCell = r.library_title
+                ? escapeHtml(r.library_title)
+                : `<span class="krevon-text-muted">#${r.library_entry_id}</span>`;
+            return `
+                <tr class="${cls}">
+                    <td>${r.id}</td>
+                    <td><span class="gr-state-pill ${r.state}">${r.state}</span></td>
+                    <td>${escapeHtml(systemDisplayName(r.system))}</td>
+                    <td>${r.slot_channel}</td>
+                    <td>${titleCell}</td>
+                    <td>${escapeHtml(gmsFmtTime(r.rented_at))}</td>
+                    <td>${r.returned_at ? escapeHtml(gmsFmtTime(r.returned_at)) : '—'}</td>
+                </tr>
+            `;
+        }
+
+        function gmsFmtTime(iso) {
+            if (!iso) return '';
+            const d = new Date(iso + (iso.endsWith('Z') ? '' : 'Z'));
+            if (isNaN(d.getTime())) return iso;
+            return d.toLocaleString(undefined, {
+                month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit',
+            });
+        }
+
+        // ============================================================
+        // Game Credits — separate ledger from PPV (design decision
+        // 2026-04-25). Same shape as PPV's credits widget but reads
+        // from /games/credits/* and grants to the games pool only.
+        // ============================================================
+        window.gmsGameCredits = (() => {
+            function setFeedback(kind, msg) {
+                const el = document.getElementById('gms-gc-feedback'); if (!el) return;
+                el.className = 'cr-feedback ' + (kind || '');
+                el.textContent = msg || '';
+                if (kind === 'ok') {
+                    setTimeout(() => {
+                        if (el.textContent === msg) { el.className = 'cr-feedback'; el.textContent = ''; }
+                    }, 4500);
+                }
+            }
+            function setText(id, val) {
+                const el = document.getElementById(id); if (el) el.textContent = val;
+            }
+            async function refresh() {
+                try {
+                    const s = await window.krevonApi.get('games/credits/status');
+                    const rem = Number(s?.remaining ?? 0);
+                    setText('gms-gc-remaining', String(rem));
+                    setText('gms-gc-used', String(Number(s?.used ?? 0)));
+                    setText('gms-gc-total', String(Number(s?.total_allowance ?? 0)));
+                    setText('gms-gc-base', String(Number(s?.base_allowance ?? 0)));
+                    const bonus = Number(s?.bonus_total ?? 0);
+                    setText('gms-gc-bonus', (bonus >= 0 ? '+' : '') + bonus);
+                    setText('gms-gc-weekkey', s?.week_key || '–');
+                    setText('gms-gc-weekend', s?.week_ends_at ? new Date(s.week_ends_at).toLocaleString() : '–');
+                    const grace = Number(s?.grace_seconds ?? 0);
+                    setText('gms-gc-grace', grace ? `${Math.round(grace / 60)} min` : '–');
+                    const remTile = document.getElementById('gms-gc-remaining')?.closest('.cr-tile');
+                    if (remTile) remTile.classList.toggle('empty', rem <= 0);
+                    // Sync the on/off toggle with server state.
+                    const enabled = (s?.enabled !== false);   // default true
+                    const cb = document.getElementById('gms-gc-enable-checkbox');
+                    if (cb) cb.checked = enabled;
+                    document.body.classList.toggle('krevon-game-credits-off', !enabled);
+                } catch (e) {
+                    if (!(e && e.status === 503)) console.warn('games/credits/status failed', e);
+                }
+            }
+            async function toggleEnabled(on) {
+                // Optimistic UI: flip the body class immediately, roll
+                // back if the server rejects.
+                document.body.classList.toggle('krevon-game-credits-off', !on);
+                try {
+                    await window.krevonApi.post('games/credits/settings', { enabled: !!on });
+                    refresh();   // re-pull status so tiles + bonus number align
+                } catch (e) {
+                    // Roll back checkbox + class.
+                    const cb = document.getElementById('gms-gc-enable-checkbox');
+                    if (cb) cb.checked = !on;
+                    document.body.classList.toggle('krevon-game-credits-off', on);
+                    setFeedback('err', 'Toggle failed: ' + (e.detail || e.message || e));
+                }
+            }
+            async function grant() {
+                const amount = parseInt(document.getElementById('gms-gc-amount').value, 10);
+                const note = (document.getElementById('gms-gc-note').value || '').trim();
+                const pin = (document.getElementById('gms-gc-pin').value || '').trim();
+                if (!Number.isFinite(amount) || amount === 0) {
+                    setFeedback('err', 'Amount must be a non-zero integer (-99 to +99).'); return;
+                }
+                if (!pin) { setFeedback('err', 'PIN is required.'); return; }
+                try {
+                    const resp = await window.krevonApi.post('games/credits/bonus', { amount, note, pin });
+                    document.getElementById('gms-gc-amount').value = '';
+                    document.getElementById('gms-gc-note').value = '';
+                    document.getElementById('gms-gc-pin').value = '';
+                    const verb = amount > 0 ? `+${amount} game credit${amount === 1 ? '' : 's'} granted` : `${amount} game credit${amount === -1 ? '' : 's'} clawed back`;
+                    setFeedback('ok', verb + '.');
+                    refresh();
+                } catch (e) {
+                    if (e && (e.status === 401 || e.status === 403)) setFeedback('err', 'Incorrect PIN.');
+                    else setFeedback('err', 'Grant failed: ' + (e.detail || e.message || e));
+                }
+            }
+            return { refresh, grant, toggleEnabled };
+        })();
+    </script>
+</body>
+</html>

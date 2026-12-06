@@ -1,0 +1,17 @@
+#!/bin/bash
+# Krevon Server .pkg, after the app is in /Applications (runs as root).
+#
+# Start it for the person at the Mac, as the Windows installer does: the
+# first time it asks for the media folder, after an update it is simply
+# back (the server was quit by preinstall). It lives in the menu bar;
+# the installer's last page says where to look.
+
+GUI_USER=$(stat -f '%Su' /dev/console)
+GUI_UID=$(id -u "$GUI_USER" 2>/dev/null || true)
+APP="/Applications/Krevon Server.app"
+
+if [ -d "$APP" ] && [ -n "$GUI_UID" ] && [ "$GUI_USER" != root ] && [ "$GUI_USER" != loginwindow ]; then
+    echo "[krevon-server postinstall] starting Krevon Server for $GUI_USER"
+    launchctl asuser "$GUI_UID" sudo -u "$GUI_USER" open -g "$APP" || true
+fi
+exit 0

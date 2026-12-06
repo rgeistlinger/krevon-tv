@@ -1,0 +1,6 @@
+{
+  "station_conf": {
+    "network_name": "New Web Channel", "channel_number": 100, "network_type": "web",
+    "web_url": "/static/weather/"
+  }
+}
