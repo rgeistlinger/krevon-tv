@@ -271,6 +271,7 @@ docs/*
 !docs/install-server-app.md
 !docs/install-player.md
 !docs/install-windows-player.md
+!docs/remote.md
 !docs/first-channel.md
 !docs/optional-services.md
 !docs/config-reference.md
