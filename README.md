@@ -121,7 +121,7 @@ cd krevon
 
 # On each Linux TV box (Debian / Ubuntu / Mint, Raspberry Pi OS), the release
 # that matches your server:
-git clone --branch v1.0.0 https://github.com/rgeistlinger/krevon-tv ~/Krevon && cd ~/Krevon
+git clone --branch v1.0.1 https://github.com/rgeistlinger/krevon-tv ~/Krevon && cd ~/Krevon
 sudo bash install/system-deps.sh && bash install.sh   # answer yes to "set this box up as a TV"
 # The TV shows a QR code: finish setup on your phone. Then in the server's
 # portal, Server → Health: approve the 4-digit code the TV shows.
