@@ -8,7 +8,7 @@
 // portal's design system), which this file appends once if the page did
 // not link it itself. PORTAL_ASSET_VERSION is the cache-buster on both;
 // bump it whenever theme CSS changes in a way users must see at once.
-const PORTAL_ASSET_VERSION = 'portal80';
+const PORTAL_ASSET_VERSION = 'portal81';
 window.PORTAL_ASSET_VERSION = PORTAL_ASSET_VERSION;
 
 function _themeSheetHref(name) {
@@ -150,7 +150,7 @@ async function createMainMenu() {
                      /player/emulator/* endpoints (same origin). The
                      older standalone /emulator route on Mac player
                      stays as a backwards-compat URL. -->
-                <a class="nav-link krevon-player-only" href="/static/controllers.html" data-nav="controllers" style="display:none"><span class="ico">◉</span><span>Controllers</span></a>
+                <a class="nav-link krevon-player-only" href="/static/controllers.html" data-nav="controllers" data-feature="games" style="display:none"><span class="ico">◉</span><span>Controllers</span></a>
                 <a class="nav-link krevon-player-only" href="/static/player_channels.html" data-nav="player-channels" style="display:none"><span class="ico">▤</span><span>Channel Visibility</span></a>
                 <button class="nav-link krevon-player-only" type="button" style="display:none"
                         onclick="window.krevonCommon.openSyncModal(event); return false;"><span class="ico">⟲</span><span>Sync</span></button>
@@ -727,6 +727,14 @@ async function applyHeadlessNavTweaks() {
                 el.style.display = 'none';
             });
         }
+        // Watch Live TV is the server's (its broadcaster): not on a TV's
+        // own portal (2026-12-06). A body-role CSS rule too, as
+        // the signed-in nav pass may show it again.
+        if (role === 'player') {
+            document.querySelectorAll('.krevon-watchtv-nav').forEach(el => {
+                el.style.display = 'none';
+            });
+        }
     } catch (_) {
         // server-info endpoint missing or failed — leave nav alone
     }
@@ -765,7 +773,9 @@ function _applyFeatureNavHiding(features) {
     // re-show on the next page load if the user re-enables the
     // feature) — just style display:none.
     // p-subnav tabs gate the same way (e.g. the PPV tab on Movies).
-    document.querySelectorAll('.nav-link[data-feature], .p-subnav-link[data-feature]').forEach(el => {
+    // Sections of a page tagged data-feature (the Home page's game rentals)
+    // go the same way.
+    document.querySelectorAll('.nav-link[data-feature], .p-subnav-link[data-feature], .p-rail-section[data-feature]').forEach(el => {
         const name = el.getAttribute('data-feature');
         if (features && features[name] === false) {
             el.style.display = 'none';

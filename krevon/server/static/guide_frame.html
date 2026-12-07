@@ -19,7 +19,7 @@
     </div>
 </div>
 <script src="/static/krevon_client.js"></script>
-<script src="/static/common.js?v=portal80"></script>
+<script src="/static/common.js?v=portal81"></script>
 <script>
 /*
  * Guide grid: one row per channel, one column per half hour, starting at
@@ -144,12 +144,16 @@
 
     // ---- channels ------------------------------------------------------
 
-    // Channel numbers this TV hides. Only a player answers this; on the
-    // server the list is empty.
+    // Channel numbers this TV hides, and the ones it doesn't carry at all
+    // (the Apple TV: Games; 2026-12-06). Only a player answers
+    // this; on the server the list is empty.
     async function hiddenOnThisPlayer() {
         try {
             const res = await fetch('/player/disabled-channels', { cache: 'no-store' });
-            if (res.ok) return new Set((await res.json()).disabled_channels || []);
+            if (res.ok) {
+                const j = await res.json();
+                return new Set([...(j.disabled_channels || []), ...(j.unavailable_channels || [])]);
+            }
         } catch (_) { /* not a player */ }
         return new Set();
     }

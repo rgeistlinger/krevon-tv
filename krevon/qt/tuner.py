@@ -267,11 +267,8 @@ class Tuner:
             self._exit_requested = True
             return "exit"
         if cmd == "stop":
-            # The remote's Stop: like a channel change it wakes whatever
-            # the tuner is waiting on; the main loop then stops playback.
-            with self._pending_lock:
-                self._pending = ("stop", None)
-                self._pending_rel = 0
+            # Stop does nothing on live TV (2026-12-06); the server no
+            # longer sends it, this only covers an older server.
             return None
         if cmd == "guide":
             try:
@@ -660,10 +657,6 @@ class Tuner:
                 if not stations:
                     time.sleep(0.5)
                     continue
-                if mode == "stop":
-                    self._stopped(stations[channel_index]
-                                  if 0 <= channel_index < len(stations) else {})
-                    continue
                 if mode == "direct":
                     # Hidden-channel hard block. Per-box hidden
                     # channels must be untunable by ANY path — a
@@ -939,30 +932,6 @@ class Tuner:
                 # Bounded so a station-conf fix landing via sync
                 # self-heals without a manual channel flip.
                 self._wait_for_change(timeout=300.0)
-
-    def _stopped(self, station: dict) -> None:
-        """The remote's Stop on a channel (2026-12-03): playback stops and
-        the channel's off-air pattern loops until the next channel change,
-        as the Mac player's Stop leaves it. It used to send "exit", which
-        ended the tuner and left the TV frozen with a dead remote."""
-        net_name = station.get("network_name", "")
-        _log.info("Stop: playback stopped on %s until the next channel change",
-                  net_name or "?")
-        pattern = (_screens.resolve(station, "offair")
-                   or "runtime/off_air_pattern.mp4")
-        self._take_pending_screens(pattern)
-        try:
-            self._mpv.send_command("set", "loop-file", "inf")
-            self._mpv.play(pattern)
-        except Exception as e:
-            _log.warning("stop: off-air pattern play raised: %s", e)
-        _now_status_socket_write("stopped", net_name,
-                                 station.get("channel_number"), title="Stopped")
-        self._wait_for_change()
-        try:
-            self._mpv.send_command("set", "loop-file", "no")
-        except Exception:
-            pass
 
     # ---------------- channel-change banner ----------------
 

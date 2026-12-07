@@ -68,3 +68,9 @@ Player/KrevonPlayer/LocalAddOns/
 # Each machine names its own server code checkout (Server/code-repo.sh)
 Server/code-repo.local
 installer/notary-profile.local
+TV/GUIDE_SPEC.md
+TV/WEATHER_SPEC.md
+TV/TVSHOWS_SPEC.md
+TV/PPV_SPEC.md
+TV/MUSIC_SPEC.md
+TV/STUDIO_SPEC.md

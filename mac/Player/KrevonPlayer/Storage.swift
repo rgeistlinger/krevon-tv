@@ -35,18 +35,30 @@ enum Storage {
     /// could fail and crashing on a path lookup is over-reaction.
     /// Cached so we resolve + log the fallback message at most once.
     private static let cachedRoot: URL = {
+        // An Apple TV app keeps its data in Caches (tvOS gives an app no
+        // other lasting local storage; the system may clear it, and the
+        // next sync from the master fills it again).
+        #if os(tvOS)
+        let place: FileManager.SearchPathDirectory = .cachesDirectory
+        #else
+        let place: FileManager.SearchPathDirectory = .applicationSupportDirectory
+        #endif
         if let appSupport = try? FileManager.default.url(
-            for: .applicationSupportDirectory,
+            for: place,
             in: .userDomainMask,
             appropriateFor: nil,
             create: true
         ) {
             return appSupport.appendingPathComponent("KrevonPlayer", isDirectory: true)
         }
+        #if os(macOS)
         // Fallback: ~/KrevonPlayer. Not where macOS conventions say data
         // should live, but at least the app keeps running and the user
         // can find the files. Surfaced in the log so it's debuggable.
         let home = FileManager.default.homeDirectoryForCurrentUser
+        #else
+        let home = FileManager.default.temporaryDirectory
+        #endif
         let fallback = home.appendingPathComponent("KrevonPlayer", isDirectory: true)
         NSLog("%@", "[Storage] WARNING: Application Support unavailable, falling back to \(fallback.path)")
         return fallback

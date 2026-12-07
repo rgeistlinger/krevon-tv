@@ -298,7 +298,7 @@ class MainConfig(BaseModel):
     # an "unknown key" on every boot.
     ppv_stream: Optional[Dict[str, Any]] = None
 
-    # Local AI optional modules (media_segments_and_local_ai plan).
+    # Local LLM optional modules (media_segments_and_local_ai plan).
     # Nested config blocks read by transcripts_agent (Whisper library
     # transcription) and break_judge_agent (LLM commercial-break
     # judgment) on every tick; the Features page toggles `enabled`

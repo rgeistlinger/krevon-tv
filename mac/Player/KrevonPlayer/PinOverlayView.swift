@@ -63,7 +63,7 @@ struct PinOverlayView: View {
                         .font(.system(size: 14))
                         .foregroundColor(.white.opacity(0.7))
                 } else {
-                    Text("Use the remote's number keys. Esc to cancel.")
+                    Text(Self.hint)
                         .font(.system(size: 13))
                         .foregroundColor(.white.opacity(0.5))
                 }
@@ -78,6 +78,7 @@ struct PinOverlayView: View {
                     )
             )
         }
+        #if os(macOS)
         // Make the whole overlay focusable so .onKeyPress fires.
         .focusable()
         .focusEffectDisabled()
@@ -85,8 +86,20 @@ struct PinOverlayView: View {
             handleKey(press)
             return .handled
         }
+        #endif
     }
 
+    // The Apple TV: digits come from a paired keyboard remote (KeyboardRemote)
+    // or the phone remote (the /player/channels/digit route), both through
+    // ChannelInputBuffer; Back (either remote) cancels. The Siri Remote has
+    // no number keys.
+    #if os(macOS)
+    private static let hint = "Use the remote's number keys. Esc to cancel."
+    #else
+    private static let hint = "Type the PIN with a remote's number keys or the phone remote. Back to cancel."
+    #endif
+
+    #if os(macOS)
     private func handleKey(_ press: KeyPress) {
         if submitting { return }
         // Esc cancels.
@@ -109,4 +122,5 @@ struct PinOverlayView: View {
             gate.appendPinDigit(digit)
         }
     }
+    #endif
 }

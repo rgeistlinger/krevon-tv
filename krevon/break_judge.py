@@ -357,8 +357,8 @@ def _unload(model: str, endpoint: str) -> None:
 
 def llm_settings(cfg: Optional[dict] = None) -> "tuple[str, str]":
     """(Ollama address, model) as this server uses them: main_config's
-    break_judge block (set on Server -> Features -> Local AI), else the
-    environment's defaults. Every local-AI job asks here."""
+    break_judge block (set on Server -> Features -> Local LLM), else the
+    environment's defaults. Every local-LLM job asks here."""
     if cfg is None:
         try:
             from krevon.station_io import StationIO

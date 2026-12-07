@@ -103,7 +103,16 @@ actor MasterClient {
         // KrevonPlayer-prefixed UA so the master's presence middleware
         // recognizes our requests as belonging to a player.
         let bundleVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "?"
-        extraHeaders["User-Agent"] = "KrevonPlayer/\(bundleVer) (macOS; \(host))"
+        // The platform the server's Clients page labels the box with
+        // (the Apple TV said macOS until 2026-12-06).
+        #if os(tvOS)
+        let os = "tvOS"
+        #elseif os(iOS)
+        let os = "iOS"
+        #else
+        let os = "macOS"
+        #endif
+        extraHeaders["User-Agent"] = "KrevonPlayer/\(bundleVer) (\(os); \(host))"
         // Cloudflare Access (Option A): when this Mac reaches the master over
         // the public tunnel, the master's sync endpoints (db/dump, credentials,
         // confs) sit behind a CF Access service-token policy. Attach the token

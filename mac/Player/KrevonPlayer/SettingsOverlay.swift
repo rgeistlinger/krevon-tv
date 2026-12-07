@@ -36,7 +36,7 @@ struct SettingsOverlay: View {
 
     /// Section the rail focus is on, derived from the shared index.
     private var selectedSection: Section {
-        let all = Section.allCases
+        let all = Section.offered
         let idx = min(max(0, playerState.settingsSelectedIndex), all.count - 1)
         return all[idx]
     }
@@ -54,7 +54,7 @@ struct SettingsOverlay: View {
                 .transition(.opacity)
 
             GeometryReader { geo in
-                let m = Metrics(height: geo.size.height)
+                let m = Metrics(height: geo.size.height * Self.scale)
                 HStack(spacing: 0) {
                     Spacer()
                     panel(m)
@@ -62,7 +62,7 @@ struct SettingsOverlay: View {
                             // Wider on a big screen so couch-distance
                             // text isn't cramped, but capped so it
                             // never eats the whole TV.
-                            width: min(geo.size.width * 0.42, m.panelMaxWidth),
+                            width: min(geo.size.width * Self.widthFraction, m.panelMaxWidth),
                             height: geo.size.height
                         )
                 }
@@ -74,9 +74,16 @@ struct SettingsOverlay: View {
             // AppDelegate key monitor routes the d-pad here while
             // it's up (keyboard takes priority over the section
             // focus engine).
+            #if os(tvOS)
+            if playerState.keyboardVisible {
+                SystemKeyboardEntry(title: playerState.keyboardTitle,
+                                    initial: playerState.keyboardBuffer)
+                    .frame(width: 1, height: 1)
+            }
+            #else
             if playerState.keyboardVisible {
                 GeometryReader { geo in
-                    let m = Metrics(height: geo.size.height)
+                    let m = Metrics(height: geo.size.height * Self.scale)
                     ZStack {
                         Color.black.opacity(0.4).ignoresSafeArea()
                         OnScreenKeyboard(m: m)
@@ -90,20 +97,23 @@ struct SettingsOverlay: View {
                 }
                 .transition(.opacity)
             }
+            #endif
         }
         .animation(.easeOut(duration: 0.22), value: playerState.settingsOverlayVisible)
         .animation(.easeOut(duration: 0.18), value: playerState.keyboardVisible)
         .onAppear {
             // Keep PlayerState's clamp bound in sync with the actual
             // section count so the arrow monitor can't overshoot.
-            playerState.settingsSectionCount = Section.allCases.count
+            playerState.settingsSectionCount = Section.offered.count
             // Capture Bluetooth permission at this calm moment (one-
             // shot, only if never asked) so boxes set up via .pkg
             // upgrades — which skipped the first-run wizard's
             // Permissions step — don't get the macOS BT prompt on
             // top of an empty scan list when they open the Bluetooth
             // section. New installs already capture it in the wizard.
+            #if os(macOS)
             PermissionChecker.primeBluetoothIfUndetermined()
+            #endif
         }
     }
 
@@ -133,7 +143,7 @@ struct SettingsOverlay: View {
                 Text("Settings")
                     .font(.custom("Inter", size: m.title).weight(.semibold))
                     .foregroundStyle(.white)
-                Text("Menu to close")
+                Text(Self.closeHint)
                     .font(.custom("Inter", size: m.caption))
                     .foregroundStyle(.white.opacity(0.5))
             }
@@ -148,7 +158,7 @@ struct SettingsOverlay: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: m.height * 0.003) {
-                        ForEach(Array(Section.allCases.enumerated()), id: \.element.id) { idx, section in
+                        ForEach(Array(Section.offered.enumerated()), id: \.element.id) { idx, section in
                             SectionRow(
                                 section: section,
                                 isSelected: idx == playerState.settingsSelectedIndex,
@@ -184,6 +194,20 @@ struct SettingsOverlay: View {
         }
     }
 
+    #if os(tvOS)
+    /// tvOS lays out a 4K TV in 1920 × 1080 points: sized from the
+    /// points alone the panel came out half the size the Mac shows on
+    /// the same TV (it lays out in pixels). Scaled up for the couch,
+    /// and wider so the bigger rows still fit.
+    private static let scale: CGFloat = 1.5
+    private static let widthFraction: CGFloat = 0.66
+    private static let closeHint = "Back to close"
+    #else
+    private static let scale: CGFloat = 1
+    private static let widthFraction: CGFloat = 0.42
+    private static let closeHint = "Menu to close"
+    #endif
+
     private var versionLine: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         return "Krevon Player \(v)"
@@ -208,16 +232,21 @@ struct SettingsOverlay: View {
                 ChannelsSectionView(m: m)
             case .playback:
                 PlaybackSectionView(m: m)
-            case .bluetooth:
-                BluetoothSectionView(m: m)
             case .diagnostics:
                 DiagnosticsSectionView(m: m)
-            case .cores:
-                CoresSectionView(m: m)
             case .remote:
                 RemoteSectionView(m: m)
+            #if os(macOS)
+            case .bluetooth:
+                BluetoothSectionView(m: m)
+            case .cores:
+                CoresSectionView(m: m)
             case .softwareUpdate:
                 SoftwareUpdateSectionView(m: m)
+            #else
+            case .bluetooth, .cores, .softwareUpdate:
+                EmptyView()   // not offered on a TV (Section.offered)
+            #endif
             case .acknowledgements:
                 AcknowledgementsSectionView(m: m)
             }
@@ -301,6 +330,18 @@ extension SettingsOverlay {
         case acknowledgements
 
         var id: String { rawValue }
+
+        /// The sections this player shows, in order. A TV (tvOS) has no
+        /// Bluetooth pairing of its own to drive (the Apple TV's own
+        /// Settings does it), no emulator cores (games aren't offered
+        /// there) and updates through the App Store.
+        static var offered: [Section] {
+            #if os(macOS)
+            allCases
+            #else
+            [.thisPlayer, .channels, .playback, .remote, .diagnostics, .acknowledgements]
+            #endif
+        }
 
         var label: String {
             switch self {

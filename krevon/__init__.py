@@ -3,7 +3,7 @@
 # The product version. Bump it when a release is tagged (CHANGELOG.md has
 # the matching entry). Reported by GET /version, the API docs and the
 # server's Bonjour record; "build" there still says which commit.
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 # The project's public home. Services Krevon calls (weather, music and
 # show databases) ask for a User-Agent that says who is calling and where

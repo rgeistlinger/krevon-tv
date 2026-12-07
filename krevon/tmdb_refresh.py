@@ -98,6 +98,7 @@ class Places:
     movie_cache: str = "runtime/.tmdb_cache"            # server/api/tmdb_helper.py
     poster_paths: str = "runtime/show_poster_cache.json"    # show_poster_cache.py
     show_posters: str = "runtime/show_posters"          # tmdb_image_cache.py
+    tmdb_images: str = "runtime/tmdb_images"            # tmdb_image_cache.py (movies)
     episode_stills: str = "runtime/episode_stills"      # shared with uploads
     cast_cache: str = "runtime/tvguide_cache/cast"      # exports/tvguide.py
     squeeze_cache: str = "runtime/livetv_squeeze"       # livetv_squeeze.py
@@ -1340,6 +1341,7 @@ def clear_tmdb_data(places: Optional[Places] = None) -> Dict[str, int]:
             except OSError:
                 pass
         out["images"] += _empty_folder(places.show_posters, lambda n: not n.startswith("."))
+        out["images"] += _empty_folder(places.tmdb_images, lambda n: not n.startswith("."))
         out["files"] += _empty_folder(places.client_cache, lambda n: n.endswith(".json"))
         out["files"] += _empty_folder(places.movie_cache, lambda n: n.endswith(".json"))
         out["files"] += _empty_folder(places.cast_cache, lambda n: n.endswith(".json"))

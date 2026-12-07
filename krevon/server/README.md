@@ -93,7 +93,7 @@ The guides are in the repository's `docs/` folder:
 - `docs/first-channel.md`: from an empty install to something on air.
 - `docs/config-reference.md`: every key in `main_config.json` and in a
   station file.
-- `docs/optional-services.md`: API keys, local AI, GPU, remote access.
+- `docs/optional-services.md`: API keys, local LLM, GPU, remote access.
 - `docs/troubleshooting.md`.
 
 [PRIVACY.md](../../PRIVACY.md) lists every connection the server makes to the

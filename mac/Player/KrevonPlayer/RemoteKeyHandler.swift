@@ -299,7 +299,7 @@ enum RemoteKeyHandler {
             Task { @MainActor in
                 _ = VideoPlayer.shared.toggleSubtitles()
                 let s = VideoPlayer.shared.subtitleStatus()
-                PlayerState.shared.showSubtitlesToast(on: s.isOn, trackLabel: s.trackLabel)
+                PlayerState.shared.showSubtitlesToast(on: s.isOn, trackLabel: s.trackLabel, none: s.availableTracks == 0)
             }
             return nil
         case "i":   // info banner
@@ -315,7 +315,7 @@ enum RemoteKeyHandler {
             return nil
 
         // ---- playback (same PPV/TV-show/music gating as the routes) ----
-        case "p":   // play/pause
+        case "p":   // play/pause (on a web channel's page: the page's, PPV's search)
             if event.isARepeat { return nil }
             Task { await playbackToggle() }
             return nil
@@ -376,10 +376,24 @@ enum RemoteKeyHandler {
         }
         let isPPV = await PlaybackController.shared.isPlayingPPV()
         let isTVShow = await PlaybackController.shared.isPlayingTVShow()
-        guard isPPV || isTVShow else { return }   // scheduled TV: inert
+        guard isPPV || isTVShow else {
+            // Nothing to pause: a web channel's page gets the key (PPV's
+            // Play opens its search, 2026-12-06); scheduled TV stays inert.
+            await pressPagePlay()
+            return
+        }
         await MainActor.run {
             _ = VideoPlayer.shared.togglePause()
             PlayerState.shared.showTransportOverlay()
+        }
+    }
+
+    /// Play/Pause to the web channel page on screen, as a "p" (the U2's
+    /// key for it): PPV opens its search. No page up, nothing happens.
+    static func pressPagePlay() async {
+        await MainActor.run {
+            guard PlayerState.shared.currentWebURL != nil else { return }
+            WebChannelController.shared.dispatchKey("p")
         }
     }
 
@@ -415,7 +429,9 @@ enum RemoteKeyHandler {
             _ = try? await PlaybackController.shared.tuneAndPlay(channel: PPV_CHANNEL)
             return
         }
-        await MainActor.run { VideoPlayer.shared.stop() }
+        // Live TV: Stop does nothing, as on a real TV (2026-12-06:
+        // "stop should never do anything on live tv"). It used to stop the
+        // picture and leave the screen black until a channel change.
     }
 
     /// The U2's arrows, OK, Back and page keys pressed somewhere else —

@@ -50,6 +50,20 @@
 # narrows the build (e.g. to "arm64" for a quick try; stage then makes
 # single-architecture files and check says so).
 #
+# Apple TV and iPhone (the TV/ app): KREVON_ENGINE_PLATFORM=tvos,
+# tvos-simulator, ios or ios-simulator builds the same packages for that
+# platform (arm64, minimum 18.0; always a cross build, nothing it makes
+# runs here) into <build>/<platform>-arm64. mpv there draws through the
+# OpenGL ES render API with VideoToolbox frames (ios-gl) and plays audio
+# through AudioUnit. 'stage' then wraps each library as a framework
+# (bare .dylib files can't go in such an app) and joins every platform
+# built so far into one .xcframework per library in TV/Vendor/Engine;
+# 'check' verifies those. E.g.:
+#   for p in tvos tvos-simulator ios ios-simulator; do
+#       KREVON_ENGINE_PLATFORM=$p tools/build-engine.sh build; done
+#   KREVON_ENGINE_PLATFORM=tvos tools/build-engine.sh stage
+#   KREVON_ENGINE_PLATFORM=tvos tools/build-engine.sh check
+#
 # What is in the engine, and why: see the option lists below. In short,
 # the codecs, containers and subtitle formats the Krevon library uses
 # (surveyed 2026-11-28) plus the common neighbours of each, http(s)
@@ -64,6 +78,18 @@ VERSIONS="$HERE/engine-versions.txt"
 PATCHES="$HERE/engine-patches"
 MIN_MACOS=15.0
 ARCHS="${KREVON_ENGINE_ARCHS:-arm64 x86_64}"
+# KREVON_ENGINE_PLATFORM: macos (the Mac player; the default) or, for the
+# Apple TV / iPhone app, tvos, tvos-simulator, ios or ios-simulator
+# (arm64 only; Apple-silicon simulators). Those are always cross builds,
+# and 'stage' makes .xcframeworks from every one of them that was built.
+PLATFORM="${KREVON_ENGINE_PLATFORM:-macos}"
+MIN_APPLE=18.0          # tvOS / iOS minimum
+APPLE_PLATFORMS="tvos tvos-simulator ios ios-simulator"
+case "$PLATFORM" in
+    macos) ;;
+    tvos|tvos-simulator|ios|ios-simulator) ARCHS="${KREVON_ENGINE_ARCHS:-arm64}" ;;
+    *) echo "ERROR: KREVON_ENGINE_PLATFORM must be macos, tvos, tvos-simulator, ios or ios-simulator" >&2; exit 2 ;;
+esac
 
 SET="$(awk '$1 == "set" { print $2; exit }' "$VERSIONS")"
 [ -n "$SET" ] || { echo "ERROR: no 'set' line in $VERSIONS" >&2; exit 2; }
@@ -72,14 +98,24 @@ if [ -d "$HERE/../Player/KrevonPlayer" ]; then
     BASE="$(cd "$HERE/../.." && pwd)"
     SOURCES="${KREVON_ENGINE_SOURCES:-$BASE/mac-engine-sources/$SET}"
     ENGINE="${KREVON_ENGINE_ROOT:-$BASE/mac-engine/$SET}"
-    VENDOR="${KREVON_ENGINE_STAGE:-$(cd "$HERE/.." && pwd)/Player/KrevonPlayer/Vendor/Engine}"
+    if [ "$PLATFORM" = macos ]; then
+        VENDOR="${KREVON_ENGINE_STAGE:-$(cd "$HERE/.." && pwd)/Player/KrevonPlayer/Vendor/Engine}"
+    else
+        VENDOR="${KREVON_ENGINE_STAGE:-$(cd "$HERE/.." && pwd)/TV/Vendor/Engine}"
+    fi
 else
     # A copy next to the source tarballs.
     SOURCES="${KREVON_ENGINE_SOURCES:-$HERE}"
     ENGINE="${KREVON_ENGINE_ROOT:-$PWD/mac-engine/$SET}"
     VENDOR="${KREVON_ENGINE_STAGE:-$ENGINE/stage}"
 fi
-prefix_of() { printf '%s\n' "$ENGINE/$1/prefix"; }
+# One build's folder: <arch> for the Mac (as before), <platform>-<arch>
+# for the others.
+slot_of() {   # <arch> [platform]
+    local pl="${2:-$PLATFORM}"
+    if [ "$pl" = macos ]; then printf '%s\n' "$1"; else printf '%s-%s\n' "$pl" "$1"; fi
+}
+prefix_of() { printf '%s\n' "$ENGINE/$(slot_of "$@")/prefix"; }
 JOBS="${JOBS:-$(sysctl -n hw.ncpu)}"
 
 say() { printf '==> %s\n' "$*"; }
@@ -137,11 +173,16 @@ fetch() {
 
 setup_env() {   # <arch>
     ARCH="$1"
-    SRC="$ENGINE/$ARCH/src"; BUILD="$ENGINE/$ARCH/build"; PREFIX="$(prefix_of "$ARCH")"
+    local slot; slot="$(slot_of "$ARCH")"
+    SRC="$ENGINE/$slot/src"; BUILD="$ENGINE/$slot/build"; PREFIX="$(prefix_of "$ARCH")"
     local t
     for t in meson ninja pkg-config nasm python3 curl xcrun; do
         command -v "$t" >/dev/null || die "$t not found on the PATH"
     done
+    if [ "$PLATFORM" != macos ]; then
+        setup_env_apple
+        return
+    fi
     SDK="$(xcrun --sdk macosx --show-sdk-path)"
     export SDKROOT="$SDK"   # also for compilers run without our flags (FFmpeg's host tools)
     export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
@@ -204,6 +245,71 @@ objcpp_link_args = [$q, '-Wl,-headerpad_max_install_names']
 CROSS
         MESON_MACHINE+=(--cross-file "$BUILD/cross.ini")
     fi
+}
+
+# tvOS / iOS: always a cross build. The target triple carries the OS,
+# its minimum version and (for the simulator) the environment; the SDK
+# goes in by -isysroot only, never as SDKROOT, so the compilers FFmpeg
+# and meson run for the build machine still see the macOS SDK. Nothing
+# built for the device or the simulator can run here: no exe wrapper,
+# and configure-time run checks are skipped.
+setup_env_apple() {
+    local os sdkname env="" sub
+    case "$PLATFORM" in
+        tvos) os=tvos sdkname=appletvos ;;
+        tvos-simulator) os=tvos sdkname=appletvsimulator env=-simulator ;;
+        ios) os=ios sdkname=iphoneos ;;
+        ios-simulator) os=ios sdkname=iphonesimulator env=-simulator ;;
+    esac
+    sub="$os$env"
+    TARGET="$ARCH-apple-$os$MIN_APPLE$env"
+    SDK="$(xcrun --sdk "$sdkname" --show-sdk-path)"
+    unset SDKROOT MACOSX_DEPLOYMENT_TARGET || true
+    export CC="$(xcrun -f clang)" CXX="$(xcrun -f clang++)" OBJC="$(xcrun -f clang)"
+    local common="-target $TARGET -isysroot $SDK"
+    export CFLAGS="$common" CXXFLAGS="$common" OBJCFLAGS="$common"
+    export LDFLAGS="$common -Wl,-headerpad_max_install_names"
+    export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
+    export PKG_CONFIG_PATH=""
+    unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH LIBRARY_PATH \
+          DYLD_LIBRARY_PATH CMAKE_PREFIX_PATH || true
+    mkdir -p "$PREFIX/lib/pkgconfig" "$BUILD"
+    MESON_MACHINE=(--native-file "$BUILD/native.ini")
+    printf "[binaries]\ncmake = '/usr/bin/false'\n" > "$BUILD/native.ini"
+    local q="'-target', '$TARGET', '-isysroot', '$SDK'"
+    cat > "$BUILD/cross.ini" <<CROSS
+[host_machine]
+system = 'darwin'
+subsystem = '$sub'
+kernel = 'xnu'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'
+
+[binaries]
+c = '$CC'
+cpp = '$CXX'
+objc = '$OBJC'
+objcpp = '$CXX'
+ar = '$(xcrun -f ar)'
+strip = '$(xcrun -f strip)'
+pkg-config = '$(command -v pkg-config)'
+cmake = '/usr/bin/false'
+
+[properties]
+needs_exe_wrapper = true
+
+[built-in options]
+c_args = [$q]
+cpp_args = [$q]
+objc_args = [$q]
+objcpp_args = [$q]
+c_link_args = [$q, '-Wl,-headerpad_max_install_names']
+cpp_link_args = [$q, '-Wl,-headerpad_max_install_names']
+objc_link_args = [$q, '-Wl,-headerpad_max_install_names']
+objcpp_link_args = [$q, '-Wl,-headerpad_max_install_names']
+CROSS
+    MESON_MACHINE+=(--cross-file "$BUILD/cross.ini")
 }
 
 unpack() {   # <package> -> source dir on stdout
@@ -344,6 +450,14 @@ build_ffmpeg() {
     # x86_64 assembly goes through nasm (--x86asmexe); the other
     # architecture is a cross build whose test programs Rosetta runs.
     [ "$ARCH" != "$(uname -m)" ] && cross=(--enable-cross-compile)
+    # tvOS / iOS: a cross build whose programs cannot run here; the host
+    # tools FFmpeg builds use the Mac's own compiler and SDK.
+    local macsdk
+    if [ "$PLATFORM" != macos ]; then
+        macsdk="$(xcrun --sdk macosx --show-sdk-path)"
+        cross=(--enable-cross-compile --sysroot="$SDK" --host-cc="$CC"
+               --host-cflags="-isysroot $macsdk" --host-ldflags="-isysroot $macsdk")
+    fi
     # Not --enable-gpl, --enable-version3 or --enable-nonfree: the build
     # stays LGPL-2.1-or-later. TLS is macOS's Secure Transport (no TLS
     # library to bundle; certificates are checked against the macOS
@@ -385,6 +499,10 @@ build_libplacebo() {
 }
 
 build_mpv() {
+    if [ "$PLATFORM" != macos ]; then
+        build_mpv_apple
+        return
+    fi
     # libmpv only, LGPL (-Dgpl=false). The player renders through the
     # OpenGL render API (vo=libmpv) with VideoToolbox frames handed to
     # OpenGL (videotoolbox-gl, which needs gl-cocoa) and plays audio
@@ -412,6 +530,42 @@ build_mpv() {
         -Djack=disabled -Dopenal=disabled -Dpipewire=disabled -Dpulse=disabled \
         -Dsndio=disabled -Doss-audio=disabled \
         -Dhtml-build=disabled -Dmanpage-build=disabled -Dpdf-build=disabled
+}
+
+# The options every platform switches off: nothing for other systems,
+# discs, scripting, archives or encoding.
+MPV_OFF=(
+    -Dvulkan=disabled -Dshaderc=disabled -Dspirv-cross=disabled -Degl=disabled
+    -Dx11=disabled -Dwayland=disabled -Dsdl2-video=disabled -Dsdl2-audio=disabled
+    -Dsdl2-gamepad=disabled -Dsixel=disabled -Dcaca=disabled
+    -Dlua=disabled -Djavascript=disabled -Dcplugins=disabled
+    -Dlibarchive=disabled -Dlibbluray=disabled -Ddvdnav=disabled -Ddvda=disabled
+    -Dcdda=disabled -Ddvbin=disabled -Dlibavdevice=disabled -Dlibcurl=disabled
+    -Drubberband=disabled -Dvapoursynth=disabled -Dzimg=disabled
+    -Dlcms2=disabled -Djpeg=disabled -Duchardet=disabled -Dsubrandr=disabled
+    -Djack=disabled -Dopenal=disabled -Dpipewire=disabled -Dpulse=disabled
+    -Dsndio=disabled -Doss-audio=disabled
+    -Dhtml-build=disabled -Dmanpage-build=disabled -Dpdf-build=disabled
+)
+
+build_mpv_apple() {
+    # libmpv only, LGPL. The app renders through the OpenGL ES render API
+    # (vo=libmpv, plain-gl) with VideoToolbox frames handed to OpenGL ES
+    # (ios-gl; videotoolbox-gl is the Mac's IOSurface path and the two
+    # can't be built together); audio through AudioUnit (with the app's AVAudioSession;
+    # mpv's AVFoundation output uses the Mac's CoreAudio device types and
+    # doesn't build for tvOS). No Cocoa and no Swift layer: those are the
+    # Mac's.
+    meson_build mpv \
+        -Dlibmpv=true -Dcplayer=false -Dgpl=false -Dbuild-date=false \
+        -Dtests=false -Dfuzzers=false \
+        -Dcocoa=disabled -Dgl=enabled -Dgl-cocoa=disabled -Dplain-gl=enabled \
+        -Dios-gl=enabled -Dvideotoolbox-gl=disabled -Dvideotoolbox-pl=disabled \
+        -Dcoreaudio=disabled -Daudiounit=enabled -Davfoundation=disabled \
+        -Dzlib=enabled -Diconv=enabled \
+        -Dswift-build=disabled -Dmacos-cocoa-cb=disabled \
+        -Dmacos-media-player=disabled -Dmacos-touchbar=disabled \
+        "${MPV_OFF[@]}"
 }
 
 build_all() {
@@ -508,6 +662,133 @@ stage() {
     say "Staged ${#names[@]} libraries, $(du -sh "$VENDOR" | cut -f1)"
 }
 
+# --- stage for tvOS / iOS: .xcframeworks ------------------------------
+#
+# An Apple TV or iPhone app can't carry bare .dylib files: each library
+# goes in as a framework (<name>.framework/<name> with an Info.plist),
+# which keeps it a separate, replaceable library as the LGPL asks. The
+# frameworks of every platform built (device and simulator, tvOS and
+# iOS) are joined into one .xcframework per library in TV/Vendor/Engine.
+
+fw_name() {   # libavcodec.62.dylib -> avcodec
+    local n="${1#lib}"
+    printf '%s\n' "${n%%.*}"
+}
+
+# libmpv and every library of the prefix it needs, as file names.
+lib_closure() {   # <prefix>
+    local pfx="$1" queue=("$1/lib/libmpv.2.dylib") seen=" " lib name dep self
+    while [ ${#queue[@]} -gt 0 ]; do
+        lib="${queue[0]}"; queue=("${queue[@]:1}")
+        name="$(basename "$lib")"
+        case "$seen" in *" $name "*) continue ;; esac
+        seen="$seen$name "; printf '%s\n' "$name"
+        [ -e "$lib" ] || die "$lib is missing"
+        self="$(otool -D "$lib" | sed -n 2p)"
+        for dep in $(prefix_deps "$lib" "$pfx"); do
+            [ "$(basename "$dep")" = "$(basename "$self")" ] && continue
+            queue+=("$dep")
+        done
+    done
+}
+
+plist_platform() {
+    case "$1" in
+        tvos) echo AppleTVOS ;; tvos-simulator) echo AppleTVSimulator ;;
+        ios) echo iPhoneOS ;; ios-simulator) echo iPhoneSimulator ;;
+    esac
+}
+
+make_framework() {   # <dylib> <prefix> <platform> <out dir>
+    local src="$1" pfx="$2" pl="$3" out="$4" fw dep base rp
+    fw="$(fw_name "$(basename "$src")")"
+    local d="$out/$fw.framework"
+    rm -rf "$d"; mkdir -p "$d"
+    cp -L "$src" "$d/$fw"; chmod u+w "$d/$fw"
+    install_name_tool -id "@rpath/$fw.framework/$fw" "$d/$fw"
+    for dep in $(otool -L "$d/$fw" | awk 'NR > 2 { print $1 }'); do
+        case "$dep" in
+            "$pfx"/lib/*|@rpath/*.dylib)
+                base="$(fw_name "$(basename "$dep")")"
+                install_name_tool -change "$dep" "@rpath/$base.framework/$base" "$d/$fw" ;;
+        esac
+    done
+    for rp in $(otool -l "$d/$fw" | awk '/cmd LC_RPATH/ { getline; getline; print $2 }'); do
+        install_name_tool -delete_rpath "$rp" "$d/$fw"
+    done
+    strip -S -x "$d/$fw" 2>/dev/null
+    cat > "$d/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleExecutable</key><string>$fw</string>
+	<key>CFBundleIdentifier</key><string>com.rgeistlinger.engine.$fw</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>$fw</string>
+	<key>CFBundlePackageType</key><string>FMWK</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleSupportedPlatforms</key><array><string>$(plist_platform "$pl")</string></array>
+	<key>MinimumOSVersion</key><string>$MIN_APPLE</string>
+</dict>
+</plist>
+PLIST
+    codesign --force --sign - "$d" >/dev/null 2>&1
+    printf '%s\n' "$d"
+}
+
+stage_apple() {
+    local plats=() pl
+    for pl in $APPLE_PLATFORMS; do
+        [ -f "$(prefix_of arm64 "$pl")/lib/libmpv.2.dylib" ] && plats+=("$pl")
+    done
+    [ ${#plats[@]} -gt 0 ] || die "nothing built for tvOS or iOS yet (KREVON_ENGINE_PLATFORM=tvos $0 build)"
+    say "Staging .xcframeworks into $VENDOR (${plats[*]})"
+    local work="$ENGINE/stage-work-apple" names name args fw
+    rm -rf "$work" "$VENDOR"; mkdir -p "$work" "$VENDOR/include/mpv"
+    names="$(lib_closure "$(prefix_of arm64 "${plats[0]}")")"
+    for name in $names; do
+        args=()
+        for pl in "${plats[@]}"; do
+            [ -e "$(prefix_of arm64 "$pl")/lib/$name" ] || die "$name was not built for $pl"
+            args+=(-framework "$(make_framework "$(prefix_of arm64 "$pl")/lib/$name" \
+                                 "$(prefix_of arm64 "$pl")" "$pl" "$work/$pl")")
+        done
+        fw="$(fw_name "$name")"
+        xcodebuild -create-xcframework "${args[@]}" -output "$VENDOR/$fw.xcframework" >/dev/null
+    done
+    rm -rf "$work"
+    cp "$(prefix_of arm64 "${plats[0]}")"/include/mpv/{client.h,render.h,render_gl.h,stream_cb.h} \
+        "$VENDOR/include/mpv/"
+    say "Staged $(echo "$names" | wc -l | tr -d ' ') xcframeworks, $(du -sh "$VENDOR" | cut -f1)"
+}
+
+check_apple() {
+    local x f bin bad=0 dep pl minos
+    ls "$VENDOR"/*.xcframework >/dev/null 2>&1 || die "nothing staged in $VENDOR"
+    for x in "$VENDOR"/*.xcframework; do
+        for f in "$x"/*/*.framework; do
+            bin="$f/$(basename "$f" .framework)"
+            [ -f "$bin" ] || { echo "  $f: no binary"; bad=1; continue; }
+            minos="$(otool -l "$bin" | awk '/cmd LC_BUILD_VERSION/ { b = 1 } b && $1 == "minos" { print $2; exit }')"
+            [ "$minos" = "$MIN_APPLE" ] || { echo "  $bin: minos '$minos', want $MIN_APPLE"; bad=1; }
+            for dep in $(otool -L "$bin" | awk 'NR > 2 { print $1 }'); do
+                case "$dep" in
+                    @rpath/*.framework/*)
+                        [ -d "$VENDOR/$(basename "$dep").xcframework" ] || { echo "  $bin: needs $dep, not staged"; bad=1; } ;;
+                    /usr/lib/*|/System/Library/*) ;;
+                    *) echo "  $bin: depends on $dep"; bad=1 ;;
+                esac
+            done
+            [ -z "$(otool -l "$bin" | awk '/cmd LC_RPATH/')" ] || { echo "  $bin: carries an rpath"; bad=1; }
+        done
+    done
+    [ "$bad" = 0 ] || die "the staged engine failed the checks above"
+    say "Check passed: $(ls -d "$VENDOR"/*.xcframework | wc -l | tr -d ' ') xcframeworks ($(ls -d "$VENDOR"/*.xcframework/*/ | sed 's|.*/\([^/]*\)/$|\1|' | sort -u | tr '\n' ' ')), minimum OS $MIN_APPLE, only framework and system dependencies"
+}
+
 # --- check ------------------------------------------------------------
 
 check() {
@@ -540,8 +821,9 @@ check() {
 case "${1:-all}" in
     fetch) fetch ;;
     build) build_all ;;
-    stage) stage ;;
-    check) check ;;
-    all) fetch; build_all; stage; check ;;
+    stage) if [ "$PLATFORM" = macos ]; then stage; else stage_apple; fi ;;
+    check) if [ "$PLATFORM" = macos ]; then check; else check_apple; fi ;;
+    all) fetch; build_all
+         if [ "$PLATFORM" = macos ]; then stage; check; else stage_apple; check_apple; fi ;;
     *) echo "usage: $0 [all | fetch | build | stage | check]" >&2; exit 2 ;;
 esac

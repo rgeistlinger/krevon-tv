@@ -127,7 +127,10 @@ class TmdbImageCacheAgent:
         if remaining <= 0:
             return
         # Show posters second — one per show, much smaller set.
-        self._cache_show_posters(io, tmdb_image_cache, remaining)
+        remaining = self._cache_show_posters(io, tmdb_image_cache, remaining)
+        # Movie posters and backdrops last (copied by image; the rows keep
+        # their TMDB addresses — tmdb_image_cache.local_url_for).
+        self._cache_movie_images(io, tmdb_image_cache, remaining)
 
     def _cache_episode_stills(self, io, image_cache_mod, remaining: int) -> int:
         """Find rows whose episode_still_path is a TMDB partial path
@@ -175,9 +178,72 @@ class TmdbImageCacheAgent:
         return remaining
 
 
+    def _cache_movie_images(self, io, image_cache_mod, remaining: int) -> int:
+        """Copy the TMDB posters and backdrops movies point at that have no
+        copy yet, then fetch again copies nearing TMDB's six months (the
+        refresh age), and drop copies nothing points at any more once they
+        are that old."""
+        import os
+        import time as _time
+        from krevon import tmdb_refresh
+        urls = _select_movie_image_urls(io)
+        wanted = {image_cache_mod.tmdb_image_key(u): u for u in urls}
+        wanted.pop(None, None)
+        max_age = float(tmdb_refresh.settings().get("max_age_days", 150)) * 86400
+        now = _time.time()
+        missing, stale = [], []
+        for key, url in wanted.items():
+            path = image_cache_mod.local_tmdb_image_path(key)
+            if path is None:
+                missing.append(url)
+            else:
+                try:
+                    if now - os.path.getmtime(path) > max_age:
+                        stale.append(url)
+                except OSError:
+                    missing.append(url)
+        cached = 0
+        for url in missing + stale:
+            if self._stop.is_set() or remaining <= 0:
+                break
+            remaining -= 1
+            if image_cache_mod.cache_tmdb_image(url):
+                cached += 1
+        if cached:
+            _log.info("tmdb_image_cache_agent: cached %d movie poster/backdrop image(s)", cached)
+        try:
+            for entry in os.scandir(image_cache_mod.TMDB_IMAGE_DIR):
+                key = os.path.splitext(entry.name)[0]
+                if key in wanted or entry.name.startswith("."):
+                    continue
+                if now - entry.stat().st_mtime > max_age:
+                    os.remove(entry.path)
+        except OSError:
+            pass
+        return remaining
+
+
 # ----------------------------------------------------------------------
 # DB selection helpers
 # ----------------------------------------------------------------------
+
+
+def _select_movie_image_urls(io) -> list:
+    """Every distinct TMDB address in image_url / movie_backdrop_path
+    (movie posters and backdrops)."""
+    from krevon import db_util
+    out = set()
+    with db_util.connect_db(io.db_path) as conn:
+        cur = conn.cursor()
+        for column in ("image_url", "movie_backdrop_path"):
+            try:
+                cur.execute(f"SELECT DISTINCT {column} FROM library_entries "
+                            f" WHERE {column} LIKE 'https://image.tmdb.org/%'")
+            except Exception:  # noqa: BLE001 — a library without the column
+                continue
+            out.update(r[0] for r in cur.fetchall() if r[0])
+        cur.close()
+    return sorted(out)
 
 
 def _select_pending_episode_stills(io, *, limit: int):

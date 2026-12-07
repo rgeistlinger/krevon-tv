@@ -128,6 +128,8 @@ enum MasterSync {
         // box validate locally. Best-effort — if it fails we keep
         // whatever cached file we already had (or none on first
         // boot, in which case logins fail until next sync).
+        // (The Mac's web server and the Apple TV's service sign people in
+        // with it.)
         await syncUsersJSON(masterURL: masterURL)
 
         // Loudness leveling: pull the house config + apply master's

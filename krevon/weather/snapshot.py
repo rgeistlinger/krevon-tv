@@ -13,8 +13,13 @@ under Open-Meteo's free-tier rate limits.
 ONLY current-conditions / forecast provider; NWS and Met.no were
 specced in the design doc but never built. Open-Meteo is CC-BY-4.0,
 covers the globe, and is the single point of failure for the
-channel. If it goes down, the snapshot returns stale-cache (up to
-TTL) and then a stub payload with `provider_ok=false`. If
+channel. When a fetch fails the last good snapshot is kept on (up to
+6 hours, marked `provider.stale`) and the fetch is tried again after
+30 seconds; only with nothing good yet is the stub (`provider.ok`
+false, no current conditions) served, also for 30 seconds. (Until
+2026-12-06 a failed fetch replaced a good snapshot with the stub for
+the whole 5 minutes: every TV's Weather channel went blank on one
+Open-Meteo blip.) If
 multi-provider failover is added later, it lands here as a chain in
 `_build_payload_sync`. NWS alerts are a separate, US-only
 augmentation — not a fallback for the main feed.
@@ -52,6 +57,10 @@ def _log_fetch_issue(what: str, e: Exception) -> None:
         _log.exception("%s failed unexpectedly: %s", what, e)
 
 _CACHE_TTL_SECONDS = 300.0
+# After a failed fetch: try again this soon.
+_RETRY_AFTER_FAILURE_SECONDS = 30.0
+# How long a good snapshot stands in for failed fetches.
+_LAST_GOOD_MAX_AGE_SECONDS = 6 * 3600.0
 
 # (payload, populated_at_monotonic). Threading.Lock for the cache
 # fast-path so sync callers can also hit it safely. asyncio.Lock for
@@ -60,6 +69,9 @@ _cache_lock = threading.Lock()
 _cache_payload: Optional[Dict[str, Any]] = None
 _cache_at: float = 0.0
 _recompute_lock = asyncio.Lock()
+# The last snapshot whose fetch succeeded, and when.
+_last_good: Optional[Dict[str, Any]] = None
+_last_good_at: float = 0.0
 
 
 def _get_cached() -> Tuple[Optional[Dict[str, Any]], float]:
@@ -67,21 +79,53 @@ def _get_cached() -> Tuple[Optional[Dict[str, Any]], float]:
         return _cache_payload, _cache_at
 
 
-def _set_cached(payload: Dict[str, Any]) -> None:
+def _set_cached(payload: Dict[str, Any], expires_in: float = _CACHE_TTL_SECONDS) -> None:
+    """Cache `payload`; it counts as fresh for `expires_in` seconds."""
     global _cache_payload, _cache_at
     with _cache_lock:
         _cache_payload = payload
-        _cache_at = time.monotonic()
+        _cache_at = time.monotonic() - (_CACHE_TTL_SECONDS - expires_in)
+
+
+def _settle(fresh: Dict[str, Any]) -> Dict[str, Any]:
+    """Cache a newly built snapshot and return what to serve. A good one
+    is cached for the full TTL and remembered. A failed one (Open-Meteo
+    unreachable) doesn't replace a good one: the last good snapshot is
+    served on, marked stale, with the new build's alerts when it has any
+    (the US weather service is asked separately), and the fetch is tried
+    again in 30 seconds."""
+    global _last_good, _last_good_at
+    provider = fresh.get("provider") if isinstance(fresh.get("provider"), dict) else {}
+    if provider.get("ok", True):
+        with _cache_lock:
+            _last_good, _last_good_at = fresh, time.monotonic()
+        _set_cached(fresh)
+        return fresh
+    with _cache_lock:
+        good, good_at = _last_good, _last_good_at
+    served = fresh
+    if good is not None and time.monotonic() - good_at < _LAST_GOOD_MAX_AGE_SECONDS:
+        good_provider = good.get("provider") if isinstance(good.get("provider"), dict) else {}
+        served = {
+            **good,
+            "alerts": fresh.get("alerts") or good.get("alerts") or [],
+            "provider": {**good_provider, "stale": True, "error": provider.get("error")},
+        }
+    _set_cached(served, expires_in=_RETRY_AFTER_FAILURE_SECONDS)
+    return served
 
 
 def invalidate() -> None:
     """Drop the cached snapshot. Callers: weather-config save, so the
     next /weather/snapshot fetch picks up the new lat/lon immediately
     rather than waiting for the 5-minute TTL to expire."""
-    global _cache_payload, _cache_at
+    global _cache_payload, _cache_at, _last_good, _last_good_at
     with _cache_lock:
         _cache_payload = None
         _cache_at = 0.0
+        # A new location: the old place's weather mustn't stand in.
+        _last_good = None
+        _last_good_at = 0.0
 
 
 def location_is_configured() -> bool:
@@ -270,6 +314,8 @@ def _build_payload_sync() -> Dict[str, Any]:
         "units": provider_data.get("units"),
         "current": provider_data.get("current"),
         "daily": provider_data.get("daily") or [],
+        # Tonight's own low and conditions (open_meteo._tonight), or null.
+        "tonight": provider_data.get("tonight"),
         "regional": regional,
         "radar_cities": radar_cities,
         "alerts": alerts,
@@ -300,8 +346,7 @@ async def get_snapshot() -> Dict[str, Any]:
             return payload
 
         fresh = await asyncio.to_thread(_build_payload_sync)
-        _set_cached(fresh)
-        return fresh
+        return _settle(fresh)
 
 
 def get_snapshot_sync() -> Dict[str, Any]:
@@ -309,6 +354,4 @@ def get_snapshot_sync() -> Dict[str, Any]:
     payload, at = _get_cached()
     if payload is not None and (time.monotonic() - at) < _CACHE_TTL_SECONDS:
         return payload
-    fresh = _build_payload_sync()
-    _set_cached(fresh)
-    return fresh
+    return _settle(_build_payload_sync())

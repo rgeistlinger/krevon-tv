@@ -282,6 +282,12 @@ def _build_now_showing_payload() -> Dict[str, Any]:
                     continue
                 if not station.get("_has_schedule"):
                     continue
+                # A hidden channel isn't in the guide's grid, so its show
+                # isn't in the rotation above it either (2026-12-06); nor
+                # one marked adult (the same check as Live TV's list).
+                if station.get("hidden") or \
+                        (station.get("category") or "").lower() == "adult":
+                    continue
 
                 name = station.get("network_name")
                 if not name:
@@ -447,7 +453,9 @@ def _resolve_current_entry(
     if is_movie and not still_url:
         backdrop = catalog_row.get("movie_backdrop_path")
         if backdrop:
-            still_url = backdrop  # already a fully-qualified TMDB CDN URL
+            # TMDB's address, or the master's copy of it when there is one.
+            from krevon.tmdb_image_cache import local_url_for
+            still_url = local_url_for(backdrop)
 
     # Show-poster fallback. ~23% of TMDB-enriched episodes lack a
     # per-episode still (e.g. Caroline in the City S1E15). Show-level
@@ -462,7 +470,8 @@ def _resolve_current_entry(
     # local file).
     show_poster_url: Optional[str] = None
     if is_movie:
-        show_poster_url = catalog_row.get("image_url")
+        from krevon.tmdb_image_cache import local_url_for
+        show_poster_url = local_url_for(catalog_row.get("image_url"))
     else:
         tmdb_show_id = catalog_row.get("tmdb_show_id")
         if tmdb_show_id:

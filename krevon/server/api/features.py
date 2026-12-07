@@ -589,7 +589,7 @@ def put_subtitles(body: SubtitlesUpdate) -> Dict[str, Any]:
 
 
 # ----------------------------------------------------------------------
-# Local AI optional modules (2026-09-28) — Whisper transcription +
+# Local LLM optional modules (2026-09-28) — Whisper transcription +
 # LLM break judgment. Tiering doctrine: chromaprint fingerprinting is
 # CORE; these are optional layers (the LLM depends on transcripts).
 # The agents re-read main_config every tick, so a toggle takes effect
@@ -602,7 +602,7 @@ def put_subtitles(body: SubtitlesUpdate) -> Dict[str, Any]:
 class LocalAIUpdate(BaseModel):
     transcripts_enabled: bool | None = None
     break_judge_enabled: bool | None = None
-    # The Ollama address and model every local-AI job uses ("" = the
+    # The Ollama address and model every local-LLM job uses ("" = the
     # default). Set here so the Mac and Windows server apps never need
     # main_config.json edited by hand (2026-12-02).
     llm_endpoint: str | None = None
@@ -706,7 +706,7 @@ def _llm_test_refusal(endpoint: str, in_use: str) -> Optional[str]:
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         return need_http
     host = parts.hostname.lower().rstrip(".")
-    not_ai = "That address cannot be a local AI server."
+    not_ai = "That address cannot be a local LLM server."
     if host in _METADATA_HOSTS:
         return not_ai
     for ip in _host_addresses(host, port):
@@ -717,7 +717,7 @@ def _llm_test_refusal(endpoint: str, in_use: str) -> Optional[str]:
                 or str(ip) in _METADATA_IPS):
             return not_ai
         if ip.is_loopback and not _is_loopback_endpoint(in_use):
-            return ("Only the local AI address already in use may be on "
+            return ("Only the local LLM address already in use may be on "
                     "this computer.")
     return None
 
@@ -875,7 +875,7 @@ def put_localai(body: LocalAIUpdate) -> Dict[str, Any]:
                 status_code=500,
                 detail=f"failed to write main_config.json: {e}")
         changed = sorted(upd.keys())
-        _log.info("local AI settings updated: %s", upd)
+        _log.info("local LLM settings updated: %s", upd)
 
     return {"ok": True, "localai": _localai_status(),
             "changed": changed}

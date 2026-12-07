@@ -105,7 +105,7 @@
 <body>
     <div id="krevon-app-root"></div>
 
-    <script src="common.js?v=portal80"></script>
+    <script src="common.js?v=portal81"></script>
     <script>
     (async function () {
         const content = `
@@ -138,6 +138,8 @@
         document.getElementById('pc-refresh').addEventListener('click', loadAll);
 
         let disabledSet = new Set();
+
+        let unavailableSet = new Set();
         let saveDebounce = null;
         let lockPin = '';   // channel-lock PIN entered this session
 
@@ -157,6 +159,9 @@
                 if (r.ok) {
                     const j = await r.json();
                     disabledSet = new Set(j.disabled_channels || []);
+                    // Channels this player doesn't carry at all (the Apple
+                    // TV: Games) aren't listed (2026-12-06).
+                    unavailableSet = new Set(j.unavailable_channels || []);
                 } else {
                     throw new Error(`HTTP ${r.status}`);
                 }
@@ -227,6 +232,7 @@
                 const chNum = parseInt(ch, 10);
                 if (isNaN(chNum)) continue;
                 if (conf.hidden) continue;
+                if (unavailableSet.has(chNum)) continue;
                 rows.push({
                     ch: chNum,
                     name: conf.network_name || `Channel ${chNum}`,

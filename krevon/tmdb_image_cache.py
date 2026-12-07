@@ -71,6 +71,10 @@ TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
 
 EPISODE_STILL_DIR = "runtime/episode_stills"
 SHOW_POSTER_DIR = "runtime/show_posters"
+# Movie posters and backdrops (2026-12-06): copied by the image itself,
+# not by movie, and the library rows keep their TMDB addresses — see
+# local_url_for().
+TMDB_IMAGE_DIR = "runtime/tmdb_images"
 
 # Network timeout per image. TMDB's CDN is usually <500ms; 10s
 # tolerates the occasional slow request without hanging the agent.
@@ -225,3 +229,78 @@ def local_show_poster_path(tmdb_show_id: int) -> Optional[str]:
         if os.path.isfile(p):
             return p
     return None
+
+
+# ----------------------------------------------------------------------
+# Movie posters and backdrops, by image (2026-12-06)
+# ----------------------------------------------------------------------
+#
+# Movies' image_url and movie_backdrop_path stay TMDB addresses in the
+# library: the six-month refresh (tmdb_refresh) rewrites a row only while
+# it still holds what TMDB said, so a local address there would freeze it.
+# Instead each image a movie points at is copied once under
+# runtime/tmdb_images/, named from the address itself, and whoever hands
+# the address to a TV (the PPV catalog, now-showing) swaps in the local
+# copy's /library/tmdb-image/<key> address when there is one. A changed
+# poster is a new address, so it is simply copied anew. Copies are fetched
+# again before TMDB's six months (the agent), and Clear TMDB data removes
+# them with the rest.
+
+_TMDB_IMAGE_HOST = "https://image.tmdb.org/t/p/"
+_TMDB_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def tmdb_image_key(url: Optional[str]) -> Optional[str]:
+    """A file name for a TMDB image address ('https://image.tmdb.org/t/p/
+    w500/abc.jpg'), the same for the same address; None for anything
+    else."""
+    if not url or not isinstance(url, str) or not url.startswith(_TMDB_IMAGE_HOST):
+        return None
+    rest = url[len(_TMDB_IMAGE_HOST):]
+    if "/" not in rest or rest.endswith("/") or ".." in rest or "?" in rest:
+        return None
+    return hashlib.sha1(rest.encode("utf-8")).hexdigest()[:20]
+
+
+def _tmdb_image_dest(url: str, key: str) -> str:
+    ext = os.path.splitext(url)[1].lower()
+    if ext not in _TMDB_IMAGE_EXTS:
+        ext = ".jpg"
+    return os.path.join(TMDB_IMAGE_DIR, key + ext)
+
+
+def local_tmdb_image_path(key: str) -> Optional[str]:
+    """The copy for `key` on disk, or None."""
+    if not key or len(key) != 20 or any(c not in "0123456789abcdef" for c in key):
+        return None
+    for ext in _TMDB_IMAGE_EXTS:
+        p = os.path.join(TMDB_IMAGE_DIR, key + ext)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def local_url_for(url: Optional[str]) -> Optional[str]:
+    """`url` with a TMDB image swapped for the master's copy when there is
+    one (/library/tmdb-image/<key>); anything else unchanged."""
+    key = tmdb_image_key(url)
+    if key and local_tmdb_image_path(key):
+        return f"/library/tmdb-image/{key}"
+    return url
+
+
+def cache_tmdb_image(url: str) -> bool:
+    """Copy one TMDB image (again, if it is there already). True on
+    success."""
+    key = tmdb_image_key(url)
+    if not key:
+        return False
+    dest = _tmdb_image_dest(url, key)
+    if not _download_to_path(url, dest):
+        return False
+    for ext in _TMDB_IMAGE_EXTS:
+        other = os.path.join(TMDB_IMAGE_DIR, key + ext)
+        if other != dest:
+            try: os.remove(other)
+            except OSError: pass
+    return True

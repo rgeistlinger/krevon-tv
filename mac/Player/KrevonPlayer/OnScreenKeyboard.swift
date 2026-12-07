@@ -202,3 +202,58 @@ struct OnScreenKeyboard: View {
                                                initial: "Living Room")
         }
 }
+
+#if os(tvOS)
+import UIKit
+
+/// The Apple TV's own keyboard for a Settings field, in place of the
+/// on-screen grid: a text field that asks for the keyboard as soon as it is
+/// on screen, so the iPhone's "Keyboard" notification and dictation work
+/// (2026-12-06). Done commits; Menu cancels.
+struct SystemKeyboardEntry: UIViewRepresentable {
+    let title: String
+    let initial: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = EagerField()
+        field.text = initial
+        field.placeholder = title
+        field.delegate = context.coordinator
+        let lower = title.lowercased()
+        if lower.contains("address") {
+            field.keyboardType = .URL
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+        } else if lower.contains("pin") {
+            field.keyboardType = .numberPad
+            field.isSecureTextEntry = true
+        }
+        field.alpha = 0.02   // the keyboard screen is the system's; the field only asks for it
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {}
+
+    final class EagerField: UITextField {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            RemoteRouter.shared.systemUI = true
+            DispatchQueue.main.async { _ = self.becomeFirstResponder() }
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        func textFieldDidEndEditing(_ field: UITextField, reason: UITextField.DidEndEditingReason) {
+            RemoteRouter.shared.systemUI = false
+            if reason == .cancelled {
+                PlayerState.shared.applyKeyboardKey(.cancel)
+            } else {
+                PlayerState.shared.commitKeyboardText(field.text ?? "")
+            }
+        }
+    }
+}
+#endif

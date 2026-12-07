@@ -1,13 +1,13 @@
 {
   "format": 1,
   "mac": {
-    "version": "1.2.1",
-    "build": 10201,
-    "manifest_sha256": "b5a610e42a942a667bc3414cbb0292dfccc55da83bcc18c377258604f6f0c22e"
+    "version": "1.2.2",
+    "build": 10202,
+    "manifest_sha256": "97cc898f9164cb0b0928c5c9d7a592fd732b6059f8924692f41492bbca61b4ea"
   },
   "windows": {
-    "version": "1.0.0",
-    "number": 2091,
-    "manifest_sha256": "0b07154cdad3d53cf4d1b28e86a3ec64ea89a0851a8f5931620339034f7295c0"
+    "version": "1.0.1",
+    "number": 2115,
+    "manifest_sha256": "25285375700f812ced6e7970b9e430728e6c7c4868c9cae6ec1a9a47e8c8ac0a"
   }
 }

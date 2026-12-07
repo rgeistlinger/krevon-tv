@@ -247,6 +247,9 @@ body {
   border-radius: 6px;
 }
 .radar-map .leaflet-container { background: transparent; font-family: inherit; }
+/* Radar pictures cross-fade (each is its own preloaded layer, shown by
+   opacity): no blank between pictures (2026-12-06). */
+.radar-map .leaflet-tile-pane > .leaflet-layer { transition: opacity 0.3s linear; }
 .city-label {
   font-family: 'Inter', sans-serif;
   font-size: 13px;
@@ -269,8 +272,8 @@ body {
 .radar-time-start, .radar-time-end { font-size: 18px; color: var(--text-muted); letter-spacing: 0.2em; text-transform: uppercase; font-weight: 500; min-width: 100px; }
 .radar-time-end { text-align: right; }
 .radar-timeline-bar { flex: 1; height: 4px; background: var(--border); border-radius: 2px; position: relative; }
-.radar-timeline-progress { position: absolute; top: 0; left: 0; height: 100%; width: 0%; background: var(--accent); border-radius: 2px; transition: width 1.7s linear; }
-.radar-timeline-marker { position: absolute; top: 50%; left: 0%; width: 14px; height: 14px; background: var(--accent); border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 14px var(--accent); transition: left 1.7s linear; }
+.radar-timeline-progress { position: absolute; top: 0; left: 0; height: 100%; width: 0%; background: var(--accent); border-radius: 2px; transition: width 0.65s linear; }
+.radar-timeline-marker { position: absolute; top: 50%; left: 0%; width: 14px; height: 14px; background: var(--accent); border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 14px var(--accent); transition: left 0.65s linear; }
 .radar-unavailable {
   position: absolute;
   inset: 0;

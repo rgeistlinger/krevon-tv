@@ -18,6 +18,7 @@ Design notes
 """
 from __future__ import annotations
 
+import platform
 import logging
 import threading
 import time
@@ -153,7 +154,7 @@ class MasterHealthMonitor(QObject):
                 url,
                 method="GET",
                 headers={
-                    "User-Agent": f"Krevon-Player/1.0 ({_hostname or 'linux'})",
+                    "User-Agent": f"Krevon-Player/1.0 ({_hostname or 'player'}; {platform.system()})",
                     "X-Krevon-Player-Host": _hostname,
                 },
             )

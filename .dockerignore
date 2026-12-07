@@ -48,6 +48,9 @@ runtime/sessions.json
 # starts pre-bound to whichever master happened to provision the
 # build host. Wrong by definition for the new install.
 runtime/media_secret.txt
+# The shipped screens' content keys (tests/test_screens.py checks them);
+# the entrypoint would only log 'skipping' for each.
+runtime/.*.key
 
 # Player-state durable file (last-tuned channel, PIN gate state,
 # etc.). Per-install only.

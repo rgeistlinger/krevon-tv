@@ -168,6 +168,23 @@ def take_pending(path: Optional[str], tries: int = 1, wait: float = 0.2) -> bool
     return False
 
 
+def generic_kind(path: Optional[str]) -> Optional[str]:
+    """'offair' or 'goodnight' when a schedule plan names that screen's
+    shipped generic file (runtime/off_air_pattern.mp4, runtime/signoff.mp4),
+    else None. Live TV swaps it for the channel's own screen, as the TVs
+    do (2026-12-06: Live TV still showed the shipped off-air card)."""
+    if not path:
+        return None
+    p = path.strip().replace("\\", "/")
+    if p.startswith("./"):
+        p = p[2:]
+    for kind in ("offair", "goodnight"):
+        g = generic_path(kind)
+        if g and (p == g or p.endswith("/" + g)):
+            return kind
+    return None
+
+
 def is_gap_filler(path: Optional[str]) -> bool:
     """A plan entry that is the shipped black 'be right back' filler."""
     if not path:

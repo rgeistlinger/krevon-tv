@@ -445,8 +445,14 @@ enum WatchProgress {
         if p.isEmpty { return nil }
         if p.hasPrefix("http://") || p.hasPrefix("https://") { return URL(string: p) }
         if p.hasPrefix("/library/") || p.hasPrefix("/static/") || p.hasPrefix("/media/") {
+            #if os(macOS)
             let port = SettingsStore.shared.current.serverPort
             return URL(string: "http://127.0.0.1:\(port)\(p)")
+            #else
+            // The Apple TV runs no server of its own: straight from the master.
+            guard let base = masterBase() else { return nil }
+            return URL(string: base + p)
+            #endif
         }
         let frag = p.hasPrefix("/") ? p : "/" + p
         return URL(string: "https://image.tmdb.org/t/p/w780\(frag)")

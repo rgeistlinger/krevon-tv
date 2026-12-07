@@ -26,7 +26,9 @@
 
 import CommonCrypto
 import Foundation
+#if canImport(Vapor)
 import Vapor
+#endif
 
 // MARK: - User model
 
@@ -270,7 +272,9 @@ enum AuthLocal {
         return b64
     }
 
-    // MARK: - Vapor integration
+    #if canImport(Vapor)
+    // MARK: - Vapor integration (the Mac's web server; the Apple TV's own
+    // service signs in with the functions above)
 
     /// Resolve the current user from a Vapor request's cookies.
     static func currentUser(_ req: Request) -> AuthUser? {
@@ -436,4 +440,5 @@ enum AuthLocal {
         resp.headers.replaceOrAdd(name: .contentType, value: "application/json")
         return resp
     }
+    #endif
 }

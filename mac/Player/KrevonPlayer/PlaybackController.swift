@@ -248,6 +248,19 @@ actor PlaybackController {
     /// fire / cancel. Lets Back cancel (→ hub) and OK skip the wait even
     /// though activeTVShow* was already cleared at EOF.
     private var upNextTask: Task<Void, Never>?
+    /// The signed-in user on this TV, for watch progress: the Mac player's
+    /// own web server's local user. The Apple TV runs no such server and
+    /// has no user list; it only needs a non-nil marker here (the value
+    /// gates the progress writes and is never sent: the master maps the
+    /// media key to the household user). Nil skipped every write there.
+    private static var localUserID: String? {
+        #if os(macOS)
+        return AuthLocal.playerLocalUser()?.id
+        #else
+        return "household"
+        #endif
+    }
+
     private struct PendingNext {
         let uuid: String
         let url: URL
@@ -437,6 +450,12 @@ actor PlaybackController {
             NSLog("%@", "[Playback] channel \(channel) is hidden on this box — refusing tune")
             return nil
         }
+        // Channels this app can't show (the Apple TV: Games),
+        // however they're asked for (a number typed on a remote, the phone).
+        if !Self.offeredHere(station) {
+            NSLog("%@", "[Playback] channel \(channel) isn't offered on this TV — refusing tune")
+            return nil
+        }
 
         // Channel-transition black overlay. Pop a topmost black layer
         // immediately so the previous channel's last frame doesn't
@@ -538,7 +557,9 @@ actor PlaybackController {
         // state to ~/Library/Application Support/KrevonPlayer/savestates/
         // and unloads the libretro core. Idempotent — no-op when
         // nothing's loaded, so it's safe to call on every tune.
+        #if os(macOS)
         LibretroCore.shared.tuneOut()
+        #endif
         // Tune away from a channel that belongs to an add-on compiled
         // into this build (AddOns.swift): whatever it was running goes
         // with it. Idempotent, like tuneOut(); nothing in a plain build.
@@ -674,7 +695,11 @@ actor PlaybackController {
             // exists, start the audio engine + 60Hz tick driver.
             // LibretroView (mounted in ContentView when network_type
             // is .emulator) renders frames the core publishes.
+            // (Games are the Mac's for now: the Apple TV app has no
+            // libretro core yet.)
+            #if os(macOS)
             LibretroCore.shared.tuneIn(station: station)
+            #endif
 
         case .guide:
             // The on-TV guide channel renders master's shared
@@ -847,6 +872,21 @@ actor PlaybackController {
         return true
     }
 
+    /// Channels this device can offer. Everything on the Mac; on the
+    /// Apple TV (and iPhone) not Games or the emulator channels (their
+    /// cores would have to be built into the app, which the App Store's
+    /// terms and the cores' GPL don't allow, 2026-12-06). Surfing skips
+    /// them; the Apple TV's Guide leaves them out.
+    nonisolated static func offeredHere(_ station: Station) -> Bool {
+        #if os(macOS)
+        return true
+        #else
+        if station.networkType == .emulator { return false }
+        let url = (station.webUrl ?? "").lowercased()
+        return !url.contains("games_tv_browse")
+        #endif
+    }
+
     private func tuneRelative(direction: Int) async throws -> Station? {
         // Two filters:
         //   * `isHidden` — master-side hidden flag (stations.json or
@@ -863,7 +903,7 @@ actor PlaybackController {
             Set(SettingsStore.shared.current.disabledChannels)
         }
         let catalog = (try StationsCatalog.all()).filter {
-            !$0.isHidden && !disabled.contains($0.channelNumber)
+            !$0.isHidden && !disabled.contains($0.channelNumber) && Self.offeredHere($0)
         }
         guard !catalog.isEmpty else { return nil }
         let currentChan = activeChannel
@@ -1303,7 +1343,7 @@ actor PlaybackController {
         }
         let r = await WatchProgress.resumeFor(uuid: next.uuid)
         let resume = (!r.completed && r.position > 10) ? r.position : 0
-        let uid = AuthLocal.playerLocalUser()?.id
+        let uid = Self.localUserID
         upNextPending = PendingNext(uuid: next.uuid, url: url, userId: uid,
                                     resume: resume, duration: next.duration,
                                     channel: ch)
@@ -1361,7 +1401,7 @@ actor PlaybackController {
         // next episode instantly.
         let r = await WatchProgress.resumeFor(uuid: next.uuid)
         let resume = (!r.completed && r.position > 10) ? r.position : 0
-        let uid = AuthLocal.playerLocalUser()?.id
+        let uid = Self.localUserID
         upNextPending = PendingNext(uuid: next.uuid, url: url, userId: uid,
                                     resume: resume, duration: next.duration,
                                     channel: channel)

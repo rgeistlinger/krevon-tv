@@ -64,6 +64,9 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
 .ktv-empty{padding:6vh 3.7vh;color:var(--mut);font-size:2.6vh}
 .ktv-toast{position:fixed;left:50%;transform:translateX(-50%);bottom:3.5vh;z-index:9;background:rgba(8,12,20,.96);border:0.093vh solid #2c3850;color:var(--txt);font-size:2.1vh;padding:1.4vh 2.3vh;border-radius:1.1vh;display:flex;align-items:center;gap:1.1vh;opacity:0;transition:opacity .18s ease;pointer-events:none}
 .ktv-toast.on{opacity:1}
+/* Search pill: Play/Pause opens it too (its key shown first) */
+.ktv-pill-key{color:var(--acc);font-weight:600;letter-spacing:-0.1em}
+.ktv-pill.foc .ktv-pill-key{color:#06222f}
 /* Search pill focus (reached by pressing Up from the top rail) */
 .ktv-pill.foc{background:var(--acc);color:#06222f;border-color:var(--acc);box-shadow:0 0 0 0.28vh rgba(70,182,232,.4)}
 /* ---- Search overlay (on-screen keyboard + live results) ---- */
@@ -96,7 +99,7 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
       <div class="ktv-bar">
         <div class="ktv-ctx">TV SHOWS</div>
         <div class="ktv-right">
-          <span class="ktv-pill" id="ktv-search-pill"><i class="ti ti-search" aria-hidden="true"></i> Search</span>
+          <span class="ktv-pill" id="ktv-search-pill"><b class="ktv-pill-key">▶❚❚</b> <i class="ti ti-search" aria-hidden="true"></i> Search</span>
           <span class="ktv-clock"><i class="ti ti-clock" aria-hidden="true"></i> <span id="ktv-clock-t">--:--</span></span>
         </div>
       </div>
@@ -507,6 +510,8 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
     else if(k==='ArrowUp'){ if(rows.length && r===0){ setHead(true); } else { move(-1,0); } }
     else if(k==='Enter'||k===' '){activate();}
     else if(k==='PageUp'){ openSearch(); }
+    // Play/Pause (a keyboard's P): search, as on PPV (2026-12-06).
+    else if(k==='p'||k==='P'||k==='MediaPlayPause'){ openSearch(); }
     else return;
     e.preventDefault();
   });

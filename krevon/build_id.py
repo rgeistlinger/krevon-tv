@@ -43,10 +43,18 @@ def _from_files(folder: str) -> Optional[str]:
     try:
         with open(os.path.join(folder, "krevon", "windows_build.json"),
                   encoding="utf-8") as fh:
-            commit = str(json.load(fh).get("build") or "").strip()
+            data = json.load(fh)
+        # The Windows player says its build number, as the Mac player does
+        # (2026-12-06): the commit it was built from is the private tree's,
+        # which means nothing outside it. The commit only if there is no
+        # number (a hand-made build).
+        number = int(data.get("number") or 0)
+        if number > 0:
+            return str(number)
+        commit = str(data.get("build") or "").strip()
         if commit:
             return commit
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, TypeError, AttributeError):
         pass
     return None
 

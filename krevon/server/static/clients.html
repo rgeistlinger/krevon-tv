@@ -57,6 +57,8 @@
         }
         .player-addr .platform-tag.mac   { color: #79b8ff; }
         .player-addr .platform-tag.linux { color: #ff9357; } /* was yellow — NO yellow rule */
+        .player-addr .platform-tag.windows { color: #56d4dd; }
+        .player-addr .platform-tag.tvos  { color: #d2a8ff; }
         .player-status {
             font-size: 0.92em;
             margin: 0.1em 0;
@@ -155,7 +157,7 @@
 </head>
 <body>
     <script>window.Krevon_NAV = 'clients';</script>
-    <script src="/static/common.js?v=portal80"></script>
+    <script src="/static/common.js?v=portal81"></script>
     <script src="/static/krevon_client.js"></script>
     <script>
         let currentTargets = [];
@@ -546,6 +548,9 @@
             }
         }
 
+        // Platform tags (fleet_targets.PLATFORMS).
+        const PLATFORM_LABELS = { mac: 'Mac', linux: 'Linux', windows: 'Windows', tvos: 'Apple TV' };
+
         function renderInboundCard(c) {
             const label = c.hostname || c.ip || '?';
             const ageSec = c.last_seen_ts ? Math.max(0, Math.floor((Date.now()/1000) - c.last_seen_ts)) : null;
@@ -554,11 +559,16 @@
                       : ageSec < 3600 ? `${Math.floor(ageSec/60)} min ago`
                       : `${Math.floor(ageSec/3600)} hr ago`;
             const ua = (c.user_agent || '').replace(/^(Krevon-Player|KrevonPlayer)\S*\s*/, '').trim();
-            const platform = /macOS|Mac/i.test(c.user_agent || '') ? 'mac'
-                           : /linux/i.test(c.user_agent || '') ? 'linux'
+            // What the TV says it is in its User-Agent (tvOS before macOS:
+            // older Apple TV builds said macOS).
+            const ua0 = c.user_agent || '';
+            const platform = /tvOS/i.test(ua0) ? 'tvos'
+                           : /macOS|Mac/i.test(ua0) ? 'mac'
+                           : /windows/i.test(ua0) ? 'windows'
+                           : /linux/i.test(ua0) ? 'linux'
                            : '';
             const platformTag = platform
-                ? `<span class="platform-tag ${escapeHTML(platform)}">${platform === 'mac' ? 'Mac' : 'Linux'}</span>`
+                ? `<span class="platform-tag ${escapeHTML(platform)}">${PLATFORM_LABELS[platform]}</span>`
                 : '';
 
             // Sync Now button requires a stable hostname — without
@@ -658,9 +668,7 @@
             const addr = p.port ? `${p.ip}:${p.port}` : p.ip;
             const role = p.role || 'unknown';
             const platform = (p.platform || '').toLowerCase();
-            const platformLabel = platform === 'mac' ? 'Mac'
-                                : platform === 'linux' ? 'Linux'
-                                : '';
+            const platformLabel = PLATFORM_LABELS[platform] || '';
             const platformTag = platformLabel
                 ? `<span class="platform-tag ${escapeHTML(platform)}">${escapeHTML(platformLabel)}</span>`
                 : '';
@@ -821,6 +829,8 @@
                             <option value=""${t.platform === '' ? ' selected' : ''}>—</option>
                             <option value="mac"${t.platform === 'mac' ? ' selected' : ''}>Mac</option>
                             <option value="linux"${t.platform === 'linux' ? ' selected' : ''}>Linux</option>
+                            <option value="windows"${t.platform === 'windows' ? ' selected' : ''}>Windows</option>
+                            <option value="tvos"${t.platform === 'tvos' ? ' selected' : ''}>Apple TV</option>
                         </select>
                     </td>
                     <td><textarea placeholder="(optional)" oninput="currentTargets[${i}].notes = this.value">${escapeHTML(t.notes || '')}</textarea></td>

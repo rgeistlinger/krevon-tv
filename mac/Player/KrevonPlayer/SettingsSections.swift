@@ -22,7 +22,9 @@
 
 import SwiftUI
 import Combine     // Timer.publish().autoconnect() for the BT permission re-check
+#if os(macOS)
 import CoreAudio   // AudioDeviceID for the Playback section's device picker
+#endif
 
 // MARK: - Row model
 
@@ -58,34 +60,98 @@ struct SettingsRowList: View {
     }
 
     var body: some View {
-        // Own ScrollView + Reader so long lists (e.g. Channels) keep
-        // the d-pad-focused row visible. sectionContent no longer
-        // wraps us in a ScrollView (would nest).
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: m.height * 0.012) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
-                        rowView(idx: idx, row: row)
-                            .id("row-\(idx)")
-                    }
-                }
-                .padding(.bottom, m.height * 0.03)
+        list
+            .onAppear { publishCount() }
+            .onChange(of: rows.count) { _, _ in publishCount() }
+            .onChange(of: playerState.settingsActivateTick) { _, _ in
+                fireFocusedActionIfAny()
             }
-            .onChange(of: playerState.settingsContentIndex) { _, newPos in
-                guard playerState.settingsFocusZone == .content,
-                      newPos >= 0, newPos < actionableIndices.count else { return }
-                withAnimation(.easeOut(duration: 0.15)) {
-                    proxy.scrollTo("row-\(actionableIndices[newPos])",
-                                   anchor: .center)
-                }
+    }
+
+    private var rowStack: some View {
+        VStack(alignment: .leading, spacing: m.height * 0.012) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
+                rowView(idx: idx, row: row)
+                    .id("row-\(idx)")
+                    #if os(tvOS)
+                    .background(GeometryReader { g in
+                        Color.clear.preference(key: RowFrames.self,
+                                               value: [idx: g.frame(in: .named("settingsRows"))])
+                    })
+                    #endif
             }
         }
-        .onAppear { publishCount() }
-        .onChange(of: rows.count) { _, _ in publishCount() }
-        .onChange(of: playerState.settingsActivateTick) { _, _ in
-            fireFocusedActionIfAny()
+        .padding(.bottom, m.height * 0.03)
+    }
+
+    #if os(tvOS)
+    /// The Apple TV: the rows move themselves so the focused one stays in
+    /// view. A ScrollView there never scrolled to it (nothing in it takes
+    /// tvOS focus; the remote drives the rows): Channels ran off the
+    /// bottom after channel 7 (2026-12-06).
+    @State private var rowFrames: [Int: CGRect] = [:]
+    @State private var shift: CGFloat = 0
+
+    private var list: some View {
+        GeometryReader { geo in
+            rowStack
+                .frame(width: geo.size.width, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .coordinateSpace(.named("settingsRows"))
+                .offset(y: -shift)
+                .onPreferenceChange(RowFrames.self) { frames in
+                    rowFrames = frames
+                    follow(height: geo.size.height, animated: false)
+                }
+                .onChange(of: playerState.settingsContentIndex) { _, _ in
+                    follow(height: geo.size.height, animated: true)
+                }
+                .onChange(of: playerState.settingsFocusZone) { _, _ in
+                    follow(height: geo.size.height, animated: true)
+                }
+        }
+        .clipped()
+    }
+
+    /// Just enough movement to show the focused row with a margin; back
+    /// to the top when the focus leaves the rows.
+    private func follow(height: CGFloat, animated: Bool) {
+        var target = shift
+        let pos = playerState.settingsContentIndex
+        if playerState.settingsFocusZone != .content {
+            target = 0
+        } else if pos >= 0, pos < actionableIndices.count,
+                  let f = rowFrames[actionableIndices[pos]] {
+            let margin = m.height * 0.03
+            if f.maxY + margin > target + height { target = f.maxY + margin - height }
+            if f.minY - margin < target { target = f.minY - margin }
+            target = max(0, target)
+        }
+        guard target != shift else { return }
+        if animated {
+            withAnimation(.easeOut(duration: 0.15)) { shift = target }
+        } else {
+            shift = target
         }
     }
+    #else
+    // Own ScrollView + Reader so long lists (e.g. Channels) keep the
+    // d-pad-focused row visible. sectionContent no longer wraps us in a
+    // ScrollView (would nest).
+    private var list: some View {
+        ScrollViewReader { proxy in
+            ScrollView { rowStack }
+                .onChange(of: playerState.settingsContentIndex) { _, newPos in
+                    guard playerState.settingsFocusZone == .content,
+                          newPos >= 0, newPos < actionableIndices.count else { return }
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo("row-\(actionableIndices[newPos])",
+                                       anchor: .center)
+                    }
+                }
+        }
+    }
+    #endif
 
     private func publishCount() {
         playerState.settingsContentRowCount = actionableIndices.count
@@ -153,6 +219,16 @@ struct SettingsRowList: View {
         }
     }
 }
+
+#if os(tvOS)
+/// Each settings row's frame in its list (SettingsRowList on the Apple TV).
+private struct RowFrames: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+#endif
 
 // MARK: - Sync status (shared so This Player drives it + Diagnostics shows it)
 
@@ -241,6 +317,7 @@ struct DiagnosticsSectionView: View {
     }
 }
 
+#if os(macOS)
 // MARK: - Emulator Cores
 
 struct CoresSectionView: View {
@@ -306,6 +383,8 @@ struct CoresSectionView: View {
     }
 }
 
+#endif
+
 // MARK: - Remote
 
 struct RemoteSectionView: View {
@@ -315,6 +394,43 @@ struct RemoteSectionView: View {
     // always on). This section just reports that, mirroring the Linux
     // player's Remote section.
     private var rows: [SettingsRowSpec] {
+        #if os(tvOS)
+        // The Siri Remote (tvOS): what each press does on this TV.
+        [
+            SettingsRowSpec(
+                id: "surf", title: "Change channel",
+                status: "Click ▲ or ▼ on live channels; hold ▲ or ▼ on any channel",
+                action: nil),
+            SettingsRowSpec(
+                id: "prev", title: "Previous channel",
+                status: "Hold ◀ (not during an episode or a movie, where ◀ ▶ skip)",
+                action: nil),
+            SettingsRowSpec(
+                id: "guide", title: "Guide",
+                status: "Hold ▶; on the Guide, click to choose a channel",
+                action: nil),
+            SettingsRowSpec(
+                id: "subs", title: "Subtitles",
+                status: "Swipe up while watching: off, then each language the show has",
+                action: nil),
+            SettingsRowSpec(
+                id: "info", title: "What's on",
+                status: "Swipe down or click while watching",
+                action: nil),
+            SettingsRowSpec(
+                id: "menus", title: "Interactive channels",
+                status: "On TV Shows, PPV, Music and Studio, swipes and clicks move in the menu",
+                action: nil),
+            SettingsRowSpec(
+                id: "settings", title: "Settings",
+                status: "Hold the centre button for a second, on any channel",
+                action: nil),
+            SettingsRowSpec(
+                id: "back", title: "Back",
+                status: "Steps out a level; closes Settings",
+                action: nil),
+        ]
+        #else
         [
             SettingsRowSpec(
                 id: "physical-remote", title: "Remote and keyboard",
@@ -325,6 +441,7 @@ struct RemoteSectionView: View {
                 status: "Sends ‘c’ → opens this Settings overlay",
                 action: nil),
         ]
+        #endif
     }
 
     var body: some View {
@@ -353,6 +470,8 @@ struct ThisPlayerSectionView: View {
     /// list in place of the normal rows.
     @State private var serverPicking = false
     @State private var browser = BonjourBrowser()
+    /// The TV app's word on a server switch in progress (tvOS).
+    @State private var switchNotice: String?
 
     private var serverDisplay: String {
         if let u = SettingsStore.shared.current.masterURL, !u.isEmpty { return u }
@@ -394,7 +513,8 @@ struct ThisPlayerSectionView: View {
                 }),
             SettingsRowSpec(
                 id: "server", title: "Server",
-                status: "\(serverDisplay)  ·  press OK to change",
+                status: switchNotice.map { "\(serverDisplay)  ·  \($0)" }
+                    ?? "\(serverDisplay)  ·  press OK to change",
                 action: { openServerPicker() }),
             // Sync now sits right under Server (you sync FROM the server)
             // — unified with the Linux/Windows player. Last sync result
@@ -407,6 +527,13 @@ struct ThisPlayerSectionView: View {
                 action: sync.isSyncing ? nil : { SyncStatus.shared.run() }),
             SettingsRowSpec(id: "mediaauth", title: "Media auth",
                             status: mediaAuthStatus, action: nil),
+        ] + desktopRows
+    }
+
+    /// Kiosk and launch-at-login are about a Mac; a TV app has neither.
+    private var desktopRows: [SettingsRowSpec] {
+        #if os(macOS)
+        [
             SettingsRowSpec(
                 id: "kiosk", title: "Kiosk mode",
                 status: kiosk ? "On — fullscreen, no menu bar (restart to apply)"
@@ -417,6 +544,9 @@ struct ThisPlayerSectionView: View {
                 status: launchAtLogin ? "On" : "Off",
                 action: { toggleLaunch() }),
         ]
+        #else
+        []
+        #endif
     }
 
     private var serverPickerRows: [SettingsRowSpec] {
@@ -509,6 +639,9 @@ struct ThisPlayerSectionView: View {
             .onChange(of: playerState.keyboardCancelTick) { _, _ in
                 editingField = nil
             }
+            .onReceive(NotificationCenter.default.publisher(for: .krevonServerSwitchNotice)) { note in
+                switchNotice = note.object as? String
+            }
     }
 
     private func setName(_ newName: String) {
@@ -517,8 +650,10 @@ struct ThisPlayerSectionView: View {
         do {
             try SettingsStore.shared.update { $0.bonjourName = clean }
             name = SettingsStore.shared.current.bonjourName
+            #if os(macOS)
             NotificationCenter.default.post(name: .krevonBonjourNameChanged,
                                             object: nil)
+            #endif
         } catch {
             NSLog("%@", "[settings] failed to save bonjour name: \(error)")
         }
@@ -526,6 +661,13 @@ struct ThisPlayerSectionView: View {
 
     private func setServer(_ raw: String) {
         let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        #if os(tvOS)
+        // The TV app owns its server (it pairs with it and syncs it
+        // before showing anything): it checks the address and switches.
+        guard !clean.isEmpty else { return }
+        NotificationCenter.default.post(name: .krevonServerChosen, object: clean)
+        return
+        #else
         do {
             try SettingsStore.shared.update {
                 // Empty → clear the override and fall back to Bonjour
@@ -535,8 +677,10 @@ struct ThisPlayerSectionView: View {
         } catch {
             NSLog("%@", "[settings] failed to save server URL: \(error)")
         }
+        #endif
     }
 
+    #if os(macOS)
     private func toggleKiosk() {
         let newVal = !kiosk
         do {
@@ -557,6 +701,15 @@ struct ThisPlayerSectionView: View {
             NSLog("%@", "[settings] failed to save launchAtLogin: \(error)")
         }
     }
+    #endif
+}
+
+extension Notification.Name {
+    /// A server address picked or typed in Settings → This Player, for
+    /// the TV app (tvOS) to check and switch to. Object: the address.
+    static let krevonServerChosen = Notification.Name("krevonServerChosen")
+    /// The TV app's answer: checking, or why it didn't switch. Object: the text.
+    static let krevonServerSwitchNotice = Notification.Name("krevonServerSwitchNotice")
 }
 
 // MARK: - Channels (per-box show / hide)
@@ -693,7 +846,11 @@ struct ChannelsSectionView: View {
         do {
             // Exclude master-side hidden stations — those are hidden
             // for everyone by station config, not a per-box choice.
-            stations = try StationsCatalog.all().filter { !$0.isHidden }
+            // Nor channels this player doesn't offer at all (on an
+            // Apple TV: Games).
+            stations = try StationsCatalog.all().filter {
+                !$0.isHidden && PlaybackController.offeredHere($0)
+            }
             disabled = Set(SettingsStore.shared.current.disabledChannels)
             loadError = nil
         } catch {
@@ -726,19 +883,23 @@ struct PlaybackSectionView: View {
     let m: SettingsOverlay.Metrics
 
     @State private var playerState = PlayerState.shared
+    #if os(macOS)
     @State private var devices: [AudioOutputDevice] = []
     @State private var currentID: AudioDeviceID? = nil
+    #endif
     @State private var subsDefault: Bool = SettingsStore.shared.current.subtitlesDefaultOn
 
     private var rows: [SettingsRowSpec] {
-        var out: [SettingsRowSpec] = [
-            SettingsRowSpec(
-                id: "subs-default",
-                title: "Subtitles default",
-                status: subsDefault
-                    ? "On — captions auto-enable when available"
-                    : "Off — captions stay off until you press CC",
-                action: { toggleSubsDefault() }),
+        let subtitles = SettingsRowSpec(
+            id: "subs-default",
+            title: "Subtitles default",
+            status: subsDefault
+                ? "On — captions auto-enable when available"
+                : "Off — captions stay off until you \(Self.captionsKey)",
+            action: { toggleSubsDefault() })
+        #if os(macOS)
+        var out = [subtitles]
+        out.append(contentsOf: [
             SettingsRowSpec(
                 id: "audio-header",
                 title: "Audio output",
@@ -746,7 +907,7 @@ struct PlaybackSectionView: View {
                     ? "No output devices found"
                     : "Pick where this box plays sound",
                 action: nil),
-        ]
+        ])
         for d in devices {
             let isCur = (d.id == currentID)
             out.append(SettingsRowSpec(
@@ -756,7 +917,16 @@ struct PlaybackSectionView: View {
                 action: { selectDevice(d) }))
         }
         return out
+        #else
+        return [subtitles]
+        #endif
     }
+
+    #if os(tvOS)
+    private static let captionsKey = "press ▲ during a show"
+    #else
+    private static let captionsKey = "press CC"
+    #endif
 
     var body: some View {
         SettingsRowList(rows: rows, m: m)
@@ -764,8 +934,10 @@ struct PlaybackSectionView: View {
     }
 
     private func refresh() {
+        #if os(macOS)
         devices = AudioOutputDevices.list()
         currentID = AudioOutputDevices.currentDefault()
+        #endif
         subsDefault = SettingsStore.shared.current.subtitlesDefaultOn
     }
 
@@ -779,13 +951,16 @@ struct PlaybackSectionView: View {
         }
     }
 
+    #if os(macOS)
     private func selectDevice(_ d: AudioOutputDevice) {
         if AudioOutputDevices.setDefault(d.id) {
             currentID = AudioOutputDevices.currentDefault()
         }
     }
+    #endif
 }
 
+#if os(macOS)
 // MARK: - Bluetooth (M4a)
 
 /// In-app BT scan + pair. Scans Classic (IOBluetooth) + BLE
@@ -982,6 +1157,8 @@ struct SoftwareUpdateSectionView: View {
     }
 }
 
+#endif
+
 // MARK: - Acknowledgements
 
 /// Third-party notices and licence texts. The files live in
@@ -1012,8 +1189,14 @@ struct AcknowledgementsSectionView: View {
         Document(id: "Apache-2.0", title: "Apache License, version 2.0",
                  blurb: "Licence text"),
         Document(id: "THIRD_PARTY_LICENSE_TEXTS", title: "Other licence texts",
-                 blurb: "BSD, MIT and other notices; Sparkle; Swift packages; fonts"),
+                 blurb: otherTextsBlurb),
     ]
+
+    #if os(macOS)
+    static let otherTextsBlurb = "BSD, MIT and other notices; Sparkle; Swift packages; fonts"
+    #else
+    static let otherTextsBlurb = "BSD, MIT and other notices; Swift packages; fonts"
+    #endif
 
     @State private var playerState = PlayerState.shared
     /// Index into `documents` of the one being read; nil = the list.

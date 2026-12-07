@@ -1,0 +1,30 @@
+mpv 0.42.0: an integer texture's sample is scaled by 1/(2^bits - 1),
+written into the shader with %f, i.e. six decimals: for 16-bit planes
+1/65535 = 0.0000152590 becomes 0.000015, 1.7% short. OpenGL ES has no
+16-bit normalized textures, so on the Apple TV and iPhone every 10-bit
+picture (P010 from VideoToolbox, or yuv420p10 decoded in software) goes
+through this path: luma 1.7% dark and both chroma planes below their
+0.5 midpoint, a green cast that HDR tone mapping makes plain. Write the
+multiplier in full (%.9e is a valid GLSL float literal), and the
+hook-facing _mul define the same way.
+
+--- a/video/out/gpu/video.c
++++ b/video/out/gpu/video.c
+@@ -1442,7 +1442,7 @@
+         img.multiplier *= 1.0 / (tex_max - 1);
+     }
+ 
+-    GLSLF("color.%s = %f * vec4(texture(texture%d, texcoord%d)).%s;\n",
++    GLSLF("color.%s = %.9e * vec4(texture(texture%d, texcoord%d)).%s;\n",
+           dst, img.multiplier, id, id, src);
+ 
+     *offset += count;
+@@ -1472,7 +1472,7 @@
+     GLSLHF("#define %s_off texture_off%d\n", name, id);
+     GLSLHF("#define %s_pt pixel_size%d\n", name, id);
+     GLSLHF("#define %s_map texmap%d\n", name, id);
+-    GLSLHF("#define %s_mul %f\n", name, img.multiplier);
++    GLSLHF("#define %s_mul %.9e\n", name, img.multiplier);
+ 
+     char crap[5] = "";
+     snprintf(crap, sizeof(crap), "%s", get_tex_swizzle(&img));

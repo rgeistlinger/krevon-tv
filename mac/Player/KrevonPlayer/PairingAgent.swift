@@ -139,14 +139,24 @@ final class PairingAgent {
         Task { @MainActor in PairingAgent.shared.serverRefused(what) }
     }
 
+    /// What the server lists this TV as.
+    nonisolated static var platform: String {
+        #if os(macOS)
+        "mac"
+        #elseif os(tvOS)
+        "tvos"
+        #else
+        "ios"
+        #endif
+    }
+
     /// The name the server lists this TV under: the player's display
     /// (Bonjour) name, else the Mac's own name.
     static func displayName() -> String {
         let n = SettingsStore.shared.current.bonjourName
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if !n.isEmpty { return n }
-        let host = (Host.current().localizedName ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = DeviceName.current.trimmingCharacters(in: .whitespacesAndNewlines)
         return host.isEmpty ? "Krevon TV" : host
     }
 
@@ -219,7 +229,7 @@ final class PairingAgent {
 
         let myName = Self.displayName()
         guard let rq = await call(master, "/system/pairing/request",
-                                  body: ["name": myName, "platform": "mac"]),
+                                  body: ["name": myName, "platform": Self.platform]),
               rq.status == 200,
               let requestID = rq.json?["request_id"] as? String,
               let pollSecret = rq.json?["poll_secret"] as? String else {

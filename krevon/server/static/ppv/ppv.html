@@ -49,6 +49,12 @@
   </section>
 
   <aside class="wallet" id="wallet">
+    <!-- Search: Play/Pause opens it from any genre (or a click here). -->
+    <div class="search-pill" id="searchPill" role="button">
+      <b class="search-pill-key">▶❚❚</b>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+      Search
+    </div>
     <div class="wallet-pill" id="walletPill">
       <i class="wallet-dot"></i>
       <span class="wallet-label">Credits</span>
@@ -86,6 +92,23 @@
     </div>
   </div>
 
+  <!-- Search (▲ from All Genres): an on-screen keyboard the remote's arrows
+       type on, and the movies whose titles match, as on TV Shows. -->
+  <div class="search" id="search" aria-hidden="true">
+    <div class="search-top">
+      <span class="search-label">Search</span>
+      <div class="search-q"><span id="searchText" class="is-empty">Type a title…</span><i class="search-cur"></i></div>
+      <span class="search-hint"><b>▲▼◀▶</b> move · <b>●</b> select · <b>⬅</b> close</span>
+    </div>
+    <div class="search-body">
+      <div class="search-kb" id="searchKb"></div>
+      <div class="search-results">
+        <div class="search-head" id="searchHead"></div>
+        <div class="search-grid" id="searchGrid"></div>
+      </div>
+    </div>
+  </div>
+
   <div class="boot" id="boot">
     <div class="boot-ring"></div>
     <div class="boot-text">Loading…</div>
@@ -96,6 +119,6 @@
 
 <script src="../krevon_client.js"></script>
 <script src="../common.js"></script>
-<script src="ppv.js?v=20261205b"></script>
+<script src="ppv.js?v=20261206c"></script>
 </body>
 </html>

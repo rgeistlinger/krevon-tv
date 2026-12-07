@@ -256,6 +256,12 @@ final class AdultPinGate {
         pinBuffer = ""
     }
 
+    /// Tune a channel after the PIN prompt (the Mac and the Apple TV share
+    /// PlaybackController).
+    private static func tune(_ channel: Int) async throws {
+        _ = try await PlaybackController.shared.tuneAndPlay(channel: channel)
+    }
+
     /// Called by PinOverlayView after a successful PIN entry. Resumes
     /// the held tune.
     func resumePendingTune() {
@@ -267,7 +273,7 @@ final class AdultPinGate {
         pinPromptActive = false
         Task {
             do {
-                _ = try await PlaybackController.shared.tuneAndPlay(channel: ch)
+                try await Self.tune(ch)
             } catch {
                 NSLog("%@", "[AdultPinGate] resumed tune to \(ch) failed: \(error.localizedDescription)")
             }
@@ -300,7 +306,7 @@ final class AdultPinGate {
                 return
             }
             do {
-                _ = try await PlaybackController.shared.tuneAndPlay(channel: ch)
+                try await Self.tune(ch)
                 NSLog("%@", "[AdultPinGate] prompt cancelled — fell back to safe channel \(ch)")
             } catch {
                 NSLog("%@", "[AdultPinGate] cancel fallback tune to \(ch) failed: \(error.localizedDescription)")

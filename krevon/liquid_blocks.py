@@ -42,7 +42,7 @@ T1_2_WINDOW_SECONDS = 30.0
 POST_INTRO_MAX_SECONDS = 4 * 60.0
 POST_INTRO_MIN_CONFIDENCE = 0.6
 
-#: Media-segments intro feed (2026-09-28, local-AI plan Phase 1
+#: Media-segments intro feed (2026-09-28, local-LLM plan Phase 1
 #: leftover). When the fingerprint scanner knows this file's intro
 #: window, the intro's END is a premium break-#1 candidate — the
 #: audience expects the first commercials right after the theme, and
@@ -76,7 +76,7 @@ INTRO_CLEAR_S = 120.0
 #: INTRO_CLEAR_S after it — act one plays first.
 THEME_FIRST_S = 15.0
 
-#: Break-judgment feed (2026-09-28, local-AI plan Phase 3 rung 1).
+#: Break-judgment feed (2026-09-28, local-LLM plan Phase 3 rung 1).
 #: When the local LLM has read the transcript around a candidate
 #: boundary (krevon/break_judge.py, break_judgments table), its
 #: verdict adjusts the picker: a confident MID_SCENE is vetoed inside

@@ -100,6 +100,11 @@
 
     // Track which timers we've created so reload paths (eg. scroll
     // speed change) can rebuild without leaking.
+    // The half-hour the header's time slots were drawn for, and whether
+    // a refresh for the next one is already on its way.
+    let headerAnchorMs = null;
+    let boundaryRefreshPending = false;
+
     let timers = {
         clock: null,
         rotation: null,        // legacy image+message rotation
@@ -632,7 +637,12 @@
      * unreadable. Same pattern as fitCellText in the bottom grid.
      */
     function fitNowShowingTitle() {
-        const title = document.querySelector('.now-showing-title');
+        // The newest card's title: during a swap the outgoing card is
+        // still in the page (removed 450 ms later) and comes first, so
+        // querySelector alone fitted the old title and every rotated
+        // card wrapped (fixed 2026-12-06).
+        const titles = document.querySelectorAll('.now-showing-title');
+        const title = titles.length ? titles[titles.length - 1] : null;
         if (!title) return;
         // Reset any prior inline override so we start from CSS default.
         title.style.removeProperty('font-size');
@@ -754,7 +764,9 @@
             parts.push(`E${en}`);
         }
         if (entry.episode_title) {
-            parts.push(`— "${entry.episode_title}"`);
+            // A movie has no numbers, just its year: "1994", without the
+            // dash that joins it to an episode number (fixed 2026-12-06).
+            parts.push(parts.length ? `— "${entry.episode_title}"` : `"${entry.episode_title}"`);
         }
         return {
             text: parts.join(' '),
@@ -1033,6 +1045,7 @@
         }
         const slotCount = guideConfig.schedule_col_count || DEFAULT_SLOT_COUNT;
         const anchor = currentBoundary();
+        headerAnchorMs = anchor.getTime();
         for (let i = 0; i < slotCount; i++) {
             const slotTime = new Date(anchor.getTime() + i * SLOT_SECONDS * 1000);
             const cell = document.createElement('div');
@@ -1365,6 +1378,14 @@
         const now = new Date();
         const weekday = now.toLocaleDateString('en-US', { weekday: 'long' });
         cell.textContent = `${weekday}  ${format12h(now)}`;
+        // At :00 and :30 the time slots and the grid move on with the
+        // clock, instead of waiting up to a minute for the next refresh
+        // (fixed 2026-12-06).
+        if (!cellOpt && headerAnchorMs !== null && !boundaryRefreshPending
+                && currentBoundary().getTime() !== headerAnchorMs) {
+            boundaryRefreshPending = true;
+            Promise.resolve(refreshTick()).finally(() => { boundaryRefreshPending = false; });
+        }
     }
 
     // ----- Timers -----------------------------------------------------

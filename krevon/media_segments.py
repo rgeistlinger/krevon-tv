@@ -1,7 +1,7 @@
 """Media segments — intro / credits detection via audio fingerprints.
 
 Phase 1 of backlog/media_segments_and_local_ai.md (2026-09-27).
-The Jellyfin/Plex trick, no AI required: every episode of a season
+The Jellyfin/Plex trick, no LLM required: every episode of a season
 carries the same theme music, so the audio segment two sibling
 episodes SHARE is the intro (start-anchored) or the credits theme
 (end-anchored). We fingerprint with ffmpeg's built-in chromaprint

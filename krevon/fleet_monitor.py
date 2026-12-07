@@ -330,6 +330,10 @@ class FleetMonitor:
             "name": "",   # caller fills from operator-supplied name if any
             "port": port,
             "role": role or "unknown",
+            # What the box says it is (the Apple TV reports "tvos"); the
+            # operator's tag on the Clients page still wins (poll()).
+            "platform": (sync_status.get("platform")
+                         if sync_status.get("platform") in fleet_targets.PLATFORMS else ""),
             "currently_playing": playing_str,
             "currently_playing_raw": playing,
             "last_synced": sync_status.get("local_db_iso"),

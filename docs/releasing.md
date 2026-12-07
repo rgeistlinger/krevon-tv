@@ -619,6 +619,8 @@ publisher"). So with the first signed release:
   may still warn about a new app, that **More info** must name the
   publisher on the certificate, then **Run anyway**; drop them once the
   warnings stop;
-- submit both release installers to Microsoft
-  (microsoft.com/wdsi/filesubmission, as a software developer), which often
-  clears the warning within days.
+- don't count on submitting the installers to Microsoft: the form
+  (microsoft.com/wdsi/filesubmission, as a software developer) takes files
+  up to 50 MB only, and Krevon's are 250–300 MB, already compressed, with no
+  way to submit a link (checked at the 1.0.0 launch, 2026-12-06). The
+  warning fades as the signed installers build a download history.

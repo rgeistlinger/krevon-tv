@@ -224,6 +224,7 @@ struct ContentView: View {
                         SubtitlesToastView(
                             on: s.on,
                             trackLabel: s.trackLabel,
+                            none: s.none,
                             screenHeight: geo.size.height
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
@@ -379,6 +380,23 @@ struct ContentView: View {
                     .ignoresSafeArea()
                     .transition(.opacity)
                     .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            // The player's own server couldn't start (port taken): say so.
+            if let problem = playerState.startupProblem {
+                VStack(spacing: 14) {
+                    Text("Krevon Player can't start its server")
+                        .font(.system(size: 30, weight: .semibold))
+                    Text(problem)
+                        .font(.system(size: 20))
+                        .foregroundStyle(Color(white: 0.75))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 900)
+                }
+                .foregroundStyle(.white)
+                .padding(40)
+                .background(RoundedRectangle(cornerRadius: 18).fill(Color(red: 0.06, green: 0.08, blue: 0.13).opacity(0.96)))
             }
         }
         .overlay {

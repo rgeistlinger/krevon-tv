@@ -40,6 +40,7 @@ Handler safety:
 
 from __future__ import annotations
 
+import platform
 import json
 import logging
 import socket
@@ -129,7 +130,7 @@ class MasterCommandPoller:
             url,
             method="GET",
             headers={
-                "User-Agent": f"Krevon-Player/1.0 ({self._hostname})",
+                "User-Agent": f"Krevon-Player/1.0 ({self._hostname}; {platform.system()})",
                 "X-Krevon-Player-Host": self._hostname,
             },
         )
@@ -220,7 +221,7 @@ class MasterCommandPoller:
             method="POST",
             headers={
                 "Content-Type": "application/json",
-                "User-Agent": f"Krevon-Player/1.0 ({self._hostname})",
+                "User-Agent": f"Krevon-Player/1.0 ({self._hostname}; {platform.system()})",
                 "X-Krevon-Player-Host": self._hostname,
             },
         )

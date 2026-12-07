@@ -199,6 +199,42 @@ def _station_id_abs(station_name: str, filler_path: str) -> Optional[str]:
     return os.path.abspath(p) if p else None
 
 
+def _station_screen_abs(station_name: str, kind: str) -> Optional[str]:
+    """Absolute path of the channel's own Goodnight / Off-air screen when
+    the master has rendered it, else the shipped generic file; None when
+    neither is on disk. Same order as the TVs (screens.resolve)."""
+    p = _screens.resolve({"network_name": station_name}, kind)
+    return os.path.abspath(p) if p else None
+
+
+def _looped(path: str, duration: float, offset: float,
+            block_end: datetime.datetime) -> list:
+    """``duration`` seconds of a looping clip (the Off-air screen, the
+    Station ID) as items of at most one pass each, starting ``offset``
+    seconds in. One item for the whole stretch would end when the clip
+    does (three minutes) and leave the rest of a 30-minute block empty."""
+    clip = _item_seconds(path, None, None)
+    if clip <= 0:
+        return []
+    return [_Item(path, s0, s1, block_end)
+            for s0, s1 in _screens.id_pieces(duration, offset, clip)]
+
+
+def _gap_pad(station_name: str, block: Any, duration: float) -> list:
+    """What fills a block whose plan has nothing left to play: during
+    off-air hours the channel's Off-air screen (the goodnight picture);
+    in a programme block the channel's Station ID, or the Off-air screen
+    when it has none. It used to be the shipped test card every time."""
+    off_air = getattr(block, "liquid_type", "") == "LiquidOffAirBlock" \
+        or type(block).__name__ == "LiquidOffAirBlock"
+    if not off_air:
+        sid = _screens.station_id_for({"network_name": station_name})
+        if sid:
+            return _looped(os.path.abspath(sid), duration, 0.0, block.end_time)
+    screen = _station_screen_abs(station_name, "offair")
+    return _looped(screen, duration, 0.0, block.end_time) if screen else []
+
+
 class _Item(tuple):
     """A schedule-peek item, ``(filepath, start_seconds, end_seconds,
     block_end_time)``. `squeeze` is set on an episode's end-credits
@@ -293,10 +329,9 @@ def _peek_schedule_window(
         # pace (ffmpeg -re), so by the time mpv finishes it and
         # advances to the next block's frame-zero, wall-clock HAS
         # crossed the boundary and the new content plays at the
-        # right moment. Pad uses runtime/off_air_pattern.mp4 if
-        # present (test pattern / color bars / logo loop); falls
-        # back to no-pad (= same as old buggy behavior, no worse)
-        # if absent.
+        # right moment. The pad is the channel's own Off-air screen
+        # in off-air hours, else its Station ID (_gap_pad); no pad
+        # (= same as old buggy behavior, no worse) when it has neither.
         emitted_for_block = 0
         block_open_index = len(out)
 
@@ -308,6 +343,20 @@ def _peek_schedule_window(
             is_stream = bool(getattr(entry, "is_stream", False))
             if not entry_path or entry_dur <= 0 or is_stream:
                 cumulative += entry_dur
+                continue
+            screen_kind = _screens.generic_kind(entry_path)
+            if screen_kind == "offair":
+                # The shipped off-air card becomes the channel's own
+                # Off-air screen, looped for the whole entry, as on the TVs.
+                entry_end_in_plan = cumulative + entry_dur
+                screen = _station_screen_abs(station_name, "offair")
+                if screen and not (elapsed > 0 and entry_end_in_plan <= elapsed + 0.5):
+                    into = max(0.0, elapsed - cumulative) if elapsed > 0 else 0.0
+                    items = _looped(screen, entry_dur, into, block.end_time)
+                    out.extend(items)
+                    if items:
+                        emitted_for_block += 1
+                cumulative = entry_end_in_plan
                 continue
             if entry_path.lower().endswith(IMAGE_EXTS):
                 # The black filler becomes the channel's Station ID here
@@ -339,6 +388,9 @@ def _peek_schedule_window(
                     cumulative += entry_dur
                     continue  # bumper only; fall through for real content
             resolved = resolve_library_path(entry_path) or entry_path
+            if screen_kind == "goodnight":
+                # The channel's own Goodnight (it names the return time).
+                resolved = _station_screen_abs(station_name, "goodnight") or resolved
             if resolved.startswith("http://") or resolved.startswith("https://"):
                 cumulative += entry_dur
                 continue
@@ -384,16 +436,12 @@ def _peek_schedule_window(
         # block's nominal interval, we'd otherwise fall through to
         # the next block's frame-zero — which the player would see
         # AT TUNE-IN INSTANT instead of at the block boundary. Pad
-        # the gap with off_air_pattern.mp4 so the next block plays
-        # at the right wall-clock moment.
+        # the gap (_gap_pad: the channel's Off-air screen or Station
+        # ID) so the next block plays at the right wall-clock moment.
         if emitted_for_block == 0 and is_first_block:
             pad_duration = (block.end_time - effective_starting_at).total_seconds()
             if pad_duration > 0.5:
-                pad_path = os.path.abspath(
-                    os.path.join("runtime", "off_air_pattern.mp4")
-                )
-                if os.path.isfile(pad_path):
-                    out.append((pad_path, 0.0, pad_duration, block.end_time))
+                out.extend(_gap_pad(station_name, block, pad_duration))
             effective_starting_at = block.end_time
             # Stay first-block-true so the NEXT block re-anchors
             # elapsed against its own start_time correctly.

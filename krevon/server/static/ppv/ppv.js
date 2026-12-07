@@ -9,7 +9,7 @@
 //   ▲ / ▼                           previous / next genre
 //   Enter                           details, then rent / resume / start over
 //   Escape / Backspace              close the details
-//   P                               stop / restart the automatic slideshow
+//   P / Play                        search (2026-12-06; it stopped the slideshow)
 //
 // Server calls (all relative to the page's own host, i.e. the player):
 //   GET  ppv/{channel}?variation=…  the movies
@@ -33,10 +33,25 @@
     window.addEventListener('pageshow', () => { pageLeaving = false; });
 
     const ALL_GENRES = 'All Genres';
+    // The search keyboard: the remote only has arrows and OK, so letters
+    // are picked off a grid (the TV Shows page's, 2026-12-06).
+    const SEARCH_KEYS = [
+        ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
+        ['H', 'I', 'J', 'K', 'L', 'M', 'N'],
+        ['O', 'P', 'Q', 'R', 'S', 'T', 'U'],
+        ['V', 'W', 'X', 'Y', 'Z', '0', '1'],
+        ['2', '3', '4', '5', '6', '7', '8'],
+        ['9', 'SPACE', 'DEL', 'CLEAR'],
+    ];
+    const SEARCH_KEY_LABELS = { SPACE: 'space', DEL: '⌫', CLEAR: 'clear' };
     const TWICE_MS = 400;            // second press inside this = letter jump
     const SWAP_MS = 500;             // poster leaves, then the next one arrives
     const CREDITS_EVERY_MS = 15000;
     const REMEMBER_MS = 6 * 3600 * 1000;
+    // A minute without a press (and no rent card open): the slideshow
+    // goes on again, as a channel left alone should (2026-12-06; it used
+    // to stay stopped for the rest of the visit after a single press).
+    const IDLE_RESUME_MS = 60000;
     const MUSIC_VOLUME = 0.3;
     const BROWSING_KEYS = ['PageUp', 'PageDown', 'ArrowLeft', 'ArrowRight',
                            'ArrowUp', 'ArrowDown', 'Enter'];
@@ -47,6 +62,11 @@
 
     const nameOf = (movie) => (movie && ((movie.nfo && movie.nfo.title) || movie.filename)) || '';
     const initialOf = (movie) => nameOf(movie).toUpperCase().charAt(0);
+    /** Lower case, no accents, letters/digits/spaces only: "Amélie: Part 2"
+     *  and "amelie part 2" are the same words. */
+    const folded = (text) => String(text || '').normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ').trim();
 
     function escapeHtml(text) {
         const map = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' };
@@ -112,9 +132,20 @@
             this.direction = 'up';    // 'up' = forwards, 'down' = backwards
 
             this.slideTimer = null;
-            this.handsOn = false;     // someone has the remote: no more slideshow
+            this.handsOn = false;     // someone has the remote: no slideshow for now
+            this.idleTimer = null;    // the slideshow comes back after IDLE_RESUME_MS
             this.credits = null;
             this.creditsTimer = null;
+
+            this.searchOpen = false;
+            this.searchQuery = '';
+            this.searchZone = 'keys';   // 'keys' | 'results'
+            this.searchRow = 0;
+            this.searchCol = 0;
+            this.searchHits = [];       // the movies matching the query
+            this.searchAt = 0;          // the focused result
+            this.searchCols = 1;        // results per row, from the layout
+            this.searchWords = null;    // the words of the matches on screen, if any
 
             this.sheetOpen = false;
             this.sheetBusy = false;
@@ -134,6 +165,7 @@
             await this.loadCatalog();
             await this.loadPlaylist();
             document.addEventListener('keydown', (e) => this.onKey(e));
+            el('searchPill').addEventListener('click', () => { this.takeRemote(); this.openSearch(); });
             this.applyLookParams();
             this.startMusic();
             this.runSlideshow();
@@ -146,7 +178,7 @@
         /** themes/<name>.css; an unknown name falls back to krevon. */
         useTheme(name) {
             return new Promise((done) => {
-                stylesheet(`themes/${name}.css`, done, () => {
+                stylesheet(`themes/${name}.css?v=20261206c`, done, () => {
                     console.warn(`PPV theme "${name}" not found, falling back to krevon.`);
                     if (name === 'krevon') done();
                     else this.useTheme('krevon').then(done);
@@ -199,7 +231,7 @@
                     return;
                 }
                 const back = this.lastWatched();
-                if (back >= 0) this.handsOn = true;
+                if (back >= 0) { this.handsOn = true; this.armIdle(); }
                 this.show(back >= 0 ? back : 0);
             } catch (err) {
                 console.error('Error loading PPV content:', err);
@@ -207,10 +239,17 @@
             }
         }
 
+        /** ▲▼ step through the genres, both ways round; from a search's
+         *  matches, either one goes back to All Genres. */
         stepGenre(step) {
             const n = this.genres.length;
-            if (n <= 1) return;
-            this.genreAt = (((this.genreAt + step) % n) + n) % n;
+            if (this.searchWords !== null) {
+                this.genreAt = 0;
+                this.searchWords = null;
+            } else {
+                if (n <= 1) return;
+                this.genreAt = (((this.genreAt + step) % n) + n) % n;
+            }
             const genre = this.genres[this.genreAt];
             this.view = genre === ALL_GENRES
                 ? this.catalog
@@ -314,6 +353,201 @@
             this.runSlideshow();
         }
 
+        // ---- search --------------------------------------------------------
+        // The Search pill (▲ from All Genres, then OK). Picking a movie
+        // makes the matches the list ◀▶ steps through, the rail showing the
+        // words searched for; ▲ or ▼ goes back to All Genres.
+
+        openSearch() {
+            this.searchOpen = true;
+            this.searchQuery = '';
+            this.searchZone = 'keys';
+            this.searchRow = 0;
+            this.searchCol = 0;
+            this.stopSlideshow();
+            const panel = el('search');
+            // Shown before the results are drawn: the grid's columns come
+            // from the layout, and a web view can skip images first laid out
+            // while hidden (the TV Shows page found that).
+            panel.classList.add('is-shown');
+            panel.setAttribute('aria-hidden', 'false');
+            this.drawSearchKeys();
+            this.searchChanged();
+        }
+
+        /** Back without picking: the list as it was. */
+        closeSearch() {
+            const panel = el('search');
+            panel.classList.remove('is-shown');
+            panel.setAttribute('aria-hidden', 'true');
+            this.searchOpen = false;
+            this.armIdle();
+        }
+
+        drawSearchKeys() {
+            const box = el('searchKb');
+            box.innerHTML = SEARCH_KEYS.map((row, r) => '<div class="search-kbrow">' + row.map((key, c) => {
+                const label = SEARCH_KEY_LABELS[key];
+                return `<div class="search-key${label ? ' is-word' : ''}" data-r="${r}" data-c="${c}">${escapeHtml(label || key)}</div>`;
+            }).join('') + '</div>').join('');
+            box.querySelectorAll('.search-key').forEach((key) => key.addEventListener('click', () => {
+                this.searchZone = 'keys';
+                this.searchRow = Number(key.dataset.r);
+                this.searchCol = Number(key.dataset.c);
+                this.typeKey(SEARCH_KEYS[this.searchRow][this.searchCol]);
+            }));
+        }
+
+        typeKey(key) {
+            if (key === 'SPACE') this.searchQuery += ' ';
+            else if (key === 'DEL') this.searchQuery = this.searchQuery.slice(0, -1);
+            else if (key === 'CLEAR') this.searchQuery = '';
+            else this.searchQuery += key;
+            this.searchChanged();
+        }
+
+        /** The movies whose titles hold every word typed, in channel order. */
+        matches(query) {
+            const words = folded(query).split(' ').filter(Boolean);
+            if (!words.length) return this.catalog.slice();
+            return this.catalog.filter((movie) => {
+                const title = ` ${folded(nameOf(movie))} `;
+                return words.every((w) => title.includes(` ${w}`));
+            });
+        }
+
+        searchChanged() {
+            const text = el('searchText');
+            text.textContent = this.searchQuery || 'Type a title…';
+            text.classList.toggle('is-empty', !this.searchQuery);
+            this.searchHits = this.matches(this.searchQuery);
+            this.searchAt = 0;
+            const n = this.searchHits.length;
+            el('searchHead').textContent = this.searchQuery
+                ? `${n} ${n === 1 ? 'movie' : 'movies'}`
+                : `All ${n} ${n === 1 ? 'movie' : 'movies'}`;
+            const grid = el('searchGrid');
+            grid.innerHTML = n ? this.searchHits.map((movie, i) => {
+                const art = movie.has_image && movie.image_url
+                    ? `<img src="${escapeHtml(movie.image_url)}" alt="" loading="lazy">`
+                    : `<span class="search-noart">${escapeHtml(initialOf(movie))}</span>`;
+                return `<div class="search-hit" data-i="${i}"><div class="search-art">${art}</div>` +
+                    `<div class="search-title">${escapeHtml(nameOf(movie))}</div></div>`;
+            }).join('') : `<div class="search-none">No movies match “${escapeHtml(this.searchQuery)}”</div>`;
+            grid.scrollTop = 0;
+            const cells = [...grid.querySelectorAll('.search-hit')];
+            cells.forEach((cell) => cell.addEventListener('click', () => {
+                this.searchAt = Number(cell.dataset.i);
+                this.pickSearchHit();
+            }));
+            // Results per row: the cells sharing the first one's top.
+            this.searchCols = Math.max(1, cells.filter((c) => c.offsetTop === (cells[0] || c).offsetTop).length);
+            if (!n && this.searchZone === 'results') this.searchZone = 'keys';
+            this.paintSearch();
+        }
+
+        paintSearch() {
+            el('searchKb').querySelectorAll('.search-key').forEach((key) => {
+                key.classList.toggle('is-focus', this.searchZone === 'keys' &&
+                    Number(key.dataset.r) === this.searchRow && Number(key.dataset.c) === this.searchCol);
+            });
+            const cells = el('searchGrid').querySelectorAll('.search-hit');
+            cells.forEach((cell, i) => cell.classList.toggle('is-focus', this.searchZone === 'results' && i === this.searchAt));
+            if (this.searchZone === 'results' && cells[this.searchAt]) {
+                cells[this.searchAt].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            }
+        }
+
+        /** A movie picked: its matches become the list on screen. */
+        pickSearchHit() {
+            const movie = this.searchHits[this.searchAt];
+            if (!movie) return;
+            const query = this.searchQuery.trim();
+            const panel = el('search');
+            panel.classList.remove('is-shown');
+            panel.setAttribute('aria-hidden', 'true');
+            this.searchOpen = false;
+            this.genreAt = 0;
+            if (query) {
+                this.view = this.searchHits;
+                this.searchWords = query;
+                this.railGenre.textContent = `“${query}”`;
+            } else {
+                this.view = this.catalog;
+                this.searchWords = null;
+                this.railGenre.textContent = ALL_GENRES;
+            }
+            this.direction = 'up';
+            this.show(this.view.indexOf(movie));
+            this.armIdle();
+        }
+
+        searchKey(e) {
+            const typed = e.key && e.key.length === 1 && /[a-z0-9 ]/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey;
+            if (typed) {
+                // A real keyboard types straight in.
+                e.preventDefault();
+                this.takeRemote();
+                this.typeKey(e.key === ' ' ? 'SPACE' : e.key.toUpperCase());
+                return;
+            }
+            const keys = this.searchZone === 'keys';
+            switch (e.key) {
+                case 'Escape':
+                    e.preventDefault(); this.closeSearch(); return;
+                case 'Backspace':
+                    // A keyboard's Backspace deletes; with nothing typed (or
+                    // a remote's Back) it closes.
+                    e.preventDefault();
+                    if (this.searchQuery) this.typeKey('DEL'); else this.closeSearch();
+                    return;
+                case 'Enter':
+                    e.preventDefault();
+                    if (keys) this.typeKey(SEARCH_KEYS[this.searchRow][this.searchCol]);
+                    else this.pickSearchHit();
+                    return;
+                case 'ArrowUp':
+                case 'ArrowDown':
+                case 'ArrowLeft':
+                case 'ArrowRight':
+                    e.preventDefault();
+                    this.moveSearch(e.key);
+                    return;
+                default:
+                    return;   // everything else is swallowed while searching
+            }
+        }
+
+        moveSearch(key) {
+            if (this.searchZone === 'keys') {
+                const rows = SEARCH_KEYS.length;
+                if (key === 'ArrowUp') this.searchRow = Math.max(0, this.searchRow - 1);
+                if (key === 'ArrowDown') this.searchRow = Math.min(rows - 1, this.searchRow + 1);
+                const width = SEARCH_KEYS[this.searchRow].length;
+                if (key === 'ArrowLeft') this.searchCol = Math.max(0, this.searchCol - 1);
+                if (key === 'ArrowRight') {
+                    if (this.searchCol >= width - 1 && this.searchHits.length) {
+                        this.searchZone = 'results';
+                        this.searchAt = 0;
+                    } else {
+                        this.searchCol = Math.min(width - 1, this.searchCol + 1);
+                    }
+                }
+                this.searchCol = Math.min(this.searchCol, SEARCH_KEYS[this.searchRow].length - 1);
+            } else {
+                const cols = this.searchCols;
+                const n = this.searchHits.length;
+                if (key === 'ArrowLeft') {
+                    if (this.searchAt % cols === 0) this.searchZone = 'keys';
+                    else this.searchAt -= 1;
+                }
+                if (key === 'ArrowRight' && this.searchAt % cols < cols - 1 && this.searchAt + 1 < n) this.searchAt += 1;
+                if (key === 'ArrowUp' && this.searchAt - cols >= 0) this.searchAt -= cols;
+                if (key === 'ArrowDown' && this.searchAt + cols < n) this.searchAt += cols;
+            }
+            this.paintSearch();
+        }
+
         // ---- slideshow ---------------------------------------------------
 
         runSlideshow() {
@@ -330,11 +564,27 @@
         takeRemote() {
             this.handsOn = true;
             this.stopSlideshow();
+            this.armIdle();
+        }
+
+        /** The slideshow again after a minute without a press, unless the
+         *  rent card or the search is open. */
+        armIdle() {
+            if (this.idleTimer) clearTimeout(this.idleTimer);
+            this.idleTimer = null;
+            this.idleTimer = setTimeout(() => {
+                this.idleTimer = null;
+                if (this.sheetOpen || this.searchOpen) { this.armIdle(); return; }
+                this.handsOn = false;
+                this.runSlideshow();
+            }, IDLE_RESUME_MS);
         }
 
         // ---- back to the movie you were on --------------------------------
         // Remembered per channel when a movie starts; the channel reopens on
-        // it for six hours (after the movie, or after backing out of it).
+        // it for six hours (after the movie, or after backing out of it once
+        // the rental has stuck). Backing out early refunds the credit: the
+        // movie is no longer rented, and the channel forgets it (2026-12-06).
 
         rememberKey() { return `krevon.ppv.last.${this.opts.channel}`; }
 
@@ -350,7 +600,13 @@
                 const saved = JSON.parse(localStorage.getItem(this.rememberKey()) || 'null');
                 if (!saved || !saved.filename) return -1;
                 if (Date.now() - Number(saved.at || 0) > REMEMBER_MS) return -1;
-                return this.view.findIndex((m) => m.filename === saved.filename);
+                const at = this.view.findIndex((m) => m.filename === saved.filename);
+                const creditsOff = this.credits && this.credits.enabled === false;
+                if (at >= 0 && !this.view[at].rented && !creditsOff) {
+                    localStorage.removeItem(this.rememberKey());
+                    return -1;
+                }
+                return at;
             } catch (_) {
                 return -1;
             }
@@ -379,6 +635,11 @@
         onKey(e) {
             if (BROWSING_KEYS.includes(e.key)) this.takeRemote();
 
+            if (this.searchOpen) {
+                this.searchKey(e);
+                return;
+            }
+
             if (this.sheetOpen) {
                 const actions = {
                     ArrowLeft: () => this.moveSheetFocus(-1),
@@ -405,16 +666,13 @@
                     e.preventDefault(); this.stepGenre(1); break;
                 case 'Enter':
                     e.preventDefault(); this.openSheet(); break;
+                // Play/Pause (the remote's, a keyboard's P): search, from any
+                // genre (2026-12-06). It used to stop the slideshow,
+                // which now comes back by itself.
                 case 'p':
                 case 'P':
-                    e.preventDefault();
-                    if (this.slideTimer) {
-                        this.takeRemote();
-                    } else {
-                        this.handsOn = false;
-                        this.runSlideshow();
-                    }
-                    break;
+                case 'MediaPlayPause':
+                    e.preventDefault(); this.takeRemote(); this.openSearch(); break;
                 default:
                     break;
             }
@@ -499,6 +757,7 @@
             this.sheet.root.setAttribute('aria-hidden', 'true');
             this.sheetOpen = false;
             this.runSlideshow();
+            if (this.handsOn) this.armIdle();   // a fresh minute after the card
         }
 
         sheetButtons() {

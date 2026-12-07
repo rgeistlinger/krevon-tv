@@ -4748,6 +4748,27 @@ async def get_show_poster(tmdb_show_id: int, request: Request):
     return FileResponse(path, media_type=media_type)
 
 
+@router.get("/tmdb-image/{key}")
+async def get_tmdb_image(key: str, request: Request):
+    """The master's copy of a movie poster or backdrop from TMDB, by the
+    key tmdb_image_cache.local_url_for() hands out (2026-12-06): the PPV
+    catalog and now-showing give TVs this address once the copy exists,
+    so movie artwork comes over the LAN and works without internet.
+    On a player, read from the master."""
+    from krevon.server.api._master_proxy import proxy_get_to_master_if_player
+    proxied = await proxy_get_to_master_if_player(request)
+    if proxied is not None:
+        return proxied
+    from fastapi.responses import FileResponse
+    from krevon.tmdb_image_cache import local_tmdb_image_path
+    path = local_tmdb_image_path(key)
+    if not path:
+        raise HTTPException(status_code=404, detail="No copy of this image.")
+    ext = _os_lib.path.splitext(path)[1].lower()
+    media_type = {".png": "image/png", ".webp": "image/webp"}.get(ext, "image/jpeg")
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "public, max-age=86400"})
+
+
 @router.delete("/entries/episode-still", dependencies=[Depends(require_admin)])
 def delete_episode_still(realpath: str):
     """Remove the uploaded episode still + clear episode_still_path so

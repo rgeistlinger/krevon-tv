@@ -169,6 +169,8 @@ final class PlayerState: @unchecked Sendable {
         var on: Bool
         var trackLabel: String?
         var id: UUID
+        /// The file has no subtitles at all ("NO SUBTITLES", not "CC OFF").
+        var none = false
     }
     private(set) var subtitlesToast: SubtitlesToast?
     private var subtitlesToastClearTask: Task<Void, Never>?
@@ -179,18 +181,8 @@ final class PlayerState: @unchecked Sendable {
     /// right = live show data when available (standard stations) or
     /// the station's fallback info_banner_title / info_banner_
     /// subtitle (other types). Auto-clears after 4s.
-    struct InfoBanner: Equatable {
-        var channelNumber: Int
-        var networkName: String
-        var imageURL: URL?
-        var showTitle: String
-        var seasonNumber: Int       // 0 = no season prefix
-        var episodeNumber: Int      // 0 = no episode prefix
-        var episodeTitle: String    // sits next to S?E? OR doubles as "subtitle" for non-standard
-        var overview: String?       // episode description (TV Shows on-demand); nil = no line
-        var isNew: Bool
-        var id: UUID                // changes per fire so the SwiftUI animation can replay
-    }
+    /// Shared with the Apple TV app (InfoBannerModel.swift).
+    typealias InfoBanner = InfoBannerModel
     private(set) var infoBanner: InfoBanner?
     private var infoBannerClearTask: Task<Void, Never>?
     private static let infoBannerVisibleSeconds: TimeInterval = 4.0
@@ -219,28 +211,13 @@ final class PlayerState: @unchecked Sendable {
     // programme's credits roll on a squeeze_credits station and sets
     // this; ContentView fills the L around the picture with Up Next +
     // the channel. Separate from upNext so OK keeps its live meaning.
-    struct Squeeze: Equatable {
-        struct LaterItem: Equatable, Hashable {
-            var time: String
-            var title: String
-            var episodeLine: String
-        }
-        var showTitle: String
-        var episodeLine: String
-        var stillURL: URL?
-        var startsAt: String
-        var networkName: String
-        var channelLogoURL: URL?
-        var channelNumber: Int
-        var later: [LaterItem]
-    }
+    /// Shared with the Apple TV app (SqueezeModel.swift).
+    typealias Squeeze = SqueezeModel
     private(set) var squeeze: Squeeze?
 
     // ----- "Coming up next" over a Station ID (2026-12-04) -----------
-    struct ComingUp: Equatable {
-        var showTitle: String
-        var startsAt: String
-    }
+    /// Shared with the Apple TV app (ComingUpCornerView.swift).
+    typealias ComingUp = ComingUpModel
     private(set) var comingUp: ComingUp?
 
     @MainActor
@@ -258,6 +235,11 @@ final class PlayerState: @unchecked Sendable {
     // window; PlaybackController's segments ticker drives it and OK
     // (RemoteKeyHandler) seeks past the intro. Mac counterpart of the
     // Linux QML skipIntroPill.
+    /// Why the player's own web server couldn't start (its port taken),
+    /// shown on screen: without that server the web channels, the phone
+    /// remote and pairing can't work.
+    var startupProblem: String?
+
     private(set) var skipIntroVisible = false
     private(set) var skipIntroKind = "intro"   // "intro" | "recap"
 
@@ -492,6 +474,15 @@ final class PlayerState: @unchecked Sendable {
             keyboardCancelTick &+= 1
             keyboardVisible = false
         }
+    }
+
+    /// Text typed on a keyboard of the device's own (the Apple TV's, with
+    /// the iPhone's keyboard and dictation): it becomes the edit, as Done.
+    @MainActor
+    func commitKeyboardText(_ text: String) {
+        guard keyboardVisible else { return }
+        keyboardBuffer = text
+        applyKeyboardKey(.done)
     }
 
     @MainActor
@@ -730,8 +721,8 @@ final class PlayerState: @unchecked Sendable {
     /// /player/subtitles/toggle route so any caller (web remote, U2
     /// Record button, future iOS app) gets the same in-app feedback.
     @MainActor
-    func showSubtitlesToast(on: Bool, trackLabel: String?) {
-        subtitlesToast = SubtitlesToast(on: on, trackLabel: trackLabel, id: UUID())
+    func showSubtitlesToast(on: Bool, trackLabel: String?, none: Bool = false) {
+        subtitlesToast = SubtitlesToast(on: on, trackLabel: trackLabel, id: UUID(), none: none)
         subtitlesToastClearTask?.cancel()
         subtitlesToastClearTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)

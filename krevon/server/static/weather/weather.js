@@ -184,8 +184,10 @@ function applyForecast(daily) {
     const dayName = isToday ? 'Today' : days[dt.getDay()];
     const dateLabel = months[dt.getMonth()] + ' ' + dt.getDate();
     const icon = iconForCode(d.weather_code, isToday ? !todayIsNight : true);
-    const hi = d.temp_high ?? '—';
-    const lo = d.temp_low ?? '—';
+    // Every temperature on the channel carries its degree sign
+    // (2026-12-06; the forecast cards had none).
+    const hi = (d.temp_high ?? '—') + '°';
+    const lo = (d.temp_low ?? '—') + '°';
     // Escape `cond` before innerHTML — provider-supplied string,
     // unlikely to be hostile but cheap defense in depth.
     // (Code review 2026-05-13 P1 #17.)
@@ -323,9 +325,9 @@ function applySnapshot(s) {
   if (src) src.textContent = 'Open-Meteo';
 
   applyForecast(s.daily);
-  applyRegional(s.regional);
+  applyRegional(s.regional, (s.units && s.units.wind_speed) || 'mph');
   applyAlmanac(s.astronomy);
-  applyAlmanacForecast(s.daily);
+  applyAlmanacForecast(s.daily, s.tonight);
   applyMarquee(s);
 }
 
@@ -365,7 +367,7 @@ function applyMarquee(s) {
 
   // Forecast bites: today's overnight low + next 3 days hi/cond.
   const days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-  const today = daily[0];
+  const today = tonightOf(daily, s.tonight);
   if (today && today.temp_low !== null && today.temp_low !== undefined) {
     segments.push(`<span>Tonight: ${escapeMarqueeText(today.conditions || '')}, low ${today.temp_low}°.</span>`);
   }
@@ -391,7 +393,7 @@ function escapeMarqueeText(s) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function applyRegional(rows) {
+function applyRegional(rows, windUnit) {
   const grid = document.getElementById('regional-grid');
   if (!grid) return;
   if (!Array.isArray(rows) || rows.length === 0) {
@@ -409,7 +411,9 @@ function applyRegional(rows) {
     const cond = escapeMarqueeText(r.conditions || '—');
     const dir = escapeMarqueeText(r.wind_dir_compass || '');
     const ws = r.wind_speed ?? '—';
-    const wind = (dir ? dir + ' · ' : '') + ws + ' mph';
+    // The server's unit (km/h on a metric box; this said "mph" always
+    // until 2026-12-06).
+    const wind = (dir ? dir + ' · ' : '') + ws + ' ' + escapeMarqueeText(windUnit || 'mph');
     const cityName = escapeMarqueeText(r.name || '—');
     return `<div class="regional-card">
       <div class="rc-city">${cityName}</div>
@@ -420,12 +424,19 @@ function applyRegional(rows) {
   }).join('');
 }
 
-/* Fill the almanac's right column (tonight + tomorrow) from the
-   daily forecast. Today's row's temp_low is "tonight"; tomorrow's
-   row's temp_high + conditions is "tomorrow". */
-function applyAlmanacForecast(daily) {
+/* Fill the almanac's right column (tonight + tomorrow). Tonight is the
+   server's own overnight low and conditions (`tonight`, from the hourly
+   forecast, 2026-12-06); an older server has only the daily rows, and
+   then today's row stands in (its daytime conditions). Tomorrow is
+   tomorrow's row's temp_high + conditions. */
+function tonightOf(daily, tonight) {
+  if (tonight && tonight.temp_low !== null && tonight.temp_low !== undefined) return tonight;
+  return (Array.isArray(daily) && daily[0]) || null;
+}
+
+function applyAlmanacForecast(daily, tonight) {
   if (!Array.isArray(daily) || daily.length === 0) return;
-  const today = daily[0] || {};
+  const today = tonightOf(daily, tonight) || {};
   const tomorrow = daily[1] || {};
   setText('alm-tonight-low', today.temp_low);
   setText('alm-tonight-cond', today.conditions);
@@ -467,7 +478,6 @@ primeSnapshot();
 let radarMap = null;
 let radarHost = null;
 let radarFrames = [];
-let radarLayer = null;
 let radarIdx = 0;
 let radarTimer = null;
 let radarNowIndex = -1;
@@ -623,11 +633,11 @@ async function refreshRadarFrames() {
   if (!res.ok) throw new Error('rainviewer fetch failed: ' + res.status);
   const data = await res.json();
   radarHost = data.host;
-  // Combine past + nowcast into one timeline so the loop runs from
-  // ~30 min ago through near-future forecast frames. Trim past to
-  // the last ~3 frames so the loop emphasizes "now and what's
-  // coming" rather than the historical replay.
-  const past = ((data.radar && data.radar.past) || []).slice(-3);
+  // Past + nowcast in one timeline. All of the past (RainViewer keeps
+  // ~2 hours, 10 min apart): the last three alone covered only 20
+  // minutes, and the nowcast frames that were to follow them no longer
+  // come (2026-12-06).
+  const past = (data.radar && data.radar.past) || [];
   const future = (data.radar && data.radar.nowcast) || [];
   const nextFrames = past.concat(future);
   if (!nextFrames.length) throw new Error('no radar frames available');
@@ -638,6 +648,7 @@ async function refreshRadarFrames() {
   // Keep radarIdx in-bounds if the new frame list is shorter than
   // the previous one (rare but possible if RainViewer trims past).
   if (radarIdx >= radarFrames.length) { radarIdx = 0; }
+  buildRadarLayers();
 
   const fmt = ts => new Date(ts * 1000).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'});
   const startEl = document.getElementById('radar-time-start');
@@ -691,30 +702,52 @@ function deconflictLabels(map, entries) {
   }
 }
 
+// One tile layer per picture, all loaded up front and shown one at a
+// time by opacity, so a picture is on screen only once its tiles are
+// here (adding a fresh layer each tick left the map blank while its
+// tiles loaded; 2026-12-06).
+let radarLayers = [];
+
+function buildRadarLayers() {
+  if (!radarMap) return;
+  for (const layer of radarLayers) radarMap.removeLayer(layer);
+  radarLayers = radarFrames.map(frame => L.tileLayer(
+    `${radarHost}${frame.path}/256/{z}/{x}/{y}/4/1_1.png`,
+    { opacity: 0 }
+  ).addTo(radarMap));
+}
+
+// Frame timing: the two hours play at 0.7 s a picture and hold 2 s on
+// the newest, so the whole loop (~10.4 s for 13 pictures) fits in the
+// radar's 12-s turn; the marker glides between pictures and jumps
+// back to the start instead of gliding backwards.
+const RADAR_FRAME_MS = 700;
+const RADAR_HOLD_MS = 2000;
+
 function startRadarAnimation() {
-  if (radarTimer) clearInterval(radarTimer);
+  if (radarTimer) clearTimeout(radarTimer);
+  if (!radarLayers.length) buildRadarLayers();
   radarIdx = 0;
+  let shown = -1;
   function tick() {
-    if (radarLayer) radarMap.removeLayer(radarLayer);
-    const frame = radarFrames[radarIdx];
-    radarLayer = L.tileLayer(
-      `${radarHost}${frame.path}/256/{z}/{x}/{y}/4/1_1.png`,
-      { opacity: 0.85 }
-    ).addTo(radarMap);
+    if (shown >= 0 && radarLayers[shown]) radarLayers[shown].setOpacity(0);
+    if (radarIdx >= radarFrames.length) radarIdx = 0;
+    if (radarLayers[radarIdx]) radarLayers[radarIdx].setOpacity(0.85);
+    shown = radarIdx;
 
     const pct = radarFrames.length > 1
       ? (radarIdx / (radarFrames.length - 1)) * 100
       : 0;
-    document.getElementById('radar-progress').style.width = pct + '%';
-    document.getElementById('radar-marker').style.left = pct + '%';
+    const progress = document.getElementById('radar-progress');
+    const marker = document.getElementById('radar-marker');
+    const wrap = radarIdx === 0;
+    for (const el of [progress, marker]) el.style.transition = wrap ? 'none' : '';
+    progress.style.width = pct + '%';
+    marker.style.left = pct + '%';
 
+    const last = radarIdx === radarFrames.length - 1;
     radarIdx = (radarIdx + 1) % radarFrames.length;
+    radarTimer = setTimeout(tick, last ? RADAR_HOLD_MS : RADAR_FRAME_MS);
   }
   tick();
-  // 1.8s per frame paired with a 1.7s CSS marker transition gives
-  // a leisurely glide between frame positions — the marker barely
-  // stops moving before the next frame lands. 6-frame loop now
-  // ~10.8s, still completes within the radar slide's 12s window so
-  // viewers see a full pass.
-  radarTimer = setInterval(tick, 1800);
 }

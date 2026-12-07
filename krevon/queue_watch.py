@@ -14,7 +14,7 @@ a job might be stuck: for each queue, how much is waiting, and a mark
 that changes whenever anything is finished. Work waiting with the mark
 unchanged for STALL_HOURS is a stall, whatever the cause — a turn never
 given, a dead thread, a wait that never ends. It is logged as a WARNING
-(once, then once a day while it lasts) and shown under Local AI on the
+(once, then once a day while it lasts) and shown under Local LLM on the
 Features page.
 
 Not a stall: a job its owner switched off, one whose optional software

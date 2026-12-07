@@ -2,6 +2,7 @@
 its posters, renting and starting a movie on this box's player, the
 weekly credits behind rentals, the admin pages' movie catalogue, and
 streaming a rented movie to a phone or browser."""
+from krevon import tmdb_image_cache
 import logging
 import mimetypes
 import os
@@ -475,7 +476,9 @@ def _scan_via_library(station: dict, channel_number: int,
             image_url = f"/ppv/image/{channel_number}/{base_name}{img_ext}"
             has_image = True
         else:
-            image_url = row.get("image_url")
+            # The master's copy of a TMDB poster when there is one (the LAN,
+            # and offline); otherwise the address as stored.
+            image_url = tmdb_image_cache.local_url_for(row.get("image_url"))
             has_image = bool(image_url)
 
         nfo = NFOData(
@@ -495,7 +498,7 @@ def _scan_via_library(station: dict, channel_number: int,
             has_nfo=has_nfo,
             has_image=has_image,
             image_url=image_url,
-            backdrop_url=row.get("movie_backdrop_path") or None,
+            backdrop_url=tmdb_image_cache.local_url_for(row.get("movie_backdrop_path")) or None,
             rented=(filename in rented_set),
             credits_cost=int(row.get("ppv_price") or 1),
             entry_id=row.get("id"),

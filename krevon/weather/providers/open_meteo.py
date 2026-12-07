@@ -15,6 +15,7 @@ host + adding an `apikey` query param when we get there.
 """
 from __future__ import annotations
 
+import datetime as _dt
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -119,6 +120,10 @@ def fetch(lat: float, lon: float, units: str = "imperial", timeout: float = 8.0)
         # skips today (current conditions covers it) and renders the
         # remaining 5.
         "forecast_days": 6,
+        # Hourly, for tonight's low and conditions (_tonight); two days
+        # covers tonight from any hour.
+        "hourly": "temperature_2m,weather_code",
+        "forecast_hours": 48,
         "timezone": "auto",
     }
     headers = {
@@ -191,6 +196,8 @@ def fetch(lat: float, lon: float, units: str = "imperial", timeout: float = 8.0)
             "precip_sum": _idx(psum, i),
         })
 
+    tonight = _tonight(cur.get("time"), days, data.get("hourly") or {})
+
     units_meta = {
         "temperature": "°F" if units == "imperial" else "°C",
         "wind_speed": "mph" if units == "imperial" else "km/h",
@@ -204,6 +211,7 @@ def fetch(lat: float, lon: float, units: str = "imperial", timeout: float = 8.0)
         "units": units_meta,
         "current": current,
         "daily": days,
+        "tonight": tonight,
         "timezone": data.get("timezone"),
         "utc_offset_seconds": data.get("utc_offset_seconds"),
     }
@@ -250,6 +258,65 @@ def fetch_multi_current(cities, units: str = "imperial", timeout: float = 8.0):
             "wind_dir_compass": _compass(cur.get("wind_direction_10m")),
         })
     return out
+
+
+def _tonight(now_iso, days, hourly):
+    """Tonight's low and conditions, from the hourly forecast: from this
+    evening's sunset (or now, if later) to tomorrow's sunrise; before
+    dawn, from now to this morning's sunrise. The daily rows have one
+    condition per day, which is the daytime weather, and their low is
+    the calendar day's (often this morning's), so "Tonight: Rain, low
+    46" could describe a dry night (2026-12-06).
+
+    Conditions: the commonest weather code of the night; precipitation
+    (codes 51 and up) wins if it is forecast for at least three hours
+    or a quarter of the night; ties go to the higher code. None when
+    the hours or the sun times are missing.
+    """
+    def parse(v):
+        try:
+            return _dt.datetime.fromisoformat(v) if v else None
+        except (TypeError, ValueError):
+            return None
+
+    times = [parse(t) for t in (hourly.get("time") or [])]
+    temps = hourly.get("temperature_2m") or []
+    codes = hourly.get("weather_code") or []
+    if not times or not days:
+        return None
+    now = parse(now_iso) or times[0]
+    sunrise_today = parse(days[0].get("sunrise"))
+    sunset_today = parse(days[0].get("sunset"))
+    sunrise_next = parse(days[1].get("sunrise")) if len(days) > 1 else None
+    if now is None:
+        return None
+    if sunrise_today and now < sunrise_today:
+        start, end = now, sunrise_today
+    elif sunset_today and sunrise_next:
+        start, end = max(now, sunset_today), sunrise_next
+    else:
+        return None
+    # Every hour that overlaps the night.
+    start_hour = start.replace(minute=0, second=0, microsecond=0)
+    hours = [i for i, t in enumerate(times) if t is not None and start_hour <= t < end]
+    lows = [temps[i] for i in hours if i < len(temps) and temps[i] is not None]
+    night_codes = [codes[i] for i in hours if i < len(codes) and codes[i] is not None]
+    if not lows or not night_codes:
+        return None
+
+    def commonest(cs):
+        counts = {}
+        for c in cs:
+            counts[c] = counts.get(c, 0) + 1
+        return max(counts, key=lambda c: (counts[c], c))
+
+    wet = [c for c in night_codes if c >= 51]
+    code = commonest(wet) if wet and (len(wet) >= 3 or len(wet) * 4 >= len(night_codes)) else commonest(night_codes)
+    return {
+        "temp_low": _round(min(lows)),
+        "weather_code": code,
+        "conditions": _cond_text(code),
+    }
 
 
 def _round(v):

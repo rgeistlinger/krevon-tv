@@ -38,9 +38,11 @@
 //
 
 import Foundation
+#if os(macOS)
 import AppKit
 import OpenGL.GL
 import OpenGL.GL3
+#endif
 
 /// One unit of work: file path + slice bounds. Same shape we've used
 /// across all engine attempts so PlaybackController doesn't change.
@@ -100,7 +102,9 @@ private func mpvRenderUpdateCallback(ctx: UnsafeMutableRawPointer?) {
             _renderUpdateLock.lock()
             _renderUpdatePending = false
             _renderUpdateLock.unlock()
+            #if os(macOS)
             VideoPlayer.shared.renderView?.needsDisplay = true
+            #endif
         }
     }
 }
@@ -134,10 +138,12 @@ final class VideoPlayer: NSObject {
     /// Render context for hooking mpv's video output to OpenGL.
     fileprivate var renderContext: OpaquePointer?
 
+    #if os(macOS)
     /// The view mpv renders into. Set by PlayerView when it creates
     /// its NSOpenGLView (PlayerNSView). Weak so the view's lifecycle
     /// stays in SwiftUI's hands.
     fileprivate weak var renderView: PlayerNSView?
+    #endif
 
     // MARK: - Playlist state (mirrors prior engines for consistency)
 
@@ -208,6 +214,21 @@ final class VideoPlayer: NSObject {
 
     // MARK: - mpv init
 
+    // Where the platforms differ. The Mac as it always was. tvOS / iOS
+    // (the Apple TV app, tried on a real Apple TV 2026-12-06): audio
+    // through AudioUnit (mpv's AVFoundation output is Mac-only there);
+    // VideoToolbox frames copied into memory, since handing them straight
+    // to OpenGL ES showed only green and purple; no terminal.
+    #if os(macOS)
+    private static let platformAudioOutput = "avfoundation,coreaudio"
+    private static let platformHwdec = "videotoolbox"
+    private static let platformTerminal = "yes"
+    #else
+    private static let platformAudioOutput = "audiounit"
+    private static let platformHwdec = "videotoolbox-copy"
+    private static let platformTerminal = "no"
+    #endif
+
     private func setupMpv() {
         guard let handle = mpv_create() else {
             NSLog("[VideoPlayer] mpv_create() failed")
@@ -235,7 +256,7 @@ final class VideoPlayer: NSObject {
             // AO's state). Asking for avfoundation first means coreaudio
             // never initialises, so no listener is ever left behind; it
             // stays as the fallback.
-            "ao": "avfoundation,coreaudio",
+            "ao": Self.platformAudioOutput,
             // CRITICAL: keep-open=no makes mpv advance to next playlist
             // entry when the current one ends (or hits end-time). With
             // keep-open=yes (the default in some configs), mpv pauses at
@@ -282,9 +303,9 @@ final class VideoPlayer: NSObject {
             // stderr. Without this, mpv (when libmpv) prints nothing
             // to stderr by default — making "why did it end-file?"
             // debugging impossible.
-            "terminal": "yes",
+            "terminal": Self.platformTerminal,
             // Hardware decode where possible (VideoToolbox, Apple Silicon and Intel).
-            "hwdec": "videotoolbox",
+            "hwdec": Self.platformHwdec,
             // Cap volume range at 100% (mpv defaults to 130 for software
             // boost, but Remote and most users expect 0-100 as the full
             // range). With this, "+5 from 100" stays at 100, no boost.
@@ -456,6 +477,7 @@ final class VideoPlayer: NSObject {
     private var offAirGeneration: Int? = nil
     var isOffAirSequence: Bool { offAirGeneration == loadGeneration }
 
+    #if os(macOS)
     // MARK: - Render context setup (called from PlayerView when its
     // OpenGL view is ready)
 
@@ -543,6 +565,12 @@ final class VideoPlayer: NSObject {
             }
         }
     }
+    #else
+    /// The mpv handle, for the drawing surface (the Apple TV / iPhone
+    /// app's KVRenderView, which makes its own OpenGL ES render context
+    /// on it). The Mac attaches its OpenGL view above instead.
+    var handle: OpaquePointer? { mpv }
+    #endif
 
     // MARK: - Public API (matches prior engines for PlaybackController)
 
@@ -1071,7 +1099,8 @@ final class VideoPlayer: NSObject {
     ]
 
     /// Apply (or clear) a scramble preset on the mpv video filter chain.
-    /// Nil/empty preset clears vf and restores hwdec=videotoolbox. Any
+    /// Nil/empty preset clears vf and restores the platform's hwdec (the
+    /// Mac's videotoolbox; copy-back on tvOS/iOS). Any
     /// known preset swaps vf to the matching lavfi filter AND turns
     /// hwdec off — software filters like geq don't run when frames live
     /// on the GPU under videotoolbox, exactly the same gotcha we hit
@@ -1080,13 +1109,13 @@ final class VideoPlayer: NSObject {
         let name = (preset ?? "").trimmingCharacters(in: .whitespaces)
         if name.isEmpty {
             setStringProperty("vf", "")
-            setStringProperty("hwdec", "videotoolbox")
+            setStringProperty("hwdec", Self.platformHwdec)
             return
         }
         guard let filter = Self.scrambleEffects[name] else {
             NSLog("%@", "[VideoPlayer] applyScramble: unknown preset '\(name)', clearing vf")
             setStringProperty("vf", "")
-            setStringProperty("hwdec", "videotoolbox")
+            setStringProperty("hwdec", Self.platformHwdec)
             return
         }
         NSLog("%@", "[VideoPlayer] applyScramble: '\(name)' → hwdec=no, vf=\(filter)")
@@ -1446,6 +1475,16 @@ final class VideoPlayer: NSObject {
     /// and duration where the integer rounding done by getIntProperty
     /// would discard sub-second precision the transport overlay
     /// wants for smooth bar fill.
+    /// The playing video's frame rate and size, once the engine knows them
+    /// (nil before that): the Apple TV matches the TV's frame rate to it
+    /// for movies and episodes (DisplayMatch).
+    func videoFormat() -> (fps: Double, width: Int, height: Int)? {
+        let fps = getDoubleProperty("container-fps") ?? getDoubleProperty("estimated-vf-fps") ?? 0
+        guard fps > 1, let w = getIntProperty("video-params/w"), let h = getIntProperty("video-params/h"),
+              w > 0, h > 0 else { return nil }
+        return (fps, w, h)
+    }
+
     private func getDoubleProperty(_ name: String) -> Double? {
         guard let mpv else { return nil }
         guard let cStr = mpv_get_property_string(mpv, name) else { return nil }
@@ -1491,7 +1530,7 @@ final class VideoPlayer: NSObject {
     /// (left, right, top, bottom margins) — it fills the right column
     /// from the promo's divider to the screen edge, top level with the
     /// promo header. Same numbers as the Linux tuner's _SQUEEZE_BOX.
-    static let squeezeBox = (left: 0.53, right: 0.0, top: 0.08, bottom: 0.45)
+    static let squeezeBox = SqueezeModel.box
 
     /// Move the picture `t` of the way into the credits box (0 = full
     /// frame, 1 = squeezed). mpv's own margins, so the GL view never
@@ -1506,6 +1545,22 @@ final class VideoPlayer: NSObject {
         setStringProperty("video-margin-ratio-top", String(format: "%.4f", b.top * k))
         setStringProperty("video-margin-ratio-bottom", String(format: "%.4f", b.bottom * k))
     }
+
+    #if DEBUG
+    /// Testing (the Apple TV's display test): set an engine property, and
+    /// play a file on a loop, muted.
+    func debugSet(_ name: String, _ value: String) { setStringProperty(name, value) }
+    func debugLoop(_ url: URL) {
+        guard let mpv else { return }
+        setStringProperty("mute", "yes")
+        setStringProperty("loop-file", "inf")
+        var args: [UnsafePointer<CChar>?] = []
+        let parts = ["loadfile", url.absoluteString, "replace"].map { strdup($0) }
+        defer { parts.forEach { free($0) } }
+        args = parts.map { UnsafePointer($0) } + [nil]
+        _ = args.withUnsafeMutableBufferPointer { mpv_command(mpv, $0.baseAddress) }
+    }
+    #endif
 
     /// Write a property by string. mpv parses the string into the
     /// property's actual type (int/bool/etc) internally.

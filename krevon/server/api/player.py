@@ -1522,8 +1522,12 @@ def player_stop(request: Request):
     - a TV Shows episode (or other native playback started from a web
       channel): back to the channel it was started from, which the status
       file still names;
-    - anything else: the player stops playback and shows the off-air
-      pattern.
+    - anything else is live TV, and Stop does nothing there, as on a real
+      TV (2026-12-06: "stop should never do anything on live tv").
+      From 2026-12-03 it stopped the picture and looped the off-air
+      pattern, which on a channel without off-air hours was the shipped
+      test card with the Krevon mark; before that it sent "exit" and
+      left the TV frozen.
     """
     if _is_playing_ppv():
         channel = _resolve_ppv_back_channel()
@@ -1536,10 +1540,8 @@ def player_stop(request: Request):
             logger.info("[TV] commands/stop → tune-to-channel %s", channel)
             return _tune_back_to(int(channel), "tvshow_back")
 
-    # Not "exit": that closes the player (2026-12-03 — it used to be
-    # sent here, and left the TV frozen with a dead remote).
-    request.app.state.player_command_queue.put({"command": "stop"})
-    return {"status": "stopped"}
+    # Live TV: nothing to stop. Never "exit" (that closes the player).
+    return {"status": "ignored", "reason": "live channel"}
 
 
 @router.get("/commands/reload")
@@ -2765,6 +2767,12 @@ def playback_toggle(request: Request):
         return {"ok": ok, "paused": bool(_mpv_get_property("pause")),
                 "context": "music"}
     if not (_is_playing_ppv() or _is_playing_tvshow()):
+        # Nothing to pause: a web channel's page gets the key instead (PPV's
+        # Play opens its search, 2026-12-06; on a regular channel there is
+        # no page and the tuner drops it).
+        command_queue = getattr(request.app.state, "player_command_queue", None)
+        if command_queue is not None:
+            command_queue.put({"command": "web_key", "key": "p"})
         return {"ok": False, "reason": "not_in_ppv", "paused": False}
     resp = _mpv_ipc(["cycle", "pause"])
     ok = resp.get("error") == "success"

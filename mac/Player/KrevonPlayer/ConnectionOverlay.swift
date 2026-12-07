@@ -71,6 +71,9 @@ struct ConnectionOverlay: View {
     }
 }
 
+// The Mac's own updates (Sparkle); an Apple TV or iPhone app is updated
+// by the App Store.
+#if os(macOS)
 /// Proactive "Update available" popup. Shown when the daily Sparkle
 /// check finds a new version (UpdateController.popupVisible), even
 /// with no Settings overlay open. Remote-driven: the AppDelegate key
@@ -124,3 +127,4 @@ struct UpdateAvailableOverlay: View {
                 .strokeBorder(.white.opacity(focused ? 0 : 0.25)))
     }
 }
+#endif

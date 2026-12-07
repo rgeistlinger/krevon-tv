@@ -36,7 +36,7 @@ import Observation
 /// keeps the JSON discoverable for hand-editing.
 struct Settings: Equatable {
     var serverPort: Int = 7978          // a new install: the players' port
-    var bonjourName: String = Host.current().localizedName ?? "Krevon Player"
+    var bonjourName: String = DeviceName.current.isEmpty ? "Krevon Player" : DeviceName.current
     var bonjourEnabled: Bool = true
     var masterURL: String? = nil
 
@@ -233,7 +233,7 @@ extension Settings: Codable {
         // players moved to 7978 (2026-11-30): it stays where it was.
         self.serverPort = try c.decodeIfPresent(Int.self, forKey: .serverPort) ?? 7979
         self.bonjourName = try c.decodeIfPresent(String.self, forKey: .bonjourName)
-            ?? (Host.current().localizedName ?? "Krevon Player")
+            ?? (DeviceName.current.isEmpty ? "Krevon Player" : DeviceName.current)
         self.bonjourEnabled = try c.decodeIfPresent(Bool.self, forKey: .bonjourEnabled) ?? true
         self.masterURL = try c.decodeIfPresent(String.self, forKey: .masterURL)
         self.launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false

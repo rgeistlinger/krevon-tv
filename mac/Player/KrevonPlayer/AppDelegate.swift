@@ -418,6 +418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 await PendingFinalizes.shared.drain()
             } catch {
                 NSLog("%@", "[KrevonPlayer] server failed to start: \(error)")
+                await MainActor.run { PlayerState.shared.startupProblem = "\(error)" }
             }
         }
 

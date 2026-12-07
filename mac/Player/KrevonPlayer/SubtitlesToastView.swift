@@ -19,11 +19,13 @@ import SwiftUI
 struct SubtitlesToastView: View {
     let on: Bool
     let trackLabel: String?
+    var none = false
     let screenHeight: CGFloat
 
     private var s: CGFloat { max(0.85, screenHeight / 1080) }
 
     private var label: String {
+        if none { return "NO SUBTITLES" }
         if !on { return "CC OFF" }
         if let track = trackLabel, !track.isEmpty { return "CC \(track.uppercased())" }
         return "CC ON"

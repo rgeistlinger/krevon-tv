@@ -8,6 +8,93 @@ at that release.
 
 The running server reports its version and build at `GET /version`.
 
+## 1.0.1 — 2026-12-06
+
+Fixes and small additions, with Mac player 1.2.2 and a new Windows player
+build. Servers offer the new player builds to their TVs once they run 1.0.1.
+
+- **No old "KREVON / Off the air" card anywhere.** Live TV in a browser (and
+  any TV that plays a channel through it) showed an old generic card with the
+  Krevon name when a channel was off the air. It now plays the channel's own
+  Off-air screen, and the shipped generic `off_air_pattern.mp4`, `standby.png`
+  and `signoff.mp4` are drawn in the current design, without the Krevon mark.
+- **Stop does nothing on a live channel.** Stop is for on-demand playback (an
+  episode, a rented movie); on a live channel it used to halt the picture.
+  The server's player route and the Mac player now ignore it there.
+- **The Guide's "now showing" never shows a hidden channel.** The grid always
+  left hidden channels out, but the rotating card above it could show what
+  was on one (and on any channel marked adult).
+- **Guide page fixes.** Show titles in the top card stay on one line and
+  shrink to fit again (only the first card after tuning in was fitted; the
+  rest wrapped). The time slots move on at :00 and :30 with the clock instead
+  of up to a minute later. A movie's year reads `"1994"`, not `— "1994"`.
+- **Weather channel fixes.** The radar plays the past two hours (it showed
+  only the last three pictures, about 20 minutes), timed so the whole loop
+  fits the radar's 12-second turn, with each picture loaded before it shows
+  and cross-faded into the next (no blank map, no flashing). "Tonight" uses
+  the night's own low and conditions, worked out from the hourly forecast
+  (it showed today's daytime weather and the calendar day's low): the
+  snapshot carries a new `tonight` field. Nearby cities' wind is in the
+  server's unit (it always said mph). Forecast temperatures have degree signs.
+- **The Windows player shows its build number** (as the Mac player does) in
+  its settings, on the server's Clients page and in `/version`, instead of a
+  commit hash from the tree it was built in.
+- **The Weather channel no longer goes blank when the weather service
+  hiccups.** One failed fetch from Open-Meteo replaced the forecast with an
+  empty one on every TV for five minutes (seen on two TVs at
+  once). Now the last good forecast stays up (for up to six hours,
+  `provider.stale` in the snapshot), with any new severe-weather alerts, and
+  the server tries again after 30 seconds.
+- **Movie posters and backgrounds are kept on the server.** TV show posters
+  and episode stills were already copied from TMDB; movie artwork was not,
+  so the PPV channel fetched every poster from the internet (slow, and blank
+  without internet). The master now copies each movie poster and background
+  once (`runtime/tmdb_images/`), fetches them again before TMDB's six months,
+  and gives TVs its own copy (`/library/tmdb-image/…`) in the PPV catalog and
+  "now showing". Clear TMDB data removes them with the rest.
+- **PPV: the slideshow comes back, and a rental you backed out of is
+  forgotten.** One press stopped the movie slideshow for the rest of the
+  visit; now it goes on again after a minute without a press (not while the
+  rent card is open, and not after P stopped it on purpose). For six hours
+  after a rental the channel reopens on that movie; a rental backed out of
+  early (its credit refunded) no longer counts, so the channel starts as
+  usual.
+- **PPV search.** Play/Pause (a keyboard's P) opens it from any genre; the
+  "▶❚❚ Search" label beside the credits says so (a click opens it too), and
+  ▲▼ keep stepping through the genres both ways. The search: an on-screen
+  keyboard the remote's arrows type on (a keyboard types straight in) and
+  the movies whose titles match as you type (every word, at the start of a
+  word; case, accents and punctuation ignored). Picking one makes the
+  matches the list ◀▶ steps through, with the words in the rail (▲ or ▼ from
+  there is All Genres); Back leaves the list as it was. Play/Pause no longer
+  stops the slideshow (it comes back by itself). The Linux and Mac players
+  now hand Play/Pause to the page when nothing is playing (they kept it), so
+  the Sofabaton's Play button works there. TV Shows' page opens its search
+  on Play/Pause too (its pill shows ▶❚❚).
+- **Clients page: Windows and Apple TV platforms.** The persistent client
+  list only offered Mac and Linux. It now has Windows and Apple TV too, with
+  their own colours on the client cards, and the "recently seen" cards tell
+  them apart: the Linux and Windows TVs now say their system in their
+  User-Agent (they didn't), and the Apple TV says tvOS (it said macOS). A
+  box that reports its platform in its sync status (the Apple TV does) is
+  tagged without the operator doing it; the operator's tag still wins.
+- **A TV's own portal shows only what that TV has.** Watch Live TV (the
+  server's broadcaster) is no longer on players' portals. Controllers and
+  the Home page's game rentals row follow the games switch, so a TV without
+  games (the Apple TV) shows neither. A player can now list channels it
+  doesn't carry at all (`unavailable_channels` from
+  `/player/disabled-channels`; the Apple TV: Games): the portal's
+  Guide leaves them out along with the TV's hidden channels, and Channel
+  Visibility doesn't list them. Portal assets are now `portal81`.
+- **Mac player: "NO SUBTITLES" when a show has none.** The subtitles
+  button said "CC OFF" on a file with no subtitles at all.
+- **Mac player: a clear message when its port is taken.** With another
+  program on the same port (Krevon Server on the same Mac, for one), the
+  player used to report that its server was running and load its web
+  channels (PPV, TV Shows, Games) from that other program, so PPV said "No
+  channel specified" and TV Shows asked for a sign-in. It now checks the port
+  first and says on screen that it can't start and why.
+
 ## 1.0.0 — 2026-12-05
 
 What Krevon is at first public release, by area:

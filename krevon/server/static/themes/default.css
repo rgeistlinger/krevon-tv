@@ -38,6 +38,8 @@
  * Live TV capture needs a display, which the server has not got. */
 body.krevon-role-player .krevon-master-only { display: none !important; }
 body:not(.krevon-role-player) .krevon-player-only { display: none !important; }
+/* Watch Live TV is the server's: not on a TV's own portal (2026-12-06). */
+body.krevon-role-player .krevon-watchtv-nav { display: none !important; }
 body.krevon-role-master .krevon-livetv-nav { display: none !important; }
 
 

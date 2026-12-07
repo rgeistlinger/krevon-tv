@@ -19,13 +19,14 @@
 //
 //  Quick fade in/out (180ms each) — matches the Linux QML cadence.
 //  The view is driven by PlayerState.infoBanner; ContentView shows
-//  it when non-nil.
+//  it when non-nil. The Apple TV / iPhone app (TV/) compiles this same
+//  file, so its banner looks the same.
 //
 
 import SwiftUI
 
 struct InfoBannerView: View {
-    let banner: PlayerState.InfoBanner
+    let banner: InfoBannerModel
     let screenHeight: CGFloat
 
     private var s: CGFloat { max(0.85, screenHeight / 1080) }

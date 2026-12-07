@@ -49,6 +49,10 @@ import re
 import tempfile
 from typing import Any, Dict, List
 
+# The platform tag an operator can give a box on the Clients page (blank =
+# not said). Windows and the Apple TV were missing (2026-12-06).
+PLATFORMS = ("", "mac", "linux", "windows", "tvos")
+
 _log = logging.getLogger("Krevon.fleet_targets")
 
 DEFAULT_TARGETS_PATH = "runtime/fleet_targets.json"
@@ -120,7 +124,7 @@ def load(path: str = DEFAULT_TARGETS_PATH) -> List[Dict[str, str]]:
         # Optional metadata. Backward-compat — entries persisted before
         # the schema bump don't have these and load as empty strings.
         platform = entry.get("platform") or ""
-        if not isinstance(platform, str) or platform not in ("", "mac", "linux"):
+        if not isinstance(platform, str) or platform not in PLATFORMS:
             platform = ""
         notes = entry.get("notes") or ""
         if not isinstance(notes, str):
@@ -166,8 +170,9 @@ def save(targets: List[Dict[str, str]], path: str = DEFAULT_TARGETS_PATH) -> Lis
         if not isinstance(name, str):
             raise ValueError(f"target #{i} name must be a string")
         platform = entry.get("platform") or ""
-        if not isinstance(platform, str) or platform not in ("", "mac", "linux"):
-            raise ValueError(f"target #{i} platform must be '', 'mac', or 'linux'")
+        if not isinstance(platform, str) or platform not in PLATFORMS:
+            raise ValueError(f"target #{i} platform must be one of: "
+                             + ", ".join(repr(p) for p in PLATFORMS))
         notes = entry.get("notes") or ""
         if not isinstance(notes, str):
             raise ValueError(f"target #{i} notes must be a string")
