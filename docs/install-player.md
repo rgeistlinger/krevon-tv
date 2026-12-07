@@ -41,19 +41,19 @@ player is tested on:
 
 **Runs, not fully tested.**
 
-- **Wayland sessions**, through XWayland: it asks Qt for X11 (`QT_QPA_PLATFORM=xcb`), and a
-  Wayland desktop provides an X11 display for that. Tried and working on
-  Raspberry Pi OS's labwc desktop and on Ubuntu 26.04's GNOME (which has no
-  X11 session left). The player says so in one log line at start. Where the
-  login screen still offers an X11 (Xorg) session, that is the tested one.
-- **Raspberry Pi 5 and other 64-bit ARM boards**: works, but not yet
-  tested on a real board. We tested it on a Pi-like ARM system with
-  Raspberry Pi OS's desktop. It needs Raspberry Pi OS "trixie" (64-bit) or
-  newer: `install.sh` stops on older ones such as "bookworm" and says so.
-  The Games channel's emulator cores come in ARM builds. A Raspberry Pi 5
-  has no hardware H.264 decoding, so it decodes video on its processor:
-  ordinary shows up to 1080p play fine, a weaker board may stutter, and the
-  built-in web pages need memory.
+- **Wayland sessions**, through XWayland: it asks Qt for X11
+  (`QT_QPA_PLATFORM=xcb`), and a Wayland desktop provides an X11 display
+  for that. Tried and working on Raspberry Pi OS's labwc desktop and on
+  Ubuntu 26.04's GNOME (which has no X11 session left). The player says so
+  in one log line at start. Where the login screen still offers an X11
+  (Xorg) session, that is the tested one.
+- **Raspberry Pi 5 and other 64-bit ARM boards**: tested on a Pi-like ARM
+  system with Raspberry Pi OS's desktop, not yet on a real board. It needs
+  Raspberry Pi OS "trixie" (64-bit) or newer: `install.sh` stops on older
+  ones such as "bookworm" and says so. The Games channel's emulator cores
+  come in ARM builds. A Raspberry Pi 5 has no hardware H.264 decoding, so
+  it decodes video on its processor. Ordinary shows up to 1080p play fine.
+  A weaker board may stutter, and the built-in web pages need memory.
 
 **Not supported.** Nobody has made these work, and the scripts do not help
 you:
@@ -121,10 +121,11 @@ box.
    It installs `python3-venv`, `python3-dev`, `build-essential`,
    `libxcb-cursor0`, `mpv`, the libmpv library (`libmpv2`, or `libmpv1` on
    Ubuntu 22.04 and Mint 21), `libnss3`, `libminizip1t64` (`libminizip1` on
-   older systems), `avahi-utils` and five X11 libraries a desktop install already has (`libxdamage1`, `libxcb-icccm4`, `libxcb-keysyms1`, `libxcb-xkb1`, `libxkbcommon-x11-0`). If the system's
-   repositories have neither `libmpv2` nor `libmpv1`, the script stops with
-   an error before installing anything: the player cannot start without
-   that library.
+   older systems), `avahi-utils` and five X11 libraries a desktop install
+   already has (`libxdamage1`, `libxcb-icccm4`, `libxcb-keysyms1`,
+   `libxcb-xkb1`, `libxkbcommon-x11-0`). If the system's repositories have
+   neither `libmpv2` nor `libmpv1`, the script stops with an error before
+   installing anything: the player cannot start without that library.
 
    Do **not** install `libmpv-dev`. On Ubuntu 24.04 and Mint 22 it replaces an
    audio library and breaks HDMI audio routing. The symptom is the TV losing
@@ -238,7 +239,7 @@ is **pairing**.
 Within a few seconds the TV collects its token, syncs the database and station
 configs from the server, and starts playing.
 
-Good to know:
+More about pairing:
 
 - A pairing request lasts 15 minutes. After that the TV asks again by itself
   and shows a new code.
@@ -352,73 +353,16 @@ script. You would have to re-enable each setting by hand.
 
 ## Remote controls
 
-A keyboard plugged into the TV works like a remote, with the keys in the
-table below. The player also reads a SofaBaton or a FLIRC receiver itself:
-nothing extra to install. These are the ways to drive it:
+A SofaBaton U2, a FLIRC receiver with any infrared remote, a keyboard or a
+phone: see [Remote control](remote.md) for setting each up and what every
+button does. On a Linux TV the player reads the U2 and the FLIRC itself;
+nothing extra to install.
 
-### Web remote
-
-Open `http://<tv-address>:7978/static/remote.html` on a phone on the home
-network (7979 on a TV set up before December 2026). No install needed.
-
-### SofaBaton U2 (Bluetooth)
-
-1. In the SofaBaton phone app, program each button to send the keystroke
-   listed in the table below. `remotes/sofabaton-u2-mapping.svg` shows the
-   layout.
-2. Pair the remote with the player box over Bluetooth.
-3. That is all: the player finds the remote by itself, also when it is
-   paired later or comes back from sleep. It needs your user in the `input`
-   group, which `install/system-deps.sh` (step 2 of the install) does; log
-   out and in once after that.
-
-   Only on a TV set up before December 2026: if it runs the older separate
-   bridge service (`linux/sofabaton_u2_bridge/install.sh`), it keeps using
-   it, and the player leaves the remote to it.
-
-### Any infrared remote through a FLIRC USB receiver
-
-A FLIRC is a USB infrared receiver that appears to the computer as a
-keyboard. You teach it which remote button sends which keystroke. Teach it the
-keystrokes in the table below; the player reads it like the SofaBaton. The
-steps and a teaching script are in
-`linux/sofabaton_u2_bridge/flirc/README.md`.
-
-### Keys and what they do
-
-| Keystroke | Action |
-|---|---|
-| `0` to `9` | Enter a channel number |
-| `Z` | Go to the number entered |
-| `X` | Previous channel |
-| Page Up, Page Down | Channel up, channel down (hold to repeat) |
-| Arrow keys, Enter, Esc | Move, select and go back in on-screen pages and menus |
-| Volume Up or `U`, `V`, Mute or `N` | Volume up, volume down, mute |
-| Play/Pause or `P` | Pause and resume |
-| Stop or `O` | Stop |
-| Rewind or `J` | Back 15 seconds (hold to scrub) |
-| Fast Forward, `K` or `L` | Forward 15 seconds (hold to scrub) |
-| `H` | Guide |
-| `I` | Channel info banner |
-| `R` | Subtitles on or off |
-| `C` | On-TV settings menu |
-| `Q`, `G`, `Y`, `B` | Jump to channel 2, 3, 4, 5 |
-| Power | Ignored, so the remote cannot switch the box off |
-
-The player takes over only input devices whose name contains `sofabaton`
-or `flirc`. A plain keyboard works through the player's window, so the
-Krevon window must be in front.
-
-The on-TV settings menu has these sections: This Player, Channels, Playback,
-Bluetooth, Emulator Cores, Remote, Diagnostics and Software Update (see
-[Updating](#updating)). The menu
+The on-TV settings menu (☰ on the remote, `C` on a keyboard) has these
+sections: This Player, Channels, Playback, Bluetooth, Emulator Cores,
+Remote, Diagnostics and Software Update (see [Updating](#updating)). It
 uses `avahi-browse` (from `avahi-utils`) to find Krevon servers on the
 network.
-
-At start, the player's log says what drives the remote:
-`remote: the bridge runs in the player (SofaBaton / FLIRC)`, or, on a TV
-set up before December 2026 with the bridge service,
-`remote: the sofabaton-u2-bridge service drives it on this TV`.
 
 ## Checking a player
 
@@ -508,10 +452,10 @@ The night update runs this same script, as a systemd user unit of its own
 The Windows player updates itself from its server too, to the Windows build
 that came with the server's version of Krevon: at night by itself, or
 with **Update now** in **Settings → Software Update**. It installs only an
-installer signed with Krevon's release key (the signature and the checksum are
-checked twice: by the player, and again by the updater the installer set up,
-which runs with administrator rights so an update needs no prompt). Krevon
-closes, installs and starts again. What the updater did is in
+installer signed with Krevon's release key. The player checks the signature
+and the checksum, and the updater the installer set up checks them again.
+That updater runs with administrator rights, so an update needs no prompt.
+Krevon closes, installs and starts again. What the updater did is in
 `C:\Program Files\Krevon Player\updater\update.log`.
 
 ## Uninstalling
@@ -545,9 +489,8 @@ Left behind on purpose: the system packages, lingering for your user
 The player for macOS is a native app; its source is in the `mac/` folder of
 Krevon's repository, and it installs from a package on the
 [download page](https://krevon.tv/download/). It pairs with the same server
-and has its own setup wizard.
-It reads a remote control itself (a SofaBaton U2 programmed as in
-`remotes/sofabaton-u2-mapping.svg`); nothing else needs installing.
+and has its own setup wizard. It reads a remote control itself (see
+[Remote control](remote.md)); nothing else needs installing.
 
 ### Updating a Mac player
 
@@ -569,9 +512,9 @@ Where the server gets the new versions:
   It keeps that build and one other. Your Macs never contact the site
   themselves, so a Mac on a network without internet still updates once the
   server has the file. The release site is https://downloads.krevon.tv. To
-  keep the server from downloading at all, switch **Download this version's player
-  updates** off on the same page (or set `"mac_updates": {"relay": false}` in
-  `main_config.json`).
+  keep the server from downloading at all, switch **Download this version's
+  player updates** off on the same page (or set
+  `"mac_updates": {"relay": false}` in `main_config.json`).
 - **From files you put there.** If you build the Mac player yourself, copy
   your `appcast.xml` and update files into the server's `runtime/updates/`
   folder. While that `appcast.xml` is there the server offers exactly those
@@ -583,11 +526,11 @@ feed and download the files. A Mac's pairing token goes with each of its
 update requests.
 
 A Mac player made before 28 November 2026 does not send its token with
-update requests. While the server still lets unpaired TVs in
-(`"require_paired_players": false` in `main_config.json`, the setting a
-household that was running before pairing existed uses while it pairs its
-TVs) such a Mac updates as before, and the update brings the version that
-sends the token. Once the server requires paired TVs, the old Mac's update
+update requests. While the server still lets unpaired TVs in, such a Mac
+updates as before, and the update brings the version that sends the token.
+That is `"require_paired_players": false` in `main_config.json`, the
+setting a household that ran Krevon before pairing existed uses while it
+pairs its TVs. Once the server requires paired TVs, the old Mac's update
 check is refused (**Update error** under Software Update): install the
 current version on it once by hand, from the `.pkg`. When the server
 relays from the release site, an admin can download that installer under

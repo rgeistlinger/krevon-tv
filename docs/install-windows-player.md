@@ -124,13 +124,10 @@ waits at the sign-in screen after a restart.
 
 ## Remote controls
 
-- **The web remote** works with no set-up: open the player's portal at
-  `http://<pc-address>:7978/` on a phone and use **Remote**.
-- **A SofaBaton U2, or an infrared remote through a FLIRC USB receiver**,
-  programmed as in `remotes/sofabaton-u2-mapping.svg`, works as soon as it
-  is paired with the PC. It types keys, and the player turns them into
-  remote buttons while the Krevon window is in front. Other keys, and every
-  key while another window is in front, go to Windows as usual.
+The phone remote, a SofaBaton U2 and a FLIRC receiver all work as soon as
+the remote is paired with the PC (or the FLIRC is plugged in), while the
+Krevon window is in front. Setting them up, and what every button does:
+[Remote control](remote.md).
 
 ## Updating
 

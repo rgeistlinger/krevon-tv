@@ -182,8 +182,7 @@ doesn't recognise the address 'nas.example.com'".
 IP addresses, `localhost`, single-word names and home-network names ending in
 `.local`, `.lan`, `.home`, `.internal`, `.home.arpa` or `.localdomain`. Any
 other name, a Tailscale `.ts.net` name included, is refused until it is
-trusted. This protects
-against a class of browser attack (DNS rebinding).
+trusted. This protects against a class of browser attack (DNS rebinding).
 
 **Fix.** One of:
 
@@ -268,8 +267,8 @@ that lacks the group that grants access to the shared folder.
 the new port.)
 
 **Fix.** Read the log: `./krevon-server logs`, or **Show Log** in the app's
-menu. The setup was saved: once the server is
-up, open the portal at its address and port.
+menu. The setup was saved: once the server is up, open the portal at its
+address and port.
 
 ### `docker compose ps` shows the container as "unhealthy" but the portal works
 
@@ -304,9 +303,10 @@ listed there.
 **Fix.** Set `TZ` in `.env` to your IANA zone, for example
 `TZ=America/Chicago`, and run `./krevon-server restart`. The Mac and
 Windows apps use the computer's own time zone: change it in the computer's
-date and time settings, and the server follows within a minute. The setup wizard's
-**Server Clock** step shows what the server's clock says. A `time_zone` key
-in `main_config.json`, written by older versions, is ignored.
+date and time settings, and the server follows within a minute. The setup
+wizard's **Server Clock** step shows what the server's clock says. A
+`time_zone` key in `main_config.json`, written by older versions, is
+ignored.
 
 ### My own standby image or off-air video is replaced after a restart
 
@@ -396,8 +396,7 @@ one network segment. Likely reasons:
 **Fix.** Type the master's address in the **Server URL** box, for example
 `http://192.168.1.50:7979`. See
 [Finding the server's address](install-player.md#finding-the-servers-address).
-Discovery is a convenience. Everything else works
-without it.
+Discovery is a convenience. Everything else works without it.
 
 ### The player wizard says "Couldn't reach server" or "Server returned HTTP ..."
 
@@ -454,9 +453,9 @@ If the TV is not listed there:
 
 **Fix.**
 
-1. On the player box, run `cd ~/Krevon && bash install/health-check.sh`. It reports whether
-   stations are loaded, whether schedules have run out, and how old the last
-   sync is.
+1. On the player box, run `cd ~/Krevon && bash install/health-check.sh`.
+   It reports whether stations are loaded, whether schedules have run out,
+   and how old the last sync is.
 2. Force a sync. Open the player's portal at `http://<tv-address>:7978/`
    (7979 on a Linux TV set up before December 2026) and click **Sync**, or
    run this on the player box:
@@ -583,13 +582,13 @@ The channel shows the off-air video or stays dark.
 
 **Cause.** One of:
 
-- **The schedule ran out.** Schedules are finite.
-- **The station has no programming.** A new station has none until you add
+- The schedule ran out. Schedules are finite.
+- The station has no programming. A new station has none until you add
   Lineup rules.
-- **You changed the rules but did not rebuild.** Rules only air after a
+- You changed the rules but did not rebuild. Rules only air after a
   rebuild.
-- **The hours are unprogrammed** and there is no fallback content.
-- **It is a sign-off period** you set on purpose.
+- The hours are unprogrammed and there is no fallback content.
+- It is a sign-off period you set on purpose.
 
 **Fix.**
 
@@ -751,8 +750,7 @@ sudo apt-get install libjack-jackd2-0
 several, and each works on its own.
 
 **Fix.** Run `cd ~/Krevon && bash install/disable-kiosk-blanking.sh` as the
-desktop user.
-If the screen still goes dark, try another HDMI cable or port.
+desktop user. If the screen still goes dark, try another HDMI cable or port.
 
 ### A game does not start
 
@@ -774,7 +772,7 @@ fails and the menu says which of the two it was.
 longer offered at the address Krevon knows, install it yourself: get the core
 for your system from the libretro project (or your distribution's
 `libretro-*` package) and put the `.so` file in
-`~/.config/retroarch/cores/`. Krevon uses any core it finds there. Note that
+`~/.config/retroarch/cores/`. Krevon uses any core it finds there.
 Picodrive (Genesis / Mega Drive) is licensed for non-commercial use only.
 
 ### The weather channel shows Indianapolis
@@ -802,7 +800,7 @@ it was added.
    to the `input` group. Then log out and in, or reboot.
 3. Check that the remote is paired over Bluetooth (SofaBaton) or plugged in
    (FLIRC), and programmed as in
-   [Remote controls](install-player.md#remote-controls).
+   [Remote control](remote.md).
 
 Only on a TV set up before December 2026 with the separate bridge service
 (the log says `remote: the sofabaton-u2-bridge service drives it on this
@@ -825,7 +823,7 @@ in front, so the keys go there.
 
 **Fix.** Click the Krevon window, or close the window in front of it. Page
 Up and Page Down change the channel; the other keys are in
-[Remote controls](install-player.md#remote-controls). The web remote at
+[Remote control](remote.md). The web remote at
 `http://<tv-address>:7978/static/remote.html` (7979 on a Linux TV set up
 before December 2026) works too.
 
@@ -833,8 +831,8 @@ before December 2026) works too.
 
 ### Restore asks for a password
 
-**Cause.** This is by design. Restoring replaces the database, so you confirm
-it with the password of the account you are signed in with.
+**Cause.** Restoring replaces the database, so you confirm it with the
+password of the account you are signed in with.
 
 **Fix.** Enter your own password. "Wrong password" attempts are rate-limited
 like sign-in. Your account needs the backups capability.
@@ -870,9 +868,9 @@ versions. The database has not been changed.
 - Install the newer version again and restart (`./krevon-server update`).
   Nothing is lost.
 - Put back the database from before the upgrade. If the newer version came
-  from the last `./krevon-server update`, `./krevon-server rollback` does it. The message names the
-  newest snapshot in `runtime/backups/` that this version can open. The steps
-  are in
+  from the last `./krevon-server update`, `./krevon-server rollback` does
+  it. The message names the newest snapshot in `runtime/backups/` that this
+  version can open. The steps are in
   [Going back to an older version](install-master.md#going-back-to-an-older-version).
 
 ### Restore says the snapshot was made by a newer version of Krevon

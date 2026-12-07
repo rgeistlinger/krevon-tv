@@ -222,8 +222,7 @@ portal).
 A schedule is finite. When playback reaches its end, the channel goes off the
 air until the schedule is extended.
 
-**Auto-Extend** does this for you. It is **on by default**. You do not have
-to do anything.
+**Auto-Extend** does this. It is on by default.
 
 To change it or turn it off:
 
@@ -385,10 +384,11 @@ schedule. The same library is under **TV Shows** in the portal.
 
 An on-demand hub on the TV for the music in your library. Browse by artist,
 album or playlist and play what you pick; the remote's play/pause and
-forward/back buttons control playback. It needs no schedule and plays from your **music** library
-root. Until that root has music in it, the channel says so and tells you
-where to add a folder. The **Music Channels** switch under **Server**,
-tab **Features**, hides it together with your own music stations.
+forward/back buttons control playback. It needs no schedule and plays from
+your **music** library root. Until that root has music in it, the channel
+says so and tells you where to add a folder. The **Music Channels** switch
+under **Server**, tab **Features**, hides it together with your own music
+stations.
 
 ### Studio (channel 99)
 

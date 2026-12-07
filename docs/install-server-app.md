@@ -29,7 +29,8 @@ Contents:
   computer, on a second disk, or on a network share (a mapped drive on
   Windows, a mounted share on the Mac).
 - About 2 GB of free disk space for the app and its data, plus about 2 GB
-  more if you use transcripts (see [optional-services.md](optional-services.md#local-llm)).
+  more if you use transcripts (see
+  [optional-services.md](optional-services.md#local-llm)).
 
 ## Install on a Mac
 
@@ -54,9 +55,9 @@ silicon**. If it lists a **Processor** (Intel), take **Intel**.
 4. Click the menu bar icon and choose **Set Up Krevon…**. Your browser opens
    the setup wizard. Continue with [Set it up](#set-it-up).
 
-If you took the wrong one, the installer says so and names the right one.
-The installer and the app are signed and notarized by Apple, so they open
-without warnings.
+If you took the wrong download, the installer says so and names the right
+one. The installer and the app are signed and notarized by Apple, so they
+open without warnings.
 
 ## Install on Windows
 
@@ -201,8 +202,7 @@ The apps have the same features as a Docker server, with these differences:
 
 - **Uploads.** New episodes you copy in are filed into your library only
   once you choose an uploads folder, under **Library Admin**, tab
-  **Incoming**. A
-  Docker server uses `incoming/` in its media folder.
+  **Incoming**. A Docker server uses `incoming/` in its media folder.
 - **Transcripts** are built in and run on the computer's processor (or an
   NVIDIA graphics card on Windows when there is one). On Docker they need a
   build option. See [optional-services.md](optional-services.md#local-llm).

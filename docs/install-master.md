@@ -1,8 +1,8 @@
 # Installing the server with Docker
 
-The **server** (these guides also call it the **master**) scans your media, builds the
-schedules, serves the admin portal and streams video to the TVs. There is one
-master per household. It runs in a Docker container.
+The **server** (these guides also call it the **master**) scans your media,
+builds the schedules, serves the admin portal and streams video to the TVs.
+There is one master per household. It runs in a Docker container.
 
 One script, `./krevon-server`, installs it, updates it and checks it. This
 page starts with the script. The same steps by hand, with `docker compose`,
@@ -93,8 +93,9 @@ The whole install is:
 
    It checks the machine, asks a few questions
    ([below](#what-the-installer-asks-and-checks)), downloads the release's
-   image from https://downloads.krevon.tv, checks it, loads it into Docker, starts the server and waits until
-   it answers. Then it prints the address to open.
+   image from https://downloads.krevon.tv, checks it, loads it into Docker,
+   starts the server and waits until it answers. Then it prints the address
+   to open.
 
 3. Open that address in a browser and follow
    [First start and the setup wizard](#first-start-and-the-setup-wizard).
@@ -238,7 +239,7 @@ command's exit code says the same (0 or 1).
 ./krevon-server update --build      # a build-from-source install: git pull, rebuild
 ```
 
-The server never updates itself: you choose when. Once a day it looks
+The server never updates itself: you choose when. Once a day it checks
 whether a newer Krevon exists, and when one does, every admin page of the
 portal shows a banner with what is new, and every TV shows a notice when its
 Guide or Settings opens until someone dismisses it there.
@@ -479,8 +480,8 @@ is ignored by git.
 `TZ` matters. If it is wrong, every schedule runs at the wrong hour. Change it
 with `./krevon-server install --timezone <zone>`, or in `.env` followed by
 `./krevon-server restart` (`docker compose up -d`) to recreate the container.
-`.env` is the only place the server's time zone is set; the setup wizard shows what
-the server's clock says so that you can check it.
+`.env` is the only place the server's time zone is set. The setup wizard
+shows what the server's clock says, so you can check it.
 
 `KREVON_TRANSCRIPTS` and `KREVON_BUILD` are used when the image is **built**,
 not when the container starts. After you change one, rebuild:
@@ -595,11 +596,12 @@ mode**: it only serves the setup wizard. The master's built-in channels are
 created at the same time (see [first-channel.md](first-channel.md)).
 
 Open the address the installer printed (it is also in the log, and
-`./krevon-server status` shows it) on a device on the same LAN. Use the host's IP
-address; `hostname -I` on the host shows it. Reserve that address for the
-host in your router, so that it does not change. Setup is only accepted from a device on the home network that
-connects directly, not through a tunnel or reverse proxy. If the page says the
-address is not recognised, see [troubleshooting.md](troubleshooting.md).
+`./krevon-server status` shows it) on a device on the same LAN. Use the
+host's IP address; `hostname -I` on the host shows it. Reserve that address
+for the host in your router, so that it does not change. Setup is only
+accepted from a device on the home network that connects directly, not
+through a tunnel or reverse proxy. If the page says the address is not
+recognised, see [troubleshooting.md](troubleshooting.md).
 
 The wizard has these steps. **Back** and **Next** move between them.
 
@@ -895,11 +897,9 @@ defaults, whichever way you set it.
 
 ## Optional: NVIDIA GPU
 
-A GPU is optional. With one, the master can:
-
-- encode video for browser playback and file conversion with NVENC (the
-  NVIDIA hardware encoder), and
-- run speech-to-text transcripts much faster.
+A GPU is optional. With one, the master encodes video for browser playback
+and file conversion with NVENC (the NVIDIA hardware encoder), and runs
+speech-to-text transcripts much faster.
 
 `docker-compose.override.yml.example` has an **NVIDIA GPU** block for this.
 

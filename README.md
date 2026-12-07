@@ -180,7 +180,8 @@ Full instructions: [docs/install-server-app.md](docs/install-server-app.md)
 |---|---|
 | [docs/install-server-app.md](docs/install-server-app.md) | Installing the Krevon Server app on a Mac or a Windows PC: setup, everyday use, updating, where data lives |
 | [docs/install-master.md](docs/install-master.md) | Installing on Docker with `./krevon-server` (from a release, offline, or built from source), updates and going back, `.env`, setup wizard, GPU, backups |
-| [docs/install-player.md](docs/install-player.md) | Linux player install, first-run setup, pairing, remotes |
+| [docs/install-player.md](docs/install-player.md) | Linux player install, first-run setup, pairing |
+| [docs/remote.md](docs/remote.md) | The remote: SofaBaton U2, FLIRC, keyboard, phone, every button |
 | [docs/install-windows-player.md](docs/install-windows-player.md) | Windows player install, first-run setup, pairing, full screen and quitting, updates |
 | [docs/first-channel.md](docs/first-channel.md) | Folder layout, library, first station, schedules, built-in channels |
 | [docs/optional-services.md](docs/optional-services.md) | API keys, local LLM, GPU, remote access |

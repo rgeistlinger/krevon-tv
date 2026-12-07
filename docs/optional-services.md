@@ -1,8 +1,8 @@
 # Optional services
 
 Krevon schedules and plays your media with nothing but the master and a
-player. Everything on this page is optional. Each piece adds something and
-needs something: an API key, an outside service, or hardware.
+player. Everything on this page is optional. Each piece needs something
+extra: an API key, an outside service, or hardware.
 
 For what each outside service receives, see [PRIVACY.md](../PRIVACY.md).
 
@@ -39,8 +39,8 @@ All keys are entered on **Server → API Keys**. The page never shows a saved
 key in full.
 
 - TMDB, TVDB, IMVDb, Discogs and IGDB credentials, and the OpenSubtitles
-  password (and API key, if you entered your own), are stored in `runtime/secrets.json`, readable only
-  by the server's account.
+  password (and API key, if you entered your own), are stored in
+  `runtime/secrets.json`, readable only by the server's account.
 - The OpenSubtitles user name, the on/off switch and the language list are
   stored in `confs/main_config.json` under `subtitles`.
 - An environment variable overrides the saved key for TMDB
@@ -85,16 +85,17 @@ The points that matter here:
   your own local language model while they work: break judging tells it
   the show and episode title, and subtitle translation tells it the show's
   title and description. TMDB staff have said on TMDB's support forum that
-  the wording is aimed at training, and that simply using a language model
-  is no issue as long as TMDB is credited
-  ([thread](https://www.themoviedb.org/talk/6aae9df18873121c28afbba4), 19 September 2026). Krevon
-  credits TMDB on the About page. The written terms themselves have not
-  been reworded, so if you would rather keep TMDB text away from the
-  model, switch those features off: break judging with the **Language model
-  (Ollama)** card under **Server → Features**, section **Local LLM**, subtitle translation with
-  `"subtitle_translate": {"enabled": false}`. The check
-  of episode numbering compares TMDB's episode names with transcripts as
-  plain text; no model reads them.
+  the wording is aimed at training, and that using a language model is no
+  issue as long as TMDB is credited
+  ([thread](https://www.themoviedb.org/talk/6aae9df18873121c28afbba4),
+  19 September 2026). Krevon credits TMDB on the About page. The written
+  terms themselves have not been reworded, so if you would rather keep
+  TMDB text away from the model, switch those features off: break judging
+  with the **Language model (Ollama)** card under **Server → Features**,
+  section **Local LLM**, subtitle translation with
+  `"subtitle_translate": {"enabled": false}`. The check of episode
+  numbering compares TMDB's episode names with transcripts as plain text;
+  no model reads them.
 
 **If you remove the key**, lookups stop and so does the refresh. What was
 already fetched stays in your library, and after six months it is older than
@@ -301,7 +302,7 @@ Krevon is built for a home network. Do not forward its port on your router.
 [SECURITY.md](../SECURITY.md) explains the options: a mesh VPN, or a tunnel
 or reverse proxy that requires its own login.
 
-What you need to know on the Krevon side:
+On the Krevon side:
 
 - **Host names.** Krevon refuses requests addressed to a host name it does
   not know. IP addresses, single-word names and home-network names such as

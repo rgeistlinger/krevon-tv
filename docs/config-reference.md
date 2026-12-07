@@ -75,7 +75,7 @@ box's own time zone.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `time_format` | string | `"24h"` | Not read by any code in this repository (the guide window that used it is gone). Old configs that carry it — `"12h"`, `"24h"` or a `strftime` pattern — still load. |
+| `time_format` | string | `"24h"` | Not read by any code in this repository (the guide window that used it is gone). Old configs that carry it (`"12h"`, `"24h"` or a `strftime` pattern) still load. |
 | `date_time_format` | string | `""` | Timestamp format. Empty means: the `KREVON_TS` environment variable if set, otherwise `%Y-%m-%dT%H:%M:%S`. No other code in this repository reads it. |
 | `day_parts` | object or null | `null` | Named parts of the day. Each entry is `"name": {"start_hour": 0-23, "end_hour": 0-23}`. A range whose end is lower than its start wraps through midnight. Default when unset: `morning` 6–10, `daytime` 10–18, `prime` 18–23, `late` 23–2, `overnight` 2–6. |
 
@@ -215,7 +215,7 @@ wraps through midnight (`[22, 6]` is 22:00 to 06:00).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `profile` | object or null | `null` | Written once, by the setup wizard, when a new master runs on a small server: a NAS (`KREVON_HOST` in `.env`), or a machine with 4 cores or fewer or less than 8 GB of RAM, in each case without a hardware video encoder. Shape: `{"name": "light", "reasons": ["no hardware encoder", "4 cores"], "settings": [...], "applied": "2026-11-28"}`. `settings` lists what the wizard set: `livetv_max_concurrent_channels` 1, `livetv_video_width` 960, `livetv_video_height` 540, `subtitle_ocr.enabled` false, `media_segments.overnight_only`, `content_verify.overnight_only` and `chapter_detection.overnight_only` true, `transcripts.enabled` false — each only where the file did not have it already. A setting switched on **Server > Features** leaves the list. A record, not a switch: changing it changes nothing else. See [install-master.md](install-master.md#synology-style-nas). |
+| `profile` | object or null | `null` | Written once, by the setup wizard, when a new master runs on a small server: a NAS (`KREVON_HOST` in `.env`), or a machine with 4 cores or fewer or less than 8 GB of RAM, in each case without a hardware video encoder. Shape: `{"name": "light", "reasons": ["no hardware encoder", "4 cores"], "settings": [...], "applied": "2026-11-28"}`. `settings` lists what the wizard set: `livetv_max_concurrent_channels` 1, `livetv_video_width` 960, `livetv_video_height` 540, `subtitle_ocr.enabled` false, `media_segments.overnight_only`, `content_verify.overnight_only` and `chapter_detection.overnight_only` true, `transcripts.enabled` false, each only where the file did not have it already. A setting switched on **Server > Features** leaves the list. A record, not a switch: changing it changes nothing else. See [install-master.md](install-master.md#synology-style-nas). |
 
 ### Backups
 
