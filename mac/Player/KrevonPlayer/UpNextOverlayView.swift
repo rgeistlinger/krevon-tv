@@ -141,14 +141,11 @@ struct SkipIntroPillView: View {
     private var pillHeight: CGFloat { screenHeight * 0.062 }
 
     var body: some View {
-        HStack(spacing: 12 * s) {
-            Text(kind == "recap" ? "⏭  Skip recap" : "⏭  Skip intro")
-                .font(.system(size: pillHeight * 0.42, weight: .bold))
-                .foregroundStyle(.white)
-            Text("OK")
-                .font(.system(size: pillHeight * 0.34, weight: .bold))
-                .foregroundStyle(Color(red: 0.49, green: 0.58, blue: 0.71))
-        }
+        // Just the words (2026-12-07): OK/Enter skips, as in every app;
+        // the ⏭ icon and the "OK" key cap were clutter.
+        Text(kind == "recap" ? "Skip recap" : "Skip intro")
+            .font(.system(size: pillHeight * 0.42, weight: .bold))
+            .foregroundStyle(.white)
         .padding(.horizontal, 22 * s)
         .frame(height: pillHeight)
         .background(

@@ -24,6 +24,9 @@ struct PlayerStatusReport: Codable, Sendable {
     var episode_title: String? = nil
     var season_number: Int? = nil
     var episode_number: Int? = nil
+    /// A search or a name being typed (the Krevon keyboard), for the
+    /// phone remotes' typing box; left out when none (TypingRelay).
+    var typing: TypingState? = nil
 
     /// The tuned channel (PlayerState) with station metadata
     /// (StationsCatalog) and the current schedule slot (ScheduleReader),
@@ -156,4 +159,14 @@ struct PlayerStatusReport: Codable, Sendable {
             episode_number: episodeNumber
         )
     }
+}
+
+/// A search or a name being typed on a TV (the Krevon keyboard), as
+/// /player/status reports it to the phone remotes (TypingRelay on the Mac).
+struct TypingState: Codable, Sendable, Equatable {
+    let kind: String          // "search" | "name"
+    let prompt: String
+    let text: String          // "" for a PIN
+    let secure: Bool
+    let length: Int
 }

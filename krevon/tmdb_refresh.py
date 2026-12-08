@@ -57,6 +57,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from krevon.text_repair import repair
 
 _log = logging.getLogger("Krevon.tmdb_refresh")
 
@@ -218,7 +219,7 @@ class Tmdb:
         if r is None:
             return None
         try:
-            return r.json() or {}
+            return repair(r.json()) or {}
         except ValueError:
             raise Unreachable("not JSON")
 
@@ -338,6 +339,29 @@ def note_image(kind: str, name: str, tmdb_path: str, file_path: str,
             _save_ledger(places, ledger)
     except Exception as e:  # noqa: BLE001
         _log.debug("image note not written for %s:%s: %s", kind, name, e)
+
+
+def rename_image_notes(kind: str, pairs, drop=(), places: Optional[Places] = None) -> int:
+    """Images that moved to a new name (an episode still follows its file
+    when the file is renamed or converted): their notes move with them, so
+    a refresh still knows them as TMDB's. ``pairs`` is (old name, new name);
+    ``drop`` names images that were removed. Returns how many notes changed."""
+    places = places or default_places()
+    n = 0
+    with _lock:
+        ledger = _load_ledger(places)
+        images = ledger["images"]
+        for old, new in pairs:
+            note = images.pop(f"{kind}:{old}", None)
+            if note is not None:
+                images[f"{kind}:{new}"] = note
+                n += 1
+        for old in drop:
+            if images.pop(f"{kind}:{old}", None) is not None:
+                n += 1
+        if n:
+            _save_ledger(places, ledger)
+    return n
 
 
 def tmdb_path_of(url: Optional[str]) -> Optional[str]:

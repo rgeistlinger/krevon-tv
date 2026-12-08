@@ -92,20 +92,14 @@
     </div>
   </div>
 
-  <!-- Search (▲ from All Genres): an on-screen keyboard the remote's arrows
-       type on, and the movies whose titles match, as on TV Shows. -->
+  <!-- Search (Play/Pause): the Krevon keyboard (one row of keys, as on
+       every TV) and the movies whose titles match, as on TV Shows. -->
   <div class="search" id="search" aria-hidden="true">
-    <div class="search-top">
-      <span class="search-label">Search</span>
-      <div class="search-q"><span id="searchText" class="is-empty">Type a title…</span><i class="search-cur"></i></div>
-      <span class="search-hint"><b>▲▼◀▶</b> move · <b>●</b> select · <b>⬅</b> close</span>
-    </div>
-    <div class="search-body">
-      <div class="search-kb" id="searchKb"></div>
-      <div class="search-results">
-        <div class="search-head" id="searchHead"></div>
-        <div class="search-grid" id="searchGrid"></div>
-      </div>
+    <div class="search-field" id="searchField"></div>
+    <div id="searchRow"></div>
+    <div class="search-results">
+      <div class="search-head" id="searchHead"></div>
+      <div class="search-grid" id="searchGrid"></div>
     </div>
   </div>
 
@@ -119,6 +113,7 @@
 
 <script src="../krevon_client.js"></script>
 <script src="../common.js"></script>
-<script src="ppv.js?v=20261206c"></script>
+<script src="../krevon_keyboard.js"></script>
+<script src="ppv.js?v=20261207a"></script>
 </body>
 </html>

@@ -59,6 +59,7 @@
         .player-addr .platform-tag.linux { color: #ff9357; } /* was yellow — NO yellow rule */
         .player-addr .platform-tag.windows { color: #56d4dd; }
         .player-addr .platform-tag.tvos  { color: #d2a8ff; }
+        .player-addr .platform-tag.ios   { color: #7ee787; }
         .player-status {
             font-size: 0.92em;
             margin: 0.1em 0;
@@ -373,7 +374,7 @@
                     <div style="font-size:1.9em; font-weight:700; letter-spacing:0.12em; color:var(--p-accent,#7c9cff); min-width:4.2em;">${escapeHTML(r.code)}</div>
                     <div style="flex:1; min-width:12em;">
                         <div style="font-weight:600;">${escapeHTML(r.name)}</div>
-                        <div style="color:var(--p-text-muted,#9aa); font-size:0.9em;">${escapeHTML(r.platform || 'TV')} · ${escapeHTML(r.ip || 'unknown address')}</div>
+                        <div style="color:var(--p-text-muted,#9aa); font-size:0.9em;">${escapeHTML(PLATFORM_LABELS[r.platform] || r.platform || 'TV')} · ${escapeHTML(r.ip || 'unknown address')}</div>
                     </div>
                     <button class="p-btn p-btn-primary" data-pair-approve="${escapeHTML(r.request_id)}">Approve</button>
                     <button class="p-btn p-btn-outline" data-pair-deny="${escapeHTML(r.request_id)}">Deny</button>
@@ -395,7 +396,7 @@
             body.innerHTML = players.map(p => `
                 <tr>
                     <td>${escapeHTML(p.name)}</td>
-                    <td>${escapeHTML(p.platform || '—')}</td>
+                    <td>${escapeHTML(PLATFORM_LABELS[p.platform] || p.platform || '—')}</td>
                     <td>${escapeHTML(pairingWhen(p.created))}${p.approved_by ? ' · ' + escapeHTML(p.approved_by) : ''}</td>
                     <td>${escapeHTML(pairingWhen(p.last_seen))}${p.last_ip ? ' · ' + escapeHTML(p.last_ip) : ''}</td>
                     <td style="text-align:right;"><button class="p-btn p-btn-danger" data-pair-revoke="${escapeHTML(p.id)}" data-pair-name="${escapeHTML(p.name)}">Unpair</button></td>
@@ -548,8 +549,34 @@
             }
         }
 
+        // A TV's own portal, opened already signed in: a one-time pass
+        // from this server (POST /auth/handoff) rides the link and the TV
+        // checks it with the server. The tab opens on the click itself
+        // (popup blockers) and goes to the TV once the pass is back; with
+        // no pass (an older server or TV), the plain link.
+        document.addEventListener('click', async (ev) => {
+            const a = ev.target.closest('a[data-handoff-addr]');
+            if (!a || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+            ev.preventDefault();
+            const addr = a.getAttribute('data-handoff-addr');
+            const path = a.getAttribute('data-handoff-path') || '/';
+            const tab = window.open('about:blank', '_blank');
+            let url = `http://${addr}${path}`;
+            try {
+                const r = await fetch('/auth/handoff', { method: 'POST' });
+                if (r.ok) {
+                    const b = await r.json();
+                    if (b && b.ticket) {
+                        url = `http://${addr}/auth/handoff?ticket=${encodeURIComponent(b.ticket)}&next=${encodeURIComponent(path)}`;
+                    }
+                }
+            } catch (e) { /* the plain link */ }
+            if (tab) { tab.opener = null; tab.location.href = url; }
+            else { window.open(url, '_blank', 'noopener'); }
+        });
+
         // Platform tags (fleet_targets.PLATFORMS).
-        const PLATFORM_LABELS = { mac: 'Mac', linux: 'Linux', windows: 'Windows', tvos: 'Apple TV' };
+        const PLATFORM_LABELS = { mac: 'Mac', linux: 'Linux', windows: 'Windows', tvos: 'Apple TV', ios: 'iPhone' };
 
         function renderInboundCard(c) {
             const label = c.hostname || c.ip || '?';
@@ -563,6 +590,7 @@
             // older Apple TV builds said macOS).
             const ua0 = c.user_agent || '';
             const platform = /tvOS/i.test(ua0) ? 'tvos'
+                           : /\biOS\b/.test(ua0) ? 'ios'
                            : /macOS|Mac/i.test(ua0) ? 'mac'
                            : /windows/i.test(ua0) ? 'windows'
                            : /linux/i.test(ua0) ? 'linux'
@@ -688,7 +716,7 @@
             // the controllers page handles "no controllers connected"
             // gracefully so it's not Mac-only.
             const controllersBtn = p.port
-                ? `<a class="p-btn p-btn-outline" href="http://${escapeHTML(addr)}/static/controllers.html" target="_blank" rel="noopener" title="Open this client's Controllers admin page in a new tab">Controllers</a>`
+                ? `<a class="p-btn p-btn-outline" href="http://${escapeHTML(addr)}/static/controllers.html" data-handoff-addr="${escapeHTML(addr)}" data-handoff-path="/static/controllers.html" target="_blank" rel="noopener" title="Open this client's Controllers admin page in a new tab">Controllers</a>`
                 : '';
 
             const notes = (p.notes || '').trim();
@@ -700,7 +728,7 @@
                         <span class="health-pill health-${escapeHTML(health)}">${escapeHTML(health)}</span>
                     </h3>
                     <div class="player-addr">
-                        <span class="role-tag">${escapeHTML(role)}</span>${platformTag}<a href="http://${escapeHTML(addr)}/" target="_blank" rel="noopener" style="color:inherit; text-decoration:none;" title="Open ${escapeHTML(addr)} in a new tab">${escapeHTML(addr)}</a>
+                        <span class="role-tag">${escapeHTML(role)}</span>${platformTag}<a href="http://${escapeHTML(addr)}/" data-handoff-addr="${escapeHTML(addr)}" data-handoff-path="/" target="_blank" rel="noopener" style="color:inherit; text-decoration:none;" title="Open ${escapeHTML(addr)} in a new tab, signed in">${escapeHTML(addr)}</a>
                     </div>
                     <div class="player-status"><span class="label">Now playing:</span> ${playing}</div>
                     <div class="player-status"><span class="label">Last sync:</span> ${escapeHTML(lastSync)}</div>
@@ -831,6 +859,7 @@
                             <option value="linux"${t.platform === 'linux' ? ' selected' : ''}>Linux</option>
                             <option value="windows"${t.platform === 'windows' ? ' selected' : ''}>Windows</option>
                             <option value="tvos"${t.platform === 'tvos' ? ' selected' : ''}>Apple TV</option>
+                            <option value="ios"${t.platform === 'ios' ? ' selected' : ''}>iPhone</option>
                         </select>
                     </td>
                     <td><textarea placeholder="(optional)" oninput="currentTargets[${i}].notes = this.value">${escapeHTML(t.notes || '')}</textarea></td>

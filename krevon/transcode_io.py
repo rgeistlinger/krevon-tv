@@ -23,6 +23,7 @@ from __future__ import annotations
 import datetime
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
@@ -113,6 +114,9 @@ class TranscodeIO:
                 ("threads",         "ALTER TABLE transcode_jobs ADD COLUMN threads INTEGER NOT NULL DEFAULT 0"),
                 ("nice_level",      "ALTER TABLE transcode_jobs ADD COLUMN nice_level INTEGER NOT NULL DEFAULT 19"),
                 ("swap_after_done", "ALTER TABLE transcode_jobs ADD COLUMN swap_after_done INTEGER NOT NULL DEFAULT 0"),
+                # A job whose file is on the air waits until the block ends
+                # (local time, as liquid_blocks keep it) — 2026-12-07.
+                ("not_before",      "ALTER TABLE transcode_jobs ADD COLUMN not_before TEXT"),
             ):
                 if col not in cols:
                     cx.execute(ddl)
@@ -146,7 +150,7 @@ class TranscodeIO:
         """
         if target_format not in VALID_FORMATS:
             raise ValueError(f"invalid target_format: {target_format!r}")
-        now = datetime.datetime.utcnow().isoformat(timespec="seconds")
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
         with connect_db(self.db_path) as cx:
             cur = cx.cursor()
             cur.execute(
@@ -172,14 +176,15 @@ class TranscodeIO:
                 cur = cx.cursor()
                 cur.execute(
                     "SELECT * FROM transcode_jobs "
-                    "WHERE state = 'queued' "
-                    "ORDER BY id ASC LIMIT 1"
+                    "WHERE state = 'queued' AND (not_before IS NULL OR not_before <= ?) "
+                    "ORDER BY id ASC LIMIT 1",
+                    (datetime.datetime.now().isoformat(sep=" ", timespec="seconds"),)
                 )
                 row = cur.fetchone()
                 if not row:
                     return None
                 job_id = row["id"]
-                now = datetime.datetime.utcnow().isoformat(timespec="seconds")
+                now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
                 cur.execute(
                     "UPDATE transcode_jobs SET state='running', started_at=? "
                     "WHERE id=? AND state='queued'",
@@ -217,17 +222,17 @@ class TranscodeIO:
             cx.commit()
 
     def mark_done(self, job_id: int, output_path: str) -> None:
-        now = datetime.datetime.utcnow().isoformat(timespec="seconds")
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
         with connect_db(self.db_path) as cx:
             cx.execute(
                 "UPDATE transcode_jobs SET state='done', progress_pct=100, "
-                "output_path=?, finished_at=? WHERE id=?",
+                "output_path=?, finished_at=?, error=NULL, not_before=NULL WHERE id=?",
                 (output_path, now, int(job_id)),
             )
             cx.commit()
 
     def mark_failed(self, job_id: int, error: str) -> None:
-        now = datetime.datetime.utcnow().isoformat(timespec="seconds")
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
         with connect_db(self.db_path) as cx:
             cx.execute(
                 "UPDATE transcode_jobs SET state='failed', error=?, "
@@ -243,7 +248,7 @@ class TranscodeIO:
         The worker polls ``get_state`` inside the ffmpeg progress loop
         and SIGTERMs the subprocess when it sees 'cancelled'.
         """
-        now = datetime.datetime.utcnow().isoformat(timespec="seconds")
+        now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat(timespec="seconds")
         with connect_db(self.db_path) as cx:
             cur = cx.cursor()
             cur.execute(
@@ -268,6 +273,73 @@ class TranscodeIO:
             cx.commit()
             return cur.rowcount > 0
 
+    def defer(self, job_id: int, until: str, note: str) -> None:
+        """Back to the queue, not before ``until`` (local time written as
+        the schedule writes it, "2026-12-07 23:00:00"): the file is on the
+        air. ``note`` says so in the job's line."""
+        with connect_db(self.db_path) as cx:
+            cx.execute(
+                "UPDATE transcode_jobs SET state='queued', progress_pct=0, started_at=NULL, "
+                "not_before=?, error=? WHERE id=?", (until, note, job_id))
+            cx.commit()
+
+    def recheck_waiting(self) -> int:
+        """At worker start: every waiting job is due again; the worker
+        checks the air before each copy, so one still on the air simply
+        waits again (and a wait worked out by an older server is not kept)."""
+        with connect_db(self.db_path) as cx:
+            n = cx.execute("UPDATE transcode_jobs SET not_before=NULL "
+                           "WHERE state='queued' AND not_before IS NOT NULL").rowcount
+            cx.commit()
+        return n or 0
+
+    def remove_copies_of_failed_swaps(self) -> int:
+        """A copy (video "copy") whose swap failed left its finished
+        ``.converted.<ext>`` beside the original; it is cheap to make
+        again, so it is removed (a re-encode's is kept: it took hours).
+        Returns how many files were removed."""
+        n = 0
+        with connect_db(self.db_path) as cx:
+            rows = cx.execute(
+                "SELECT src_path, target_format FROM transcode_jobs WHERE state='failed' "
+                "AND video_codec='copy' AND swap_after_done=1 "
+                "AND error LIKE 'encode ok; swap-in failed:%'").fetchall()
+        for src, fmt in rows:
+            left = _converted_output_path(src, fmt)
+            try:
+                if os.path.exists(left):
+                    os.remove(left)
+                    n += 1
+            except OSError as e:
+                _log.warning("could not remove %s: %s", left, e)
+        if n:
+            _log.info("removed %d copies left by failed swaps", n)
+        return n
+
+    def requeue_airing_failures(self) -> int:
+        """Jobs that failed only because their file was on the air when the
+        copy was swapped in (before such jobs waited, 2026-12-07): their
+        finished copy is deleted and they go back to the queue. Returns
+        how many."""
+        with connect_db(self.db_path) as cx:
+            rows = cx.execute(
+                "SELECT id, src_path, target_format FROM transcode_jobs WHERE state='failed' "
+                "AND error LIKE 'encode ok; swap-in failed: SwapCurrentlyAiring%'").fetchall()
+            for job_id, src, fmt in rows:
+                left = _converted_output_path(src, fmt)
+                try:
+                    if os.path.exists(left):
+                        os.remove(left)
+                except OSError as e:
+                    _log.warning("could not remove %s: %s", left, e)
+            cx.executemany(
+                "UPDATE transcode_jobs SET state='queued', progress_pct=0, started_at=NULL, "
+                "finished_at=NULL, error=NULL, not_before=NULL WHERE id=?", [(r[0],) for r in rows])
+            cx.commit()
+        if rows:
+            _log.info("requeued %d conversions that had met a file on the air", len(rows))
+        return len(rows)
+
     def reset_stale_running(self) -> int:
         """Called at worker startup: if any job is in 'running' state
         from a previous process (master restart / deploy
@@ -284,9 +356,12 @@ class TranscodeIO:
             cx.row_factory = sqlite3.Row
             cur = cx.cursor()
             stale = [dict(r) for r in cur.execute(
-                "SELECT id, src_path, target_format FROM transcode_jobs "
-                "WHERE state='running'").fetchall()]
+                "SELECT id, src_path, target_format, swap_after_done, started_at "
+                "FROM transcode_jobs WHERE state='running'").fetchall()]
+            finished = []
             for j in stale:
+                if j.get("swap_after_done") and self._settle_interrupted_swap(cx, j):
+                    finished.append(j["id"])
                 partial = _converted_output_path(j["src_path"],
                                                  j["target_format"])
                 try:
@@ -297,6 +372,9 @@ class TranscodeIO:
                 except OSError as e:
                     _log.warning("could not remove partial %s: %s",
                                  partial, e)
+            for job_id in finished:
+                cur.execute("UPDATE transcode_jobs SET state='done', progress_pct=100, error=NULL "
+                            "WHERE id=?", (job_id,))
             cur.execute(
                 "UPDATE transcode_jobs SET state='queued', progress_pct=0, "
                 "started_at=NULL WHERE state='running'"
@@ -306,6 +384,44 @@ class TranscodeIO:
             if n:
                 _log.info("reset %d stale 'running' job(s) at startup", n)
             return n
+
+    def _settle_interrupted_swap(self, cx, job: dict) -> bool:
+        """A restart can stop a swap between its steps. If the library
+        already plays the new file, the old one is moved to quarantine as
+        the swap would have, and the job is done (True). If the new name
+        holds a file this job made but the library never took it, that file
+        is removed so the job can run again cleanly (False)."""
+        src, fmt = job["src_path"], job["target_format"]
+        final = os.path.splitext(src)[0] + "." + fmt
+        if final == src:
+            return False
+        try:
+            takes_new = cx.execute("SELECT 1 FROM library_entries WHERE realpath = ? LIMIT 1",
+                                   (final,)).fetchone() is not None
+        except sqlite3.Error:
+            return False
+        if takes_new and os.path.exists(final):
+            if os.path.exists(src):
+                from krevon.transcode_swap import _detect_media_root, _quarantine_path
+                dest = _quarantine_path(src, _detect_media_root(src))
+                try:
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    if not os.path.exists(dest):
+                        shutil.move(src, dest)
+                        _log.info("finished an interrupted swap: %s set aside in %s", src, dest)
+                except OSError as e:
+                    _log.warning("could not set aside %s: %s", src, e)
+            return True
+        if os.path.exists(final) and job.get("started_at"):
+            try:
+                began = datetime.datetime.fromisoformat(job["started_at"]).replace(
+                    tzinfo=datetime.timezone.utc).timestamp()
+                if os.path.getmtime(final) >= began - 1:
+                    os.remove(final)
+                    _log.info("removed %s, made by an interrupted swap", final)
+            except (OSError, ValueError) as e:
+                _log.warning("could not check %s: %s", final, e)
+        return False
 
     def requeue_discarding_output(self, job_id: int) -> bool:
         """Operator 'Retry (discard partial)': delete the existing

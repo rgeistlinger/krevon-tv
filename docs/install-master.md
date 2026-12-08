@@ -805,8 +805,8 @@ On Synology DSM. Other NAS systems are similar.
 
    ```sh
    cd /volume1/docker
-   curl -LO https://downloads.krevon.tv/1.0.1/krevon-server-1.0.1-kit.tar.gz
-   tar -xzf krevon-server-1.0.1-kit.tar.gz
+   curl -LO https://downloads.krevon.tv/1.0.2/krevon-server-1.0.2-kit.tar.gz
+   tar -xzf krevon-server-1.0.2-kit.tar.gz
    cd krevon
    sudo ./krevon-server install --media-dir /volume1/video
    ```

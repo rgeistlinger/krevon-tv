@@ -20,9 +20,19 @@
   SUFeedURL is intentionally absent — the feed is derived per-run
   from the player's configured masterURL via
   UpdateController's SPUUpdaterDelegate.feedURLString(for:).
+
+  NSAllowsArbitraryLoads (2026-12-07): the server is wherever the viewer
+  says, usually plain http. The OS only allows plain http to the local
+  network (192.168.x and the like), so a server reached over Tailscale
+  (100.64.0.0/10) or by a public name without TLS was refused.
 -->
 <plist version="1.0">
 <dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 	<key>SUPublicEDKey</key>
 	<string>tu6uyleF2htA5iOfNugDqwzynz/E9AHHwvunzi7i5HI=</string>
 	<key>SUEnableAutomaticChecks</key>

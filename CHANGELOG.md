@@ -8,6 +8,197 @@ at that release.
 
 The running server reports its version and build at `GET /version`.
 
+## 1.0.2 — 2026-12-08
+
+Stations without commercials, folders of shows, the Krevon keyboard on
+every TV, and fixes, with Mac player 1.2.3 and a new Windows player build.
+Servers offer the new player builds to their TVs once they run 1.0.2.
+The database's format changes (schema version 6): going back to 1.0.1
+with `./krevon-server rollback` puts back the database from just before
+the update.
+
+- **"Just this once" on a back-to-back station** swaps one episode of a
+  run: the change starts right after the episode on at its time, and the
+  rest of the day follows on (it was never seen off the half hour). The
+  warning when saving one says so instead of "will not air". "Why is this
+  on?" names a folder's order; the station guide (docs/first-channel.md,
+  "Stations without commercials") and the config reference describe the
+  Commercials setting, folders and "at" / "around".
+- **Guides for back-to-back stations.** Several episodes of one show in a
+  row are one cell with the show's name (the info banner still names the
+  episode on now); a cell that doesn't start on the half hour shows its
+  start time ("7:23 Columbo"); a sliver of a show ending a few minutes
+  into the window has no title, just its edge. On the TVs' Guide, the
+  portal's guide and the Apple TV / iPhone Guide. /summary carries each
+  station's Commercials setting.
+- **A folder of shows.** A rule's source can now be several hand-picked
+  shows instead of one show or a tag pool, played one of three ways:
+  rotate (the next episode of each show in turn, each keeping its place),
+  one show at a time (each in order to its last episode, then the next),
+  or shuffle (any episode of any show). Each show's place moves as its
+  episodes air, like an in-order show's. Add one from the portal's Lineup
+  ("Folder of shows") or Studio's show wall.
+- **Back-to-back stations: a scheduled show can start "around" its time.**
+  Set to "around 8:00", it starts at the first break between episodes
+  after 8:00 (say 8:03), so the episode before it plays to its end and
+  the run carries on after it. "At 8:00" still starts on the minute, the
+  episode before stopping early. The choice is on the portal's Lineup
+  ("Starts") and in Studio, only for back-to-back stations. Database
+  schema version 6 (the rule's new timing field).
+- **Stations without commercials play each episode straight through.**
+  The time an episode leaves before the next show used to be cut into
+  breaks of the 12-second Coming Up card, repeated over and over. Now
+  the episode plays uninterrupted, then a few bumps (up to the station's
+  break length, each once), then the Station ID for the rest, and the
+  Coming Up card last, right before the next show. Back-to-back stations
+  end a run the same way.
+- **The catalog no longer keeps rows for files that are gone.** A station
+  built from its own folders added and refreshed rows on each rebuild
+  but never removed the ones whose file was deleted, quarantined or
+  renamed, so they piled up (and a schedule could pick one). Each
+  rebuild now removes them, and the server clears the old ones at its
+  start, in small batches. A drive that isn't mounted is never taken for
+  missing files: its rows stay, and a station that looks mostly missing
+  is left alone and logged. Only database rows are removed, never media.
+- **Bumps and other short clips convert even though they are always on the
+  air.** A conversion waited until no block on the air played the file;
+  a bump is in nearly every block, so it never converted. A clip of five
+  minutes or less now swaps at once: the schedules play the new file and
+  the original stays where it was for a day (a TV playing it still finds
+  it), then goes to the quarantine as any swapped original does.
+- **Coming Up cards have no music, and the other screens' background**
+  (Station ID, Stand by: navy with a blue and a violet glow); the layout is
+  as it was. The cards rendered before (the guide's jazz bed, the old
+  background) are removed once at the server's next start and come back
+  new within the Coming Up agent's window.
+- **Typing from the phone.** While a TV shows a search or asks for a name,
+  the phone remote page shows a box: what is typed there appears on the TV
+  as it is typed (a name has Done). The TV says so in its /player/status
+  (`typing`) and takes the words at POST /player/text. docs/remote.md.
+- **One keyboard on every TV.** The web screens (TV Shows, PPV, Music,
+  Studio on a Linux, Windows or Mac TV) type on the Krevon keyboard, as the
+  Apple TV does: one row of keys across the top (letters, then 123, space,
+  delete; capitals and Done for names), the words above it, the matches
+  below as you type (▼ into them, ▲ back to the keys). It replaces their
+  four different on-screen keyboards (static/krevon_keyboard.js). A web
+  screen's keyboard tells its TV it is open (POST /player/typing) and takes
+  the phone's words (GET /player/typing/inbox; krevon/typing_relay.py), so
+  typing from the phone works on every TV. A keyboard plugged into the TV
+  types straight in; the remote's Play/Pause takes a letter off.
+- **The players' own Settings type on it too** (the player name, the server
+  address): the Linux and Windows player's Settings panel (Player.qml,
+  settings_state.py) and the Mac player's, one row instead of the five-row
+  grid, typed from the phone as well (the Settings keyboard reports itself
+  to the player's /player/typing). The Qt screen checked off-screen with
+  Qt (it compiles; the keyboard draws); not yet on a Linux TV.
+- **One "Commercials" setting per station** replaces the commercial-free
+  checkbox: Classic breaks (the default, as today), No commercials on the
+  grid (what commercial-free was; existing commercial-free stations show
+  as this, unchanged), and No commercials back to back (below). The
+  station editor, Studio's Settings and New station, and the API (`commercials` on the station
+  config; `commercial_free` is kept in step for everything that reads it).
+- **No commercials, back to back: the schedule.** On such a station a fill
+  stretch plays its episodes one after another with only the Coming Up
+  card between them (6:00, 6:22, 6:45 …). An episode that can't finish
+  before the stretch ends, the next show that keeps its time (a slot, a
+  one-time change, off-air hours) or midnight doesn't start — nothing is
+  cut off; the rest is the Coming Up card and bumpers (on the last
+  episode when it's under ten minutes, as a Station Break when longer).
+  Every day starts fresh at midnight. In-order shows keep their place.
+  Rebuilds on these stations re-plan whole days, after the block on the
+  air, and pick a stretch up where that block ends. The schedule checks
+  no longer report their blocks as off the grid.
+- **A deleted station's Coming Up cards go with it.** Deleting a station
+  clears its rendered cards and their folder at once; the Coming Up agent
+  also clears the folder of any station that no longer exists (deleted
+  before this, or renamed), where future cards used to sit until they
+  aged out. Anything in such a folder that isn't a card is left alone.
+- **Removed: "Keep aspect ratio", "Panscan" and the scrambling effect** (the
+  station editor's "Display & video effects", the adult-channel form, and a
+  schedule slot's scramble). Leftovers from the project Krevon grew out of;
+  the server takes them out of station files once at its next start, and
+  the Mac and Apple TV apps no longer apply a scramble filter.
+- **A TV's portal opens already signed in from the server's Clients page.**
+  The address link and Controllers ask the server for a one-time pass
+  (POST /auth/handoff: random, a minute long, single use, for the
+  signed-in user) and open the TV with it; the TV checks it with the
+  server over its paired connection (POST /auth/handoff/redeem: paired
+  TVs or the player secret only) and signs that same user in locally.
+  Linux TVs here; the Mac and Apple TV apps in their next builds. A TV
+  without it, or a pass that doesn't hold, shows the usual sign-in.
+- **A Delete button for uploaded channel logos** in the portal's station
+  editor (beside Upload). It puts the logo in the station's field away —
+  into runtime/channel_logos/.Trash, not erased — and clears the field;
+  Save keeps the change. It's refused while another station still uses
+  that logo (the message names it), and built-in logos aren't touched.
+- **An episode's picture follows its file.** Renaming or converting an
+  episode left its picture (the still in TV Shows, the Guide and the info
+  banner) filed under the old name: it still showed, but replacing or
+  removing it acted on nothing. The picture now moves with the file (moved,
+  not copied, so nothing is left behind), and pictures left behind by
+  earlier renames are put right once when the server starts.
+- **A renamed or converted file's catalog entries name it as the library
+  does.** Moving a file carried its place on disk but left the per-station
+  catalog naming the old file (an MP4 converted to MKV, an episode renamed).
+  Nothing played from that name, but lookups that fall back to the catalog
+  missed, and a station that already listed the new name kept both rows.
+  Moves now carry it and leave no duplicate, and the server sets the old
+  rows right once when it starts, in small steps that never hold up the
+  rest of the server.
+- **A conversion waits while its file is on the air.** With Replace
+  original on, a file that a channel was playing at that moment failed at
+  the swap and left its finished copy beside the original. Such a job now
+  waits until that program ends and then runs, and a copy overtaken by a
+  program starting is deleted, so nothing is left behind. Jobs that failed
+  this way are cleaned up and queued again when the server starts. "On the
+  air" also means on the air now: the check compared times in a different
+  format from the schedule's, so a file anywhere in the day's schedule
+  counted as playing all day. A file whose new name is already taken (an
+  MP4 beside an MKV of the same name, usually a duplicate) is reported
+  without being copied, and a copy whose swap failed is removed. A server
+  restart in the middle of a swap is finished or undone when the server
+  starts again (the original set aside, or the half-made file removed),
+  so it leaves no stray file either.
+- **Convert can copy instead of re-encode.** Library → Convert has a video
+  choice **Copy**: the same picture, sound and subtitles in a new container,
+  nothing re-encoded, as fast as the disks allow. With Replace original the
+  chapter and break points now follow a copied file too (a re-encode still
+  re-derives them). The use is MP4 to MKV: an MP4 makes a player download
+  its whole index (up to about 20 MB) before the first frame, slow on a phone
+  or away from home; an MKV's index is a few kilobytes. The guides say so
+  (troubleshooting: "A show or movie is slow to start away from home").
+- **The Mac player reaches a server over Tailscale.** macOS refused plain
+  http to anything but the local network, and a Tailscale address (100.x)
+  is not local, so a Mac player pointed at a server's Tailscale address
+  could not pair or sync. Linux and Windows players were not affected.
+- **Skip intro is just the words.** The button reads "Skip intro" (or "Skip
+  recap") on every player, without the icon and the "OK" beside it; OK
+  skips, as in other apps.
+- **This Player shows the player's address.** Settings → This Player has an
+  Address line on every player (Linux, Windows, Mac, Apple TV, iPhone): the
+  local network address, and the Tailscale one when Tailscale is connected.
+- **A renamed player shows its new name on the network within half a
+  minute.** Settings → This Player → Player name was saved but announced
+  only from the next start on Linux and Windows (and the Apple TV); the
+  player now announces the new name straight away.
+- **Music plays on every TV from a Mac or Windows server.** The music
+  pages gave the TVs each song's place on the server's own disk
+  ("/Users/…/Music/…", "C:\…"), which no TV can stream from, so Music
+  played nothing there (a server on Linux or Docker was fine). The server
+  now sends the library form too ("media/Music/…") and the music page plays
+  that.
+- **The Clients page knows an iPhone.** An iPhone that pairs as a TV is
+  tagged iPhone in the recently seen cards, the pairing requests, the paired
+  list and the platform choice for a client. The pairing lists show
+  "Apple TV", "Mac" and so on instead of the raw "tvos" or "mac".
+- **Garbled characters in episode descriptions are fixed.** Some of TMDB's
+  own episode overviews carry text that was saved with the wrong character
+  set somewhere along the way ("involved â€“ who is" for an en dash,
+  "fiancÃ©e" for "fiancée"), and the Guide and the TVs showed it as it came.
+  Every TMDB answer is now repaired as it arrives, and the master repairs
+  what it stored before, once, at start; the TVs get the fixed text with
+  their next sync. Text that only has accented letters is left alone.
+
 ## 1.0.1 — 2026-12-06
 
 Fixes and small additions, with Mac player 1.2.2 and a new Windows player

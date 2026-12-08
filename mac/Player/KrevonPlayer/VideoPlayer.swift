@@ -238,7 +238,7 @@ final class VideoPlayer: NSObject {
 
         // Options BEFORE mpv_initialize. These are the IINA-style
         // gapless-playback configuration tuned for our slice model.
-        let options: [String: String] = [
+        var options: [String: String] = [
             // Video output: render via libmpv into an OpenGL FBO that we control.
             "vo": "libmpv",
             // Audio through AVFoundation, never mpv's coreaudio AO
@@ -340,6 +340,12 @@ final class VideoPlayer: NSObject {
             "sub-auto": "no",
         ]
 
+        #if targetEnvironment(simulator)
+        // The simulator draws OpenGL on the CPU: mpv's full-quality
+        // scalers there take the main thread whole and the app freezes
+        // during an episode. The cheap ones keep it usable for testing.
+        options["profile"] = "fast"
+        #endif
         for (key, value) in options {
             let result = mpv_set_option_string(handle, key, value)
             if result < 0 {
@@ -1075,52 +1081,6 @@ final class VideoPlayer: NSObject {
         guard let raw = getStringProperty("sid") else { return false }
         let s = raw.lowercased()
         return s != "no" && s != "false" && !s.isEmpty
-    }
-
-    /// Scrambled-premium-channel video filter presets. Mirrors the
-    /// Python player's scramble_effects dict (krevon/station_player.py)
-    /// so a station's video_scramble_fx value produces the same visual
-    /// on Linux Tk + Mac Swift. Filter strings are mpv vf expressions
-    /// ("lavfi=[...]") that wrap ffmpeg's geq filter. Only LGPL filters:
-    /// the Mac's FFmpeg is an LGPL build, so "spicy" does eq's
-    /// contrast/brightness/saturation with lutyuv (same formula) — eq
-    /// exists only in GPL builds of FFmpeg.
-    private static let scrambleEffects: [String: String] = [
-        "horizontal_line":  #"lavfi=[geq='if(mod(floor(Y/4),2),p(X,Y+20*sin(2*PI*X/50)),p(X,Y))']"#,
-        "diagonal_lines":   #"lavfi=[geq='p(X+10*sin(2*PI*Y/30),Y)']"#,
-        "static_overlay":   #"lavfi=[geq='if(gt(random(X+Y*W),0.85),128+127*random(X*Y),if(mod(floor(Y/4),2),p(X+20,Y),p(X,Y)))']"#,
-        "pixel_block":      #"lavfi=[scale=160:120,scale=640:480:flags=neighbor,geq='if(gt(random(floor(X/40)*floor(Y/30)),0.7),128,p(X,Y))']"#,
-        "color_inversion":  #"lavfi=[geq='if(mod(floor(Y/16),2),255-p(X,Y),p(X,Y))']"#,
-        "severe_noise":     #"lavfi=[geq='if(gt(random(X*Y),0.7),random(255),p(X,Y))']"#,
-        "wavy":             #"lavfi=[geq='p(X+15*sin(2*PI*Y/40),Y+10*cos(2*PI*X/60))']"#,
-        "random_block":     #"lavfi=[geq='if(gt(random(floor(X/20)*floor(Y/20)),0.6),p(X+random(100)-20,Y+random(70)-20),p(X,Y))']"#,
-        "chunky_scramble":  #"lavfi=[scale=320:240,split[base][aux];[aux]geq=r='p(X+floor((random(1000+floor(N*0.05)+floor(Y/16))-0.5)*W*0.4),Y)':g='p(X+floor((random(2000+floor(N*0.05)+floor(Y/16))-0.5)*W*0.4),Y)':b='p(X+floor((random(3000+floor(N*0.05)+floor(Y/16))-0.5)*W*0.4),Y)'[warped];[base][warped]overlay,scale=640:480]"#,
-        "spicy":            #"lavfi=[scale=720:480:flags=fast_bilinear,noise=alls=12:allf=t,lutyuv=y='clip(256*(1.10*(val/255-0.5)+0.46),0,255)':u='clip(256*(2.4*(val/255-0.5)+0.5),0,255)':v='clip(256*(2.4*(val/255-0.5)+0.5),0,255)',geq=r='p(X + 40*sin(2*PI*Y/60) + 12*sin(2*PI*N/10), Y)':g='p(X + 32*sin(2*PI*Y/64) + 10*sin(2*PI*N/11), Y)':b='p(X + 24*sin(2*PI*Y/68) +  8*sin(2*PI*N/12), Y)',scale=640:480:flags=neighbor]"#,
-    ]
-
-    /// Apply (or clear) a scramble preset on the mpv video filter chain.
-    /// Nil/empty preset clears vf and restores the platform's hwdec (the
-    /// Mac's videotoolbox; copy-back on tvOS/iOS). Any
-    /// known preset swaps vf to the matching lavfi filter AND turns
-    /// hwdec off — software filters like geq don't run when frames live
-    /// on the GPU under videotoolbox, exactly the same gotcha we hit
-    /// on the Linux player with vaapi.
-    func applyScramble(_ preset: String?) {
-        let name = (preset ?? "").trimmingCharacters(in: .whitespaces)
-        if name.isEmpty {
-            setStringProperty("vf", "")
-            setStringProperty("hwdec", Self.platformHwdec)
-            return
-        }
-        guard let filter = Self.scrambleEffects[name] else {
-            NSLog("%@", "[VideoPlayer] applyScramble: unknown preset '\(name)', clearing vf")
-            setStringProperty("vf", "")
-            setStringProperty("hwdec", Self.platformHwdec)
-            return
-        }
-        NSLog("%@", "[VideoPlayer] applyScramble: '\(name)' → hwdec=no, vf=\(filter)")
-        setStringProperty("hwdec", "no")
-        setStringProperty("vf", filter)
     }
 
     /// Turn on the music-channel OSD overlay. mpv auto-renders the

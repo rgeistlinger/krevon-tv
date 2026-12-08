@@ -62,11 +62,6 @@ struct Station: Codable, Sendable, Equatable {
     /// web channel where mpv is NOT stopped on tune-in). Matches the
     /// master station_conf `web_app` field + the Linux tuner check.
     let webApp: String?
-    /// Preset 'scrambled premium channel' video effect — same enum as
-    /// the Linux player's video_scramble_fx config. Applied as an mpv
-    /// vf=lavfi=[...] filter when tuning to the station. nil or empty
-    /// = no effect.
-    let videoScrambleFx: String?
     /// For `network_type = "streaming"` stations: list of live URLs
     /// (usually HLS .m3u8). The first entry with a usable URL is the
     /// one we play. Nil on every other station type. Matches the
@@ -185,7 +180,7 @@ struct Station: Codable, Sendable, Equatable {
     // Excluding sourceFile so it isn't decoded from JSON (the configs
     // don't contain it; we attach it after the fact).
     private enum CodingKeys: String, CodingKey {
-        case networkName, networkType, channelNumber, squeezeCredits, webUrl, contentDir, guideDescription, webInjectJs, webInjectDelay, webInjectPoll, webApp, videoScrambleFx, streams, hidden, emulatorSystem, emulatorCore, emulatorRomDir, emulatorRom, emulatorPersistState, channelLogo, infoBannerTitle, infoBannerSubtitle, signOffVideo, offAirVideo
+        case networkName, networkType, channelNumber, squeezeCredits, webUrl, contentDir, guideDescription, webInjectJs, webInjectDelay, webInjectPoll, webApp, streams, hidden, emulatorSystem, emulatorCore, emulatorRomDir, emulatorRom, emulatorPersistState, channelLogo, infoBannerTitle, infoBannerSubtitle, signOffVideo, offAirVideo
     }
 }
 

@@ -47,18 +47,29 @@ _KEYPAD_ROWS = 4
 _PIN_MAX_LEN = 8
 
 
-# On-screen QWERTY keyboard (L3b-2). Ragged grid mirrored in
-# Player.qml's kbGrid — KEEP THE TWO IN SYNC. Each key: (kind, char).
-# kinds: "char" | "bs" | "shift" | "space" | "done" | "cancel".
-_KB_GRID = [
-    [("char", c) for c in "1234567890"],
-    [("char", c) for c in "qwertyuiop"],
-    [("char", c) for c in "asdfghjkl"],
-    [("shift", "")] + [("char", c) for c in "zxcvbnm"] + [("bs", "")],
-    [("cancel", ""), ("char", "."), ("char", ":"), ("char", "/"),
-     ("char", "-"), ("space", ""), ("done", "")],
-]
-_KB_ROW_LENS = [len(r) for r in _KB_GRID]
+# The on-screen keyboard (L3b-2): the Krevon keyboard (2026-12-07), one
+# row of keys, as on every Krevon screen (the Apple TV's
+# KrevonKeyboard.swift, the web screens' static/krevon_keyboard.js, the Mac
+# player's OnScreenKeyboard.swift). Each key: (kind, char); kinds "char" |
+# "shift" | "space" | "bs" | "mode" | "done". Player.qml draws the labels
+# the snapshot gives (kb_keys); Back cancels.
+_KB_LETTERS = [("char", c) for c in "abcdefghijklmnopqrstuvwxyz"]
+# Numbers and the signs a name or a server address needs (. : / -).
+_KB_SIGNS = [("char", c) for c in "1234567890.,'-&:!?/@#+"]
+
+
+def _kb_keys(symbols: bool):
+    """The row: the letters (or 123), ⇧ (letters only), space, ⌫, the
+    switch, Done."""
+    return ((_KB_SIGNS if symbols else _KB_LETTERS + [("shift", "")])
+            + [("space", ""), ("bs", ""), ("mode", ""), ("done", "")])
+
+
+def _kb_label(kind: str, ch: str, shift: bool, symbols: bool) -> str:
+    if kind == "char":
+        return ch.upper() if shift else ch
+    return {"shift": "⇧", "space": "space", "bs": "⌫",
+            "mode": "abc" if symbols else "123", "done": "Done"}.get(kind, "")
 
 
 def _channel_lock_pin() -> str:
@@ -150,7 +161,7 @@ class SettingsState:
         self._keypad_index = 0
         self._pin_buffer = ""
         self._pin_error = False
-        # ----- L3b-2: on-screen QWERTY keyboard --------------------
+        # ----- L3b-2: the on-screen keyboard (the Krevon keyboard) --
         self._kb_active = False
         self._kb_field = ""        # "player_name" | "server"
         self._kb_title = ""
@@ -158,6 +169,7 @@ class SettingsState:
         self._kb_row = 0
         self._kb_col = 0
         self._kb_shift = False
+        self._kb_symbols = False   # the row shows 123
         self._kb_error = ""
         # Something was typed on a real keyboard in this edit: Enter then
         # means Done, not "press the highlighted key" (a remote's OK).
@@ -396,7 +408,7 @@ class SettingsState:
                 self._pin_error = False
                 self._focus_zone = "rail"
 
-    # ----- L3b-2: on-screen QWERTY keyboard ------------------------
+    # ----- L3b-2: the on-screen keyboard (the Krevon keyboard) ------
 
     def start_keyboard(self, field: str, title: str,
                        initial: str) -> None:
@@ -412,7 +424,9 @@ class SettingsState:
             self._kb_buffer = initial or ""
             self._kb_row = 0
             self._kb_col = 0
-            self._kb_shift = False
+            self._kb_symbols = False
+            # A fresh player name starts with a capital (an address never).
+            self._kb_shift = field == "player_name" and not self._kb_buffer
             self._kb_error = ""
             self._kb_typed = False
 
@@ -442,18 +456,28 @@ class SettingsState:
             self._kb_error = ""
 
     def kb_move(self, dcol: int, drow: int) -> None:
+        """◀ ▶ along the one row (▲ ▼ have nowhere to go)."""
+        with self._lock:
+            if not self._kb_active or not dcol:
+                return
+            n = len(_kb_keys(self._kb_symbols))
+            self._kb_col = min(n - 1, max(0, self._kb_col + dcol))
+
+    def kb_set_text(self, text: str) -> None:
+        """The whole of the words, typed elsewhere (the phone remote's
+        box); the keyboard stays up."""
         with self._lock:
             if not self._kb_active:
                 return
-            if drow:
-                self._kb_row = min(len(_KB_ROW_LENS) - 1,
-                                   max(0, self._kb_row + drow))
-                # Clamp the column into the (possibly shorter) new row.
-                self._kb_col = min(self._kb_col,
-                                   _KB_ROW_LENS[self._kb_row] - 1)
-            if dcol:
-                self._kb_col = min(_KB_ROW_LENS[self._kb_row] - 1,
-                                   max(0, self._kb_col + dcol))
+            self._kb_buffer = "".join(ch for ch in (text or "") if ch.isprintable())[:128]
+            self._kb_shift = False
+            self._kb_error = ""
+
+    def kb_done(self) -> None:
+        """Done (the phone's Done): the same check and commit as the key."""
+        with self._lock:
+            if self._kb_active:
+                self._commit_keyboard_locked()
 
     def kb_press(self) -> None:
         """OK on the focused keyboard cell; Done once something was
@@ -464,10 +488,12 @@ class SettingsState:
             if self._kb_typed:
                 self._commit_keyboard_locked()
                 return
-            kind, ch = _KB_GRID[self._kb_row][self._kb_col]
+            keys = _kb_keys(self._kb_symbols)
+            kind, ch = keys[min(self._kb_col, len(keys) - 1)]
             if kind == "char":
                 if len(self._kb_buffer) < 128:
                     self._kb_buffer += ch.upper() if self._kb_shift else ch
+                    self._kb_shift = False          # a capital, once
                     self._kb_error = ""
             elif kind == "bs":
                 self._kb_buffer = self._kb_buffer[:-1]
@@ -477,8 +503,12 @@ class SettingsState:
             elif kind == "space":
                 if len(self._kb_buffer) < 128:
                     self._kb_buffer += " "
-            elif kind == "cancel":
-                self._cancel_keyboard_locked()
+                    self._kb_shift = self._kb_field == "player_name"
+            elif kind == "mode":
+                self._kb_symbols = not self._kb_symbols
+                self._kb_shift = False
+                # Stay on the switch key, now the other one.
+                self._kb_col = next(i for i, k in enumerate(_kb_keys(self._kb_symbols)) if k[0] == "mode")
             elif kind == "done":
                 self._commit_keyboard_locked()
 
@@ -550,6 +580,10 @@ class SettingsState:
                 "kb_row": self._kb_row,
                 "kb_col": self._kb_col,
                 "kb_shift": self._kb_shift,
+                "kb_symbols": self._kb_symbols,
+                "kb_keys": [_kb_label(k, c, self._kb_shift, self._kb_symbols)
+                            for k, c in _kb_keys(self._kb_symbols)],
+                "kb_wide": [k != "char" for k, _ in _kb_keys(self._kb_symbols)],
                 "kb_error": self._kb_error,
                 "kb_commit_tick": self._kb_commit_tick,
                 "kb_commit_field": self._kb_commit_field,

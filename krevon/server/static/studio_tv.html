@@ -36,6 +36,7 @@
 <link rel="stylesheet" href="/static/fonts/inter.css">
 <script>window.krevonAwaitPageReady = true;</script>
 <script defer src="/static/web_channel_loader.js"></script>
+<script src="/static/krevon_keyboard.js"></script>
 <style>
 :root{
   --bg:#0b1220;--panel:#0f1828;--panel2:#1a2238;
@@ -163,19 +164,9 @@ main::-webkit-scrollbar{display:none;width:0;height:0}
 .wtile .ttl{position:relative;padding:1vh 1.1vh 1.1vh;font-weight:700;font-size:1.667vh;
   line-height:1.2;color:#fff;text-shadow:0 .1vh .6vh rgba(0,0,0,.8);
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-/* show/tag SEARCH: mini keyboard rail + live-filtered results */
-.srchwrap{display:flex;gap:2.8vh;align-items:flex-start}
-.srail{flex:0 0 30vh}
-.sq{background:var(--bg);border:0.185vh solid var(--border-strong);
-  border-radius:.9vh;padding:1vh 1.4vh;min-height:4.8vh;font-size:2.4vh;
-  font-weight:700;margin-bottom:1.2vh;word-break:break-all}
-.skb{display:grid;grid-template-columns:repeat(6,1fr);gap:.8vh}
-.skbk{height:4.6vh;display:flex;align-items:center;justify-content:center;
-  background:var(--panel2);border:.278vh solid transparent;border-radius:.9vh;
-  font-size:2vh;color:var(--txt)}
-.skbk.focus{border-color:var(--accent);box-shadow:0 0 0 .463vh var(--ring)}
-.skbk.wide{grid-column:span 3;font-size:1.7vh}
-.scnt{color:var(--dim);font-size:1.7vh;margin-top:1.2vh}
+/* show/tag SEARCH: the Krevon keyboard across the top + live-filtered results */
+.srchwrap{display:flex;flex-direction:column;gap:1vh}
+.scnt{color:var(--dim);font-size:1.7vh;text-align:center}
 .sres{flex:1;min-width:0}
 .sres .wall{grid-template-columns:repeat(5,minmax(0,1fr))}
 .sres .tagsgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -218,25 +209,6 @@ main::-webkit-scrollbar{display:none;width:0;height:0}
 .scard.newcard{background:var(--accent-soft);border-color:var(--border-strong);
   align-items:center;justify-content:center;text-align:center}
 .scard.newcard .nel{font-weight:800;font-size:2.222vh;color:var(--accent-hi)}
-.oskfield{max-width:90vh;margin:0 auto 2.2vh;background:var(--bg);
-  border:0.185vh solid var(--border-strong);border-radius:0.926vh;
-  padding:1.481vh 1.852vh;min-height:6vh;font-size:2.963vh;font-weight:700;
-  word-break:break-all}
-.oskfield .cur{color:var(--accent);animation:oskblink 1s step-end infinite}
-@keyframes oskblink{50%{opacity:0}}
-.osk2{display:flex;flex-direction:column;gap:1vh;align-items:center}
-.osk2row{display:flex;gap:1vh;justify-content:center}
-.osk2row.r-asdf{padding-left:3.5vh}
-.oskkey{width:6.2vh;height:6.2vh;display:flex;align-items:center;justify-content:center;
-  background:var(--panel2);border:0.278vh solid transparent;border-radius:1.111vh;
-  font-size:2.4vh;color:var(--txt)}
-.oskkey.focus{border-color:var(--accent);box-shadow:0 0 0 0.463vh var(--ring)}
-.oskkey.k-wide{width:10.5vh;font-size:1.9vh;font-weight:700}
-.oskkey.k-act{width:14vh;font-size:1.9vh;font-weight:700}
-.oskkey.k-space{width:32vh;font-size:1.8vh}
-.oskkey.go{background:var(--accent);color:var(--accent-fg);font-weight:800}
-.oskkey.go.focus{border-color:var(--accent-hi)}
-.oskkey.on{background:var(--accent);color:var(--accent-fg);font-weight:800}
 .numwrap{display:flex;flex-direction:column;align-items:center;gap:1.6vh;padding-top:3vh}
 .bignum{font-size:11vh;font-weight:800;line-height:1;
   font-family:ui-monospace,Menlo,monospace;color:var(--accent-hi)}
@@ -726,6 +698,7 @@ async function reloadStation() {
         const b = await r.json();
         RULES = b.rules || [];
         PREEMPTS = b.preemptions || [];
+        ST_MODE = b.commercials || 'classic';
         if (b.rebuild_task_running) watchRebuild(b.rebuild_task_running);
     } catch (e) { return false; }
     PROGS = programGroups();
@@ -735,6 +708,7 @@ async function reloadStation() {
     return true;
 }
 let PROGS = [];
+let ST_MODE = 'classic';   // the open station's Commercials setting
 function programGroups() {
     // Shows/tags are the top level; a program's rules ("airings") live
     // inside it (2026-09-26: the top level of the rules is really
@@ -742,9 +716,10 @@ function programGroups() {
     // untouched. Reruns sort right under the run they follow.
     const map = new Map();
     RULES.forEach(r => {
-        const k = (r.source_type === 'tag_pool' ? 'tag:' : 'show:') + r.source_ref;
+        const k = (r.source_type === 'tag_pool' ? 'tag:' : r.source_type === 'folder' ? 'folder:' : 'show:') + r.source_ref;
         let g = map.get(k);
         if (!g) map.set(k, g = {key: k, isTag: r.source_type === 'tag_pool',
+                                isFolder: r.source_type === 'folder',
                                 ref: r.source_ref, rules: []});
         g.rules.push(r);
     });
@@ -763,6 +738,7 @@ function programGroups() {
         // reads like it used to.
         g.title = g.isTag
             ? (g.rules[0].label || (b.show && b.show.show_title) || g.rules[0].show_title || g.ref)
+            : g.isFolder ? (g.rules[0].label || g.rules[0].show_title || 'Folder of shows')
             : ((g.show && g.show.show_title) || g.rules[0].show_title || g.ref);
         g.paused = g.rules.every(r => !r.enabled);
         const seq = g.rules.find(r => r.enabled && !r.rerun_of
@@ -790,6 +766,7 @@ function ruleBits(r) {
         ? `rerun${(r.rerun_count || 1) > 1 ? ' ×' + r.rerun_count : ''} · follows ${(RULES.find(x => x.uuid === r.rerun_of) || {}).label
             || ((ALLSHOWS.find(x => x.derived_tag === r.source_ref) || {}).show_title || r.source_ref)}`
         : isTag ? (show ? 'shuffle' : 'pool shuffle')
+        : r.source_type === 'folder' ? 'folder · ' + (FOLDER_ORD[r.order_mode] || 'shuffle')
         : (r.order_mode === 'sequential' ? 'in order' : 'shuffle');
     const nu = sxe(r.next_up) || (r.next_up ? ('#' + (r.next_up.index + 1) + ' of ' + r.next_up.episode_count) : null);
     let title = r.label || (show ? (show.show_title || label) : label);
@@ -961,19 +938,17 @@ async function openStationSheet() {
         if (!r.ok) { errSheet('Couldn\'t load settings', String(STCONF.detail || '')); return; }
     } catch (e) { return; }
     openSheet({title: ST,
-        meta: `CH ${STCONF.channel_number} · ${STCONF.commercial_free ? 'commercial-free' : 'with commercial breaks'}`,
+        meta: `CH ${STCONF.channel_number} · ${COMMERCIALS_TXT[STCONF.commercials] || COMMERCIALS_TXT.classic}`,
         acts: [{label: 'Rename the station…'},
                {label: 'Change channel number…'},
-               {label: STCONF.commercial_free
-                   ? 'Turn commercial breaks ON'
-                   : 'Go commercial-free'},
+               {label: 'Commercials…'},
                {label: 'Claims & priorities…'},
                {label: 'Cancel'}],
         cb: (i, label) => {
             if (label.startsWith('Rename')) startStRename();
             else if (label.startsWith('Change channel')) startStChannel();
-            else if (label.startsWith('Turn commercial') || label.startsWith('Go commercial'))
-                confirmStCommercials();
+            else if (label.startsWith('Commercials'))
+                chooseStCommercials();
             else if (label.startsWith('Claims')) openClaimsSheet();
         }});
 }
@@ -1010,15 +985,24 @@ async function startStChannel() {
          sub: `Now CH ${STCONF.channel_number} · taken channels are skipped`}]});
     WIZ.data.channel = STCONF.channel_number;
 }
-function confirmStCommercials() {
-    const toFree = !STCONF.commercial_free;
-    openSheet({title: toFree ? 'Go commercial-free?' : 'Bring back commercial breaks?',
-        meta: toFree
-            ? 'The grid and every start time stay exactly the same — the break gaps between shows play the station\'s bumpers instead of ads (BRB card if it runs out). Never dead air. Airs as schedules rebuild.'
-            : 'Ad reels return to the break gaps between shows — the classic feel. Timing is unchanged. Airs as schedules rebuild.',
-        acts: [{label: toFree ? 'Commercial-free' : 'Breaks on'}, {label: 'Cancel'}],
-        cb: i => { if (i === 0) saveStationConf({commercial_free: toFree},
-            toFree ? 'Commercial-free' : 'Commercial breaks are back'); }});
+// The station's Commercials setting (krevon/commercials_mode.py).
+const COMMERCIALS_OPTS = [
+    {value: 'classic', label: 'Classic breaks'},
+    {value: 'on_grid', label: 'No commercials, on the grid'},
+    {value: 'back_to_back', label: 'No commercials, back to back'}];
+const COMMERCIALS_TXT = {classic: 'with commercial breaks',
+    on_grid: 'no commercials, on the grid', back_to_back: 'no commercials, back to back'};
+function chooseStCommercials() {
+    const cur = STCONF.commercials || (STCONF.commercial_free ? 'on_grid' : 'classic');
+    openSheet({title: 'Commercials on ' + ST,
+        meta: 'On the grid: shows keep their :00/:30 starts; the rest of each slot is the Coming Up card and bumpers. Back to back: episodes play one after another with only the Coming Up card between them; shows set "at" a time keep it. Airs as schedules rebuild.',
+        acts: COMMERCIALS_OPTS.map(o => ({label: (o.value === cur ? '✓ ' : '') + o.label}))
+            .concat([{label: 'Cancel'}]),
+        cb: i => {
+            const o = COMMERCIALS_OPTS[i];
+            if (!o || o.value === cur) return;
+            saveStationConf({commercials: o.value}, o.label);
+        }});
 }
 function openClaimsSheet() {
     const lines = PREEMPTS.map(e =>
@@ -1110,6 +1094,8 @@ function openRuleSheet(r, ctx) {
         acts.push({label: r.airs_when_offair
             ? 'Stop airing during off-air hours'
             : 'Air even when the station is off-air…'});
+    if (r.kind !== 'fill' && !r.rerun_of && ST_MODE === 'back_to_back')
+        acts.push({label: r.timing === 'around' ? 'Start exactly on time…' : 'Start around the time…'});
     acts.push({label: r.label ? 'Rename…' : 'Nickname…'});
     acts.push({label: 'Remove from schedule…', danger: true});
     acts.push({label: 'Cancel'});
@@ -1137,6 +1123,7 @@ function openRuleSheet(r, ctx) {
             else if (label.startsWith('Change yearly')) startEditWindow(r);
             else if (label.startsWith('Repeat spacing')) startEditSpacing(r);
             else if (label.startsWith('Air even') || label.startsWith('Stop airing during')) toggleAirsOffair(r);
+            else if (label.startsWith('Start exactly') || label.startsWith('Start around')) toggleTiming(r);
             else if (label.startsWith('Rename') || label.startsWith('Nickname')) startEditLabel(r);
             else if (label.startsWith('Remove')) confirmDelete(r);
         }});
@@ -1215,6 +1202,13 @@ const DUROPTS = [
     {label: '90 minutes', value: 90}, {label: '2 hours', value: 120},
     {label: '3 hours', value: 180}, {label: '4 hours', value: 240},
 ];
+const FOLDER_ORD = {shuffle: 'shuffle', rotate: 'each show in turn',
+                    one_at_a_time: 'one show at a time'};
+const FOLDEROPTS = [
+    {label: 'Rotate — the next episode of each show in turn', value: 'rotate'},
+    {label: 'One show at a time — each in order to its end', value: 'one_at_a_time'},
+    {label: 'Shuffle — any episode of any show', value: 'shuffle'},
+];
 const ORDEROPTS = [
     {label: 'In order — season 1, episode 1 onward', value: 'sequential'},
     {label: 'Shuffle', value: 'shuffle'},
@@ -1243,9 +1237,8 @@ function stepDefault(step) {
 }
 function setStep() {
     const st = WIZ.steps[WIZ.si];
-    if (st.type === 'text') WIZ.osk = {row: 1, col: 0, caps: false, mode: 'abc'};
     if (st.type === 'shows' || st.type === 'tags')
-        WIZ.srch = {q: '', zone: 'res', kr: 0, kc: 0};
+        WIZ.srch = {q: '', zone: 'res'};
     if (st.type === 'date') {
         let d = parseISO(WIZ.data[st.key]) || parseISO(st.def) || new Date();
         d.setHours(0, 0, 0, 0);
@@ -1306,7 +1299,14 @@ function startAddFlow(opts) {
                 WIZ.steps.push(DAYSTEP(),
                     {type: 'time', key: 'start_time', title: 'What time?', def: '20:00'},
                     dur);
-            if (WIZ.data.source.type === 'show')
+            // A back-to-back station's episodes run off the half hour: a
+            // scheduled show starts exactly on time, or at the next break.
+            if (v === 'slot' && ST_MODE === 'back_to_back')
+                WIZ.steps.push(TIMINGSTEP());
+            if (WIZ.data.source.type === 'folder')
+                WIZ.steps.push({type: 'opts', key: 'order', title: 'Play the folder how?', opts: FOLDEROPTS},
+                               ...(WIZ.nudgeLabel ? [NICKSTEP()] : []));
+            else if (WIZ.data.source.type === 'show')
                 WIZ.steps.push({type: 'opts', key: 'order', title: 'Play order', opts: ORDEROPTS,
                     // Anchor is a create-time concept (portal parity):
                     // in-order runs get to pick where the run starts.
@@ -1399,6 +1399,11 @@ function startAddAiring(g, pre) {
         }});
 }
 function srcOfGroup(g) {
+    if (g.isFolder) {
+        let shows = [];
+        try { shows = JSON.parse(g.ref) || []; } catch (e) {}
+        return {type: 'folder', ref: shows, title: g.title, tag: shows[0]};
+    }
     return g.isTag
         ? {type: 'tag_pool', ref: g.ref, title: g.ref, tag: g.ref}
         : {type: 'show', ref: g.ref, title: g.title, tag: g.ref};
@@ -1465,31 +1470,6 @@ function startEditDate(r) {
          title: `New date for ${ruleBits(r).title}`,
          sub: `Now ${fmtDate(r.one_shot_date)}`, def: r.one_shot_date}]});
 }
-// The HOUSE keyboard — same staggered qwerty + Shift toggle as the
-// music channel's oskPrompt, plus a ?123 symbols mode for station
-// names (2026-09-26: station names need special characters).
-// No / or \ — names become conf filenames.
-const _CH = str => str.split('').map(c => ({t: 'ch', c}));
-function oskRows() {
-    const sym = WIZ && WIZ.osk && WIZ.osk.mode === 'sym';
-    if (sym) return [
-        _CH('1234567890'),
-        _CH("!?&'\".,:;-"),
-        _CH('()+=#@_%'),
-        _CH('$*~^|·').concat([{t: 'back', label: '⌫'}]),
-        [{t: 'cancel', label: 'Cancel'}, {t: 'mode', label: 'ABC'},
-         {t: 'space', label: 'space'}, {t: 'done', label: 'Done'}],
-    ];
-    return [
-        _CH('1234567890'),
-        _CH('qwertyuiop'),
-        _CH('asdfghjkl'),
-        [{t: 'shift', label: '⇧ Shift'}].concat(_CH('zxcvbnm'),
-            [{t: 'back', label: '⌫'}]),
-        [{t: 'cancel', label: 'Cancel'}, {t: 'mode', label: '?123'},
-         {t: 'space', label: 'space'}, {t: 'done', label: 'Done'}],
-    ];
-}
 let NSINFO = null;   // {taken, reserved, suggested} for the channel picker
 async function startNewStationFlow() {
     try {
@@ -1502,9 +1482,10 @@ async function startNewStationFlow() {
          sub: 'Arrows + OK type · Shift for capitals'},
         {type: 'number', key: 'channel', title: 'Channel number',
          sub: 'Left/Right nudge · Up/Down jump 10 — taken channels are skipped'},
-        {type: 'opts', key: 'commercial_free', title: 'Commercial breaks?', opts: [
-            {label: 'Break for commercials — the classic feel', value: false},
-            {label: 'Commercial-free', value: true}]},
+        {type: 'opts', key: 'commercials', title: 'Commercials?', opts: [
+            {label: 'Break for commercials — the classic feel', value: 'classic'},
+            {label: 'No commercials, on the grid', value: 'on_grid'},
+            {label: 'No commercials, back to back', value: 'back_to_back'}]},
     ]});
     WIZ.data.name = '';
     WIZ.data.channel = NSINFO.suggested;
@@ -1523,7 +1504,7 @@ async function createStation(d) {
     try {
         const res = await api('/studio/station/create', {method: 'POST',
             body: JSON.stringify({name: d.name, channel: d.channel,
-                                  commercial_free: d.commercial_free})});
+                                  commercials: d.commercials})});
         const b = await res.json().catch(() => ({}));
         if (!res.ok) {
             const det = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail);
@@ -1583,6 +1564,17 @@ function startAddRerun(r, pre) {
         countStep,
     ]});
 }
+function toggleTiming(r) {
+    const around = r.timing !== 'around';
+    openSheet({title: around ? `Start ${ruleBits(r).title} around ${fmtTime(r.start_time)}?`
+                             : `Start ${ruleBits(r).title} exactly at ${fmtTime(r.start_time)}?`,
+        meta: around
+            ? 'It starts at the first break between episodes after that time, so the episode before it plays to its end.'
+            : 'It starts on the minute: the episode before it stops early, and the gap gets bumps and the Station ID.',
+        acts: [{label: around ? 'Start around then' : 'Start exactly on time'}, {label: 'Cancel'}],
+        cb: i => { if (i === 0) updateRule(r.uuid, {timing: around ? 'around' : 'at'},
+            around ? `Around ${fmtTime(r.start_time)}` : `At ${fmtTime(r.start_time)}`); }});
+}
 function toggleAirsOffair(r) {
     const on = !r.airs_when_offair;
     openSheet({title: on ? 'Wake the station for this show?'
@@ -1628,9 +1620,6 @@ function startEditWindow(r) {
         {type: 'date', key: 'active_to', after: 'windowEnd', title: '…window ends',
          def: r.active_to}]});
 }
-const SKBROWS = ['abcdef', 'ghijkl', 'mnopqr', 'stuvwx', 'yz1234', '567890']
-    .map(r => r.split('').map(c => ({t: 'ch', c})))
-    .concat([[{t: 'space', label: 'space'}, {t: 'back', label: '⌫'}]]);
 function srchList(st) {
     const q = (WIZ.srch.q || '').toLowerCase();
     if (st.type === 'tags')
@@ -1651,7 +1640,17 @@ function srchOnStation(x) {
         && PROGS.some(g => !g.isTag && g.ref === x.derived_tag);
 }
 function srchCols(st) { return st.type === 'tags' ? 3 : 5; }
-function srchDoor(st) { return !!(st.tagEntry && !WIZ.srch.q); }
+// The wall's doors before its shows: Tag pools (and, adding a show, a
+// Folder of shows); on a folder's own wall, Done.
+function srchDoors(st) {
+    if (st.multi) return ['done'];
+    if (!(st.tagEntry && !WIZ.srch.q)) return [];
+    return WIZ.flow === 'add' ? ['tags', 'folder'] : ['tags'];
+}
+function srchDoor(st) { return srchDoors(st).length > 0; }
+function folderPicked(x) {
+    return (WIZ.data.folder || []).findIndex(f => f.derived_tag === x.derived_tag);
+}
 function srchResultsHtml(st) {
     const list = srchList(st);
     const sel = WIZ.srch.zone === 'res' ? WIZ.wi : -1;
@@ -1660,31 +1659,31 @@ function srchResultsHtml(st) {
             `<div class="tcell${i === sel ? ' focus' : ''}">${esc(t)}
                 <div class="om">${TAGMETA[t] ? TAGMETA[t] + '-min' : 'pool'}</div></div>`).join('')}</div>`;
     }
-    const door = srchDoor(st)
-        ? `<div class="wtile tagentry${sel === 0 ? ' focus' : ''}">
-             <div class="tel">TAG POOLS<br><span style="font-weight:500;font-size:1.574vh;color:var(--dim)">Sitcom · Drama · genres…</span></div></div>`
-        : '';
-    const off = srchDoor(st) ? 1 : 0;
+    const doorTxt = {
+        tags: 'TAG POOLS<br><span style="font-weight:500;font-size:1.574vh;color:var(--dim)">Sitcom · Drama · genres…</span>',
+        folder: 'FOLDER OF SHOWS<br><span style="font-weight:500;font-size:1.574vh;color:var(--dim)">Several shows, your order</span>',
+        done: `DONE<br><span style="font-weight:500;font-size:1.574vh;color:var(--dim)">${(WIZ.data.folder || []).length} show${(WIZ.data.folder || []).length === 1 ? '' : 's'} picked</span>`,
+    };
+    const doors = srchDoors(st);
+    const door = doors.map((d, i) => `<div class="wtile tagentry${sel === i ? ' focus' : ''}">
+             <div class="tel">${doorTxt[d]}</div></div>`).join('');
+    const off = doors.length;
     return `<div class="wall">${door}${list.map((x, i) => {
         const img = posterUrl(x);
         const bg = img ? `background-image:url('${img.replace(/'/g, '%27')}')` : '';
+        const fi = st.multi ? folderPicked(x) : -1;
         return `<div class="wtile${i + off === sel ? ' focus' : ''}" style="${bg}">
-            <div class="shade"></div>${srchOnStation(x) ? '<div class="onst">ON THIS STATION</div>' : ''}<div class="ttl">${esc(x.show_title || x.derived_tag)}</div></div>`;
+            <div class="shade"></div>${fi >= 0 ? `<div class="onst">✓ ${fi + 1} IN THE FOLDER</div>`
+                : srchOnStation(x) ? '<div class="onst">ON THIS STATION</div>' : ''}<div class="ttl">${esc(x.show_title || x.derived_tag)}</div></div>`;
     }).join('')}</div>`;
 }
 function srchRerender(st) {
-    const q = $('sq'), r = $('sres'), c = $('scnt');
-    if (q) q.innerHTML = `${esc(WIZ.srch.q)}<span class="cur">▏</span>`;
+    const r = $('sres'), c = $('scnt');
     if (r) r.innerHTML = srchResultsHtml(st);
     if (c) c.textContent = `${srchList(st).length} match${srchList(st).length === 1 ? '' : 'es'}`;
 }
 function srchRefocus(st) {
-    document.querySelectorAll('.skbk').forEach((el, i) => {
-        const flat = [];
-        SKBROWS.forEach((row, ri) => row.forEach((k, ci) => flat.push([ri, ci])));
-        el.classList.toggle('focus', WIZ.srch.zone === 'kb'
-            && flat[i] && flat[i][0] === WIZ.srch.kr && flat[i][1] === WIZ.srch.kc);
-    });
+    if (SKB) SKB.active(WIZ.srch.zone === 'kb');
     const items = document.querySelectorAll('.sres .wtile, .sres .tcell');
     items.forEach((el, i) => el.classList.toggle('focus',
         WIZ.srch.zone === 'res' && i === WIZ.wi));
@@ -1696,12 +1695,9 @@ function paintWiz() {
     let body = '';
     if (st.type === 'shows' || st.type === 'tags') {
         body = `<div class="srchwrap">
-            <div class="srail">
-                <div class="sq" id="sq">${esc(WIZ.srch.q)}<span class="cur">▏</span></div>
-                <div class="skb">${SKBROWS.map(row => row.map(k =>
-                    `<div class="skbk${k.t !== 'ch' ? ' wide' : ''}">${k.t === 'ch' ? k.c : k.label}</div>`).join('')).join('')}</div>
-                <div class="scnt" id="scnt">${srchList(st).length} matches</div>
-            </div>
+            <div id="wizKField"></div>
+            <div id="wizKRow"></div>
+            <div class="scnt" id="scnt">${srchList(st).length} matches</div>
             <div class="sres" id="sres">${srchResultsHtml(st)}</div>
         </div>`;
     } else if (st.type === 'date') {
@@ -1715,21 +1711,7 @@ function paintWiz() {
                 `<div class="wf calcell${i === WIZ.wi ? ' focus' : ''}">${i + 1}</div>`).join('')
             + `</div></div>`;
     } else if (st.type === 'text') {
-        const txt = WIZ.data[st.key] || '';
-        const o = WIZ.osk;
-        body = `<div class="oskfield">${esc(txt)}<span class="cur">▏</span></div>
-            <div class="osk2">${oskRows().map((row, ri) =>
-                `<div class="osk2row${ri === 2 ? ' r-asdf' : ''}">${row.map((key, ci) => {
-                    const lbl = key.t === 'ch'
-                        ? (o.caps && key.c >= 'a' && key.c <= 'z' ? key.c.toUpperCase() : key.c)
-                        : key.label;
-                    const cls = key.t === 'shift' ? ' k-wide' + (o.caps ? ' on' : '')
-                        : key.t === 'back' ? ' k-wide'
-                        : key.t === 'space' ? ' k-space'
-                        : key.t === 'mode' ? ' k-wide'
-                        : (key.t === 'cancel' || key.t === 'done') ? ' k-act' : '';
-                    return `<div class="oskkey${key.t === 'done' ? ' go' : ''}${cls}${ri === o.row && ci === o.col ? ' focus' : ''}">${esc(lbl)}</div>`;
-                }).join('')}</div>`).join('')}</div>`;
+        body = `<div id="wizKField"></div><div id="wizKRow"></div>`;
     } else if (st.type === 'number') {
         body = `<div class="numwrap">
             <div class="sch" style="font-size:2.037vh">CHANNEL</div>
@@ -1820,64 +1802,55 @@ function wizBack() {
         SCREEN = 'station'; paint();
     }
 }
-function oskRefresh(key) {
-    const f = document.querySelector('.oskfield');
-    if (f) f.innerHTML = `${esc(WIZ.data[key] || '')}<span class="cur">▏</span>`;
-}
-function oskRefocus() {
-    document.querySelectorAll('.osk2 .oskkey.focus').forEach(e => e.classList.remove('focus'));
-    const rows = document.querySelectorAll('.osk2row');
-    const el = rows[WIZ.osk.row] && rows[WIZ.osk.row].children[WIZ.osk.col];
-    if (el) el.classList.add('focus');
-}
-function oskApplyCaps() {
-    const rows = document.querySelectorAll('.osk2row');
-    oskRows().forEach((row, ri) => row.forEach((key, ci) => {
-        const el = rows[ri] && rows[ri].children[ci];
-        if (!el) return;
-        if (key.t === 'ch' && key.c >= 'a' && key.c <= 'z')
-            el.textContent = WIZ.osk.caps ? key.c.toUpperCase() : key.c;
-        if (key.t === 'shift') el.classList.toggle('on', WIZ.osk.caps);
-    }));
+// The Krevon keyboard (krevon_keyboard.js) on a name step or the show
+// wall's search: made for the step on screen, put back on the redrawn
+// elements after every paint, closed when the step goes (so the phone's
+// typing box goes with it).
+let SKB = null, SKB_FOR = null;
+function syncKb() {
+    const st = WIZ && !SHEET ? WIZ.steps[WIZ.si] : null;
+    const want = st && ['text', 'shows', 'tags'].includes(st.type)
+        ? `${WIZ.flow}|${WIZ.si}|${st.type}|${st.key || ''}` : null;
+    if (SKB && SKB_FOR !== want) { SKB.close(); SKB = null; SKB_FOR = null; }
+    if (!want) return;
+    const field = $('wizKField'), row = $('wizKRow');
+    if (!field || !row) return;
+    if (SKB) {
+        SKB.mount(field, row);
+    } else if (st.type === 'text') {
+        SKB = window.KrevonKeyboard.create({
+            field, row, kind: 'name', prompt: st.title || '', text: WIZ.data[st.key] || '',
+            onText: t => { WIZ.data[st.key] = t.slice(0, 40); },
+            onDone: t => {
+                const v = t.trim();
+                if (!v && !st.allowEmpty) { toast('Give it a name'); return; }
+                WIZ.data[st.key] = v; wizAdvance();
+            },
+        });
+        SKB_FOR = want;
+    } else {
+        SKB = window.KrevonKeyboard.create({
+            field, row, kind: 'search', prompt: st.type === 'tags' ? 'Tag pool' : 'Show title',
+            text: WIZ.srch.q,
+            onText: q => { WIZ.srch.q = q.slice(0, 30); WIZ.wi = 0; srchRerender(st); srchRefocus(st); },
+        });
+        SKB_FOR = want;
+    }
+    if (st.type !== 'text') SKB.active(WIZ.srch.zone === 'kb');
 }
 function wizKey(k) {
     const st = WIZ.steps[WIZ.si];
     if (st.type === 'text') {
-        // Backspace edits while there's text; only an empty field
-        // (or Escape) steps back — the remote's Back key stays safe
-        // while typing.
-        const txt = WIZ.data[st.key] || '';
-        if (k === 'Backspace' && txt) { WIZ.data[st.key] = txt.slice(0, -1); oskRefresh(st.key); return; }
-        if (k === 'Escape' || k === 'Backspace') { wizBack(); return; }
-        if (/^[0-9]$/.test(k)) {
-            if (txt.length < 40) { WIZ.data[st.key] = txt + k; oskRefresh(st.key); }
-            return;
-        }
-        const o = WIZ.osk;
-        const R = oskRows();
-        if (k === 'ArrowRight') o.col = Math.min(R[o.row].length - 1, o.col + 1);
-        else if (k === 'ArrowLeft') o.col = Math.max(0, o.col - 1);
-        else if (k === 'ArrowDown') { o.row = Math.min(R.length - 1, o.row + 1); o.col = Math.min(o.col, R[o.row].length - 1); }
-        else if (k === 'ArrowUp') { o.row = Math.max(0, o.row - 1); o.col = Math.min(o.col, R[o.row].length - 1); }
-        else if (k === 'Enter') {
-            const key = R[o.row][o.col];
-            if (key.t === 'ch') {
-                if (txt.length < 40) {
-                    const c = (o.caps && key.c >= 'a' && key.c <= 'z') ? key.c.toUpperCase() : key.c;
-                    WIZ.data[st.key] = txt + c; oskRefresh(st.key);
-                }
-                return;
-            }
-            if (key.t === 'shift') { o.caps = !o.caps; oskApplyCaps(); return; }
-            if (key.t === 'mode') { o.mode = o.mode === 'sym' ? 'abc' : 'sym'; o.caps = false; o.col = Math.min(o.col, oskRows()[o.row].length - 1); paint(); return; }
-            if (key.t === 'back') { WIZ.data[st.key] = txt.slice(0, -1); oskRefresh(st.key); return; }
-            if (key.t === 'space') { if (txt && txt.length < 40) { WIZ.data[st.key] = txt + ' '; oskRefresh(st.key); } return; }
-            if (key.t === 'cancel') { wizBack(); return; }
-            const v = txt.trim();
-            if (!v && !st.allowEmpty) { toast('Give it a name'); return; }
-            WIZ.data[st.key] = v; wizAdvance(); return;
-        }
-        oskRefocus(); return;
+        // Backspace edits while there's text; only an empty field (or
+        // Escape) steps back, so the remote's Back stays safe while typing.
+        if (k === 'Escape' || (k === 'Backspace' && !(WIZ.data[st.key] || ''))) { wizBack(); return; }
+        if (SKB) SKB.key({key: k});
+        return;
+    }
+    // The show wall's search: Backspace deletes while there are words.
+    if ((st.type === 'shows' || st.type === 'tags') && k === 'Backspace' && WIZ.srch.q) {
+        if (SKB) SKB.key({key: k});
+        return;
     }
     if (k === 'Escape' || k === 'Backspace') { wizBack(); return; }
     if (st.type === 'number') {
@@ -1903,47 +1876,57 @@ function wizKey(k) {
     if (st.type === 'shows' || st.type === 'tags') {
         const S = WIZ.srch;
         const list = srchList(st);
-        const off = srchDoor(st) ? 1 : 0;
+        const off = srchDoors(st).length;
         const n = list.length + off;
         const cols = srchCols(st);
-        const type = ch => {
-            if (S.q.length < 30) { S.q += ch; WIZ.wi = 0; srchRerender(st); srchRefocus(st); }
-        };
-        if (/^[0-9]$/.test(k)) { type(k); return; }
-        if (k === 'Backspace' && S.q) { S.q = S.q.slice(0, -1); WIZ.wi = 0; srchRerender(st); srchRefocus(st); return; }
+        // Typing (a keyboard, the U2's digits) goes to the words wherever
+        // the highlight is.
+        if (k.length === 1) { if (SKB) SKB.key({key: k}); return; }
         if (S.zone === 'kb') {
-            const kn = SKBROWS[S.kr].length;
-            if (k === 'ArrowRight') {
-                if (S.kc < kn - 1) S.kc++;
-                else if (n) { S.zone = 'res'; WIZ.wi = Math.min(WIZ.wi, n - 1); }
-            }
-            else if (k === 'ArrowLeft' && S.kc > 0) S.kc--;
-            else if (k === 'ArrowDown') { S.kr = Math.min(SKBROWS.length - 1, S.kr + 1); S.kc = Math.min(S.kc, SKBROWS[S.kr].length - 1); }
-            else if (k === 'ArrowUp') { S.kr = Math.max(0, S.kr - 1); S.kc = Math.min(S.kc, SKBROWS[S.kr].length - 1); }
-            else if (k === 'Enter') {
-                const key = SKBROWS[S.kr][S.kc];
-                if (key.t === 'ch') { type(key.c); return; }
-                if (key.t === 'space') { if (S.q) type(' '); return; }
-                S.q = S.q.slice(0, -1); WIZ.wi = 0; srchRerender(st); srchRefocus(st); return;
-            }
+            if (k === 'ArrowDown') { if (n) { S.zone = 'res'; WIZ.wi = Math.min(WIZ.wi, n - 1); } }
+            else if (k !== 'ArrowUp' && SKB) SKB.key({key: k});
             srchRefocus(st); return;
         }
+        if (k === 'ArrowUp' && WIZ.wi - cols < 0) { S.zone = 'kb'; srchRefocus(st); return; }
         if (k === 'ArrowRight' && WIZ.wi < n - 1) WIZ.wi++;
-        else if (k === 'ArrowLeft') {
-            if (WIZ.wi % cols === 0 || !n) { S.zone = 'kb'; }
-            else WIZ.wi--;
-        }
+        else if (k === 'ArrowLeft' && WIZ.wi % cols > 0) WIZ.wi--;
         else if (k === 'ArrowDown' && WIZ.wi + cols < n) WIZ.wi += cols;
         else if (k === 'ArrowUp' && WIZ.wi - cols >= 0) WIZ.wi -= cols;
         else if (k === 'Enter') {
-            if (st.type === 'shows' && srchDoor(st) && WIZ.wi === 0) {
+            const door = st.type === 'shows' ? srchDoors(st)[WIZ.wi] : null;
+            if (door === 'tags') {
                 WIZ._showsStep = st;
                 WIZ.steps.splice(WIZ.si, 1, {type: 'tags', title: 'Tag pools',
                     sub: `Pick a pool for ${ST}`});
                 setStep(); paint(); return;
             }
+            if (door === 'folder') {
+                // A folder of shows (2026-12-07): a wall where OK adds or
+                // takes out a show, Done when the folder is ready.
+                WIZ._showsStep = st;
+                WIZ.data.folder = [];
+                WIZ.steps.splice(WIZ.si, 1, {type: 'shows', multi: true,
+                    title: 'Folder of shows — pick the shows',
+                    sub: 'OK adds a show or takes it out · their order is the order you pick'});
+                setStep(); paint(); return;
+            }
+            if (door === 'done') {
+                const f = WIZ.data.folder || [];
+                if (!f.length) { toast('Pick at least one show'); return; }
+                WIZ.data.source = {type: 'folder', ref: f.map(x => x.derived_tag),
+                    title: f.length === 1 ? (f[0].show_title || f[0].derived_tag)
+                        : `${f[0].show_title || f[0].derived_tag} + ${f.length - 1} more`,
+                    tag: f[0].derived_tag};
+                wizAdvance(); return;
+            }
             const pick = list[WIZ.wi - off];
             if (!pick) return;
+            if (st.multi) {
+                const f = WIZ.data.folder || (WIZ.data.folder = []);
+                const at = folderPicked(pick);
+                if (at >= 0) f.splice(at, 1); else f.push(pick);
+                srchRerender(st); srchRefocus(st); return;
+            }
             WIZ.data.source = st.type === 'tags'
                 ? {type: 'tag_pool', ref: pick, title: pick, tag: pick}
                 : {type: 'show', ref: pick.derived_tag,
@@ -2071,7 +2054,8 @@ function wizFinish() {
                 ? d.days.map(x => `${CAP(x.slice(0, 3))} ${fmtTime(dts[x])}`).join(' · ')
                 : fmtTime(d.start_time));
         const ord = (d.source.type === 'show'
-            ? (d.order === 'sequential' ? 'in order' : 'shuffle') : 'pool shuffle')
+            ? (d.order === 'sequential' ? 'in order' : 'shuffle')
+            : d.source.type === 'folder' ? (FOLDER_ORD[d.order] || 'shuffle') : 'pool shuffle')
             + (d.anchor === 'from_start' ? ' from ep 1' : '');
         if (pre && pre.carve) d._carve = pre;
         // Replace-just-this-slot: picking Replace WAS the who-wins
@@ -2200,12 +2184,18 @@ function wizFinish() {
     } else if (flow === 'new-station') {
         SCREEN = 'home'; paint();
         openSheet({title: `Launch ${d.name}?`,
-            meta: `CH ${d.channel} · ${d.commercial_free ? 'commercial-free' : 'with commercial breaks'} · starts empty — add shows next`,
+            meta: `CH ${d.channel} · ${COMMERCIALS_TXT[d.commercials] || COMMERCIALS_TXT.classic} · starts empty — add shows next`,
             acts: [{label: 'Create the station'}, {label: 'Cancel'}],
             cb: i => { if (i === 0) createStation(d); }});
     } else if (flow === 'hours') {
         finishHoursFlow(d, editRow);
     }
+}
+function TIMINGSTEP() {
+    return {type: 'opts', key: 'timing', title: 'Start exactly on time?',
+        sub: 'Episodes here run back to back, off the half hour',
+        opts: [{label: 'Exactly on time — the episode before stops early', value: 'at'},
+               {label: 'Around then — at the next break between episodes', value: 'around'}]};
 }
 function buildRulePayload(d) {
     const payload = {station_name: ST, source_type: d.source.type,
@@ -2216,6 +2206,7 @@ function buildRulePayload(d) {
     if (d._replace)
         payload.preemptions = [{other_uuid: d._replace.uuid, take: true}];
     if (d.anchor === 'from_start') payload.anchor = 'from_start';
+    if (d.kind === 'slot' && d.timing) payload.timing = d.timing;
     if (d.label) payload.label = d.label;
     if (d.day_times) payload.day_times = d.day_times;
     if (d.one_shot_date) payload.one_shot_date = d.one_shot_date;
@@ -2820,11 +2811,13 @@ function paint() {
     else if (SCREEN === 'hours') paintHours();
     else paintStation();
     paintSheet();
+    syncKb();
     if (window.krevonPageReady) window.krevonPageReady();
 }
 document.addEventListener('keydown', e => {
     const k = e.key;
-    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','Backspace'].includes(k) || /^[0-9]$/.test(k)) e.preventDefault();
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter','Escape','Backspace'].includes(k) || /^[0-9]$/.test(k)
+        || (SKB && k.length === 1)) e.preventDefault();
     if (SHEET) sheetKey(k);
     else if (WIZ) wizKey(k);
     else if (SCREEN === 'pin') pinKey(k);

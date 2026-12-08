@@ -2951,7 +2951,6 @@
             if (slot.marathon.chance !== undefined) document.getElementById('cell-marathon-chance').value = String(slot.marathon.chance);
             if (slot.marathon.count  !== undefined) document.getElementById('cell-marathon-count').value  = String(slot.marathon.count);
         }
-        if (slot.video_scramble_fx !== undefined) document.getElementById('cell-scramble').value = String(slot.video_scramble_fx);
     }
 
     function clearModalInputs() {
@@ -2960,7 +2959,7 @@
             'cell-sequence-start','cell-sequence-end',
             'cell-start-bump','cell-end-bump','cell-bump-dir','cell-commercial-dir',
             'cell-break-strategy',
-            'cell-marathon-chance','cell-marathon-count','cell-scramble'
+            'cell-marathon-chance','cell-marathon-count'
         ];
         for (const id of ids) {
             const el = document.getElementById(id);
@@ -3196,9 +3195,6 @@
                 if (Object.keys(m).length) head.marathon = m;
             }
 
-            const scramble = (document.getElementById('cell-scramble').value || '').trim();
-            if (scramble === 'false') head.video_scramble_fx = false;
-            else if (scramble) head.video_scramble_fx = scramble;
 
             for (const c of pendingEditCells) {
                 if (!conf[c.day]) conf[c.day] = {};

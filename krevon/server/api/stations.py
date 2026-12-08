@@ -930,4 +930,12 @@ def _delete_station_locked(network_name: str):
     if not deleted:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                             detail=message)
+    # Its rendered Coming Up cards go with it (they would otherwise sit
+    # there until the agent's reaper aged them out). Never fails the delete.
+    try:
+        from krevon import coming_up_bumper
+        coming_up_bumper.purge_station_bumpers(network_name, remove_dir=True)
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).info(
+            "Coming Up cards of deleted station %s not removed: %s", network_name, e)
     return {"success": True, "message": message, "network_name": network_name}

@@ -212,6 +212,7 @@
     fi = 0; collectFocus();
   }
   function closeModal() {
+    if (osk) { osk.close(); osk = null; }
     document.getElementById("modal").classList.remove("on");
     var sh = document.getElementById("modal-sheet");
     sh.innerHTML = "";
@@ -226,76 +227,36 @@
     document.getElementById("stage").appendChild(t);
     setTimeout(function () { t.remove(); }, 2200);
   }
-  // d-pad on-screen keyboard. cb(text) on Done; Back/Cancel aborts.
-  function oskPrompt(title, initial, cb) {
-    var buf = initial || "";
+  // The Krevon keyboard (one row of keys, as on every TV). cb(text) on
+  // Done; Back cancels. Search has Done too (its results are a page), so
+  // the phone's typing box offers Done there as well.
+  var osk = null;
+  function oskPrompt(title, initial, cb, search) {
     openModal(function (sheet) {
       sheet.classList.add("osk-sheet");
       sheet.appendChild(el("h2", null, title));
-      var field = el("div", "osk-field", buf || " ");
+      var field = el("div", null, "");
+      var row = el("div", null, "");
       sheet.appendChild(field);
-      // Physical-keyboard layout: uniform keys, staggered rows, a
-      // wide spacebar + Shift/⌫. d-pad nav is geometric (see move())
-      // so up/down lands on the key visually above/below regardless
-      // of how many keys a row has.
-      var grid = el("div", "osk");
-      var caps = false;
-      var letterKeys = [];
-      function refresh() { field.textContent = buf || " "; }
-      function applyCaps() {
-        letterKeys.forEach(function (o) {
-          o.el.textContent = caps ? o.k.toUpperCase() : o.k;
-        });
-      }
-      function addKey(rowEl, label, r, cls, action) {
-        var kb = el("div", "osk-key f" + (cls ? " " + cls : ""), label);
-        kb.dataset.r = r; kb.dataset.c = rowEl.children.length;
-        kb._action = action;
-        rowEl.appendChild(kb);
-        return kb;
-      }
-      function letterRow(rowStr, r, rowCls) {
-        var rowEl = el("div", "osk-row" + (rowCls ? " " + rowCls : ""));
-        rowStr.split("").forEach(function (k) {
-          var kb = addKey(rowEl, k, r, null, function () {
-            buf += caps && k >= "a" && k <= "z" ? k.toUpperCase() : k;
-            refresh();
-          });
-          if (k >= "a" && k <= "z") letterKeys.push({ el: kb, k: k });
-        });
-        grid.appendChild(rowEl);
-      }
-      letterRow("1234567890", 0);
-      letterRow("qwertyuiop", 1);
-      letterRow("asdfghjkl", 2, "r-asdf");
-      var r3 = el("div", "osk-row");
-      var sh = addKey(r3, "⇧ Shift", 3, "k-shift shiftkey", function () {
-        caps = !caps; sh.classList.toggle("on", caps); applyCaps();
+      sheet.appendChild(row);
+      osk = window.KrevonKeyboard.create({
+        field: field, row: row, kind: "name", capitals: !search, prompt: title,
+        text: initial || "",
+        onDone: function (text) {
+          var v = text.trim();
+          if (v) { closeModal(); cb(v); }
+        }
       });
-      "zxcvbnm".split("").forEach(function (k) {
-        var kb = addKey(r3, k, 3, null, function () {
-          buf += caps ? k.toUpperCase() : k; refresh();
-        });
-        letterKeys.push({ el: kb, k: k });
-      });
-      addKey(r3, "⌫", 3, "k-back", function () {
-        buf = buf.slice(0, -1); refresh();
-      });
-      grid.appendChild(r3);
-      var r4 = el("div", "osk-row");
-      addKey(r4, "Cancel", 4, "k-act", function () { closeModal(); });
-      addKey(r4, "space", 4, "k-space", function () {
-        buf += " "; refresh();
-      });
-      addKey(r4, "Done", 4, "k-act go", function () {
-        var v = buf.trim();
-        if (v) { closeModal(); cb(v); }
-      });
-      grid.appendChild(r4);
-      sheet.appendChild(grid);
     });
   }
   document.addEventListener("keydown", function (ev) {
+    if (osk) {
+      // The keyboard's: ◀ ▶ OK, typing, Backspace; Back cancels.
+      if (ev.key === "Escape") closeModal();
+      else osk.key(ev);
+      ev.preventDefault();
+      return;
+    }
     switch (ev.key) {
       case "ArrowUp": move(0, -1); ev.preventDefault(); break;
       case "ArrowDown": move(0, 1); ev.preventDefault(); break;
@@ -440,11 +401,11 @@
 
   // ---- SEARCH ---------------------------------------------------------
   function openSearch() {
-    oskPrompt("Search music", "", function (q) { runSearch(q); });
+    oskPrompt("Search music", "", function (q) { runSearch(q); }, true);
   }
   function searchTrackObj(t) {
     return {
-      path: t.realpath, title: t.track_title || "Untitled",
+      path: t.path || t.realpath, title: t.track_title || "Untitled",
       artist: t.artist, album: t.album, art: t.album_art_url,
       entry_id: t.id != null ? t.id : t.entry_id,
       track_number: t.track_number, duration: t.duration
@@ -634,7 +595,7 @@
     showScreen("s-detail");
     var tracks = (d.tracks || []).map(function (t) {
       return {
-        path: t.realpath, title: t.track_title || "Untitled",
+        path: t.path || t.realpath, title: t.track_title || "Untitled",
         artist: t.artist, album: t.album, art: t.art,
         entry_id: t.entry_id, duration: t.duration,
         position: t.position
@@ -862,7 +823,7 @@
 
   function trackObj(t, artist, album, art) {
     return {
-      path: t.realpath, title: t.track_title || t.title || "Untitled",
+      path: t.path || t.realpath, title: t.track_title || t.title || "Untitled",
       artist: artist, album: album, art: art,
       entry_id: t.id != null ? t.id : t.entry_id,
       track_number: t.track_number, duration: t.duration

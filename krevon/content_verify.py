@@ -36,6 +36,7 @@ import time
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
+from krevon.text_repair import repair
 
 _log = logging.getLogger("Krevon.content_verify")
 
@@ -137,7 +138,7 @@ def _season_episodes(conn, tmdb_show_id: int,
             "still_path": e.get("still_path") or "",
             "characters": [g.get("character") or ""
                            for g in (e.get("guest_stars") or [])],
-        } for e in (resp.json() or {}).get("episodes") or []]
+        } for e in (repair(resp.json()) or {}).get("episodes") or []]
         from krevon.episode_title_match import normalize
         alt = _tvmaze_summaries(helper, int(tmdb_show_id))
         for e in eps:
@@ -173,12 +174,12 @@ def _tvmaze_summaries(helper, tmdb_show_id: int) -> Dict[Tuple[int, str], str]:
             r = helper.session.get("https://api.tvmaze.com/lookup/shows",
                                    params={"thetvdb": tvdb}, timeout=10)
             if r.status_code == 200:
-                sid = (r.json() or {}).get("id")
+                sid = (repair(r.json()) or {}).get("id")
                 r2 = helper.session.get(
                     f"https://api.tvmaze.com/shows/{sid}/episodes",
                     timeout=15)
                 if r2.status_code == 200:
-                    for ep in r2.json() or []:
+                    for ep in repair(r2.json()) or []:
                         summ = re.sub(r"<[^>]+>", " ", ep.get("summary") or "")
                         if ep.get("season") is not None and ep.get("name") \
                                 and summ.strip():

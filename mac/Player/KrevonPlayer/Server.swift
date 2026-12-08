@@ -189,6 +189,13 @@ actor PlayerServer {
     /// moment a connection succeeds; false if the timeout elapses.
     /// Uses Network framework rather than POSIX sockets so we don't
     /// need to manually busy-loop or pull in a Vapor utility.
+    /// A JSON body from a dictionary (the typing routes).
+    private static func jsonResponse(_ object: [String: Any]) -> Response {
+        let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
+        return Response(status: .ok, headers: HTTPHeaders([("Content-Type", "application/json")]),
+                        body: .init(data: data))
+    }
+
     private static func probePortReady(port: Int, timeoutSeconds: Double) async -> Bool {
         guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             return false
@@ -657,7 +664,34 @@ actor PlayerServer {
         // content_type=ppv so the iOS Remote enables its transport
         // controls (-30s / ⏯ / +30s) which it gates on that string.
         app.get("player", "status") { _ async -> PlayerStatusReport in
-            await PlayerStatusReport.current()
+            var report = await PlayerStatusReport.current()
+            report.typing = TypingRelay.shared.state()
+            return report
+        }
+
+        // Typing from the phone (2026-12-07; docs/remote.md): the web
+        // screen's Krevon keyboard reports itself and polls for the
+        // phone's words; the phone remote's typing box sends them.
+        app.post("player", "typing") { req -> Response in
+            let body = req.body.string.flatMap { str in
+                (try? JSONSerialization.jsonObject(with: Data(str.utf8))) as? [String: Any]
+            }
+            TypingRelay.shared.set(body)
+            return Self.jsonResponse(["ok": true])
+        }
+        app.get("player", "typing", "inbox") { req -> Response in
+            Self.jsonResponse(TypingRelay.shared.inbox(after: req.query[Int.self, at: "after"]))
+        }
+        app.post("player", "text") { req -> Response in
+            guard let str = req.body.string,
+                  let body = (try? JSONSerialization.jsonObject(with: Data(str.utf8))) as? [String: Any],
+                  let text = body["text"] as? String else {
+                throw Abort(.badRequest, reason: "send {\"text\": …}")
+            }
+            guard TypingRelay.shared.send(text, done: body["done"] as? Bool ?? false) else {
+                throw Abort(.conflict, reason: "nothing to type into")
+            }
+            return Self.jsonResponse(["ok": true])
         }
 
         // GET /player/channels/{channel} — tune to a channel via the

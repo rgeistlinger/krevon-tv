@@ -164,7 +164,8 @@ Without a TMDB key, titles come from file names and there is no artwork. See
    - **Channel number**: must be unique. Some numbers are reserved. See
      [Built-in channels](#built-in-channels).
    - Under **Scheduling**: the break length in seconds (120 in the template),
-     where breaks go, and whether the channel is commercial-free.
+     where breaks go, and the **Commercials** setting (see
+     [Stations without commercials](#stations-without-commercials)).
    - Leave the rest at the defaults for now.
 5. Click **Save**.
 
@@ -182,10 +183,14 @@ days, at this time, in this order.
 1. Open **Schedule** in the sidebar. The first tab is **Lineup**.
 2. Pick your station in the **Station** box.
 3. Click **＋ Program a show**.
-4. Choose what airs: a **TV show** from your library, or a **Tag pool** (any
-   tag, for mixed content).
+4. Choose what airs: a **TV show** from your library, a **Tag pool** (any
+   tag, for mixed content), or a **Folder of shows** (several shows you pick;
+   click a show to add it or take it out).
 5. Choose when: the days, the start time and the slot length.
-6. Choose the order: **In order** or **Shuffle**.
+6. Choose the order: **In order** or **Shuffle** for a show. For a folder:
+   **Rotate** (the next episode of each show in turn, each show keeping its
+   place), **One show at a time** (each show in order to its last episode,
+   then the next) or **Shuffle** (any episode of any show).
 7. Click **Add to lineup**. Repeat for more shows.
 8. Click **Rebuild schedule**.
 
@@ -277,6 +282,34 @@ you can:
 Content note: importing downloads third-party material. You are responsible
 for having the right to download and use it, and for following the source
 site's terms.
+
+### Stations without commercials
+
+The station form's **Commercials** setting (also in Studio, under the
+station's settings) has three choices:
+
+- **Classic breaks** (the default): ad breaks, shows on the half hour.
+- **No commercials, on the grid**: shows still start on :00 and :30, and each
+  episode plays straight through. The time left in the slot is a few bumps
+  (up to the station's break length), then the Station ID, then the Coming
+  Up card just before the next show.
+- **No commercials, back to back**: episodes of a **Fill a stretch of the
+  day** rule play one after another, off the half hour, with only the Coming
+  Up card between them (6:00, 6:23, 6:47 …). An episode that can't finish
+  before the next fixed show doesn't start; that time gets bumps, the Station
+  ID and the Coming Up card. Every day starts fresh at midnight.
+
+On a back-to-back station, a scheduled show (an appointment slot) can start:
+
+- **At the time**: exactly on time. The episodes before it stop early.
+- **Around the time**: at the first break between episodes after that time
+  (say 8:03), so the episode before it plays to its end. The run carries on
+  after it.
+
+The Guide shows several episodes of one show in a row as one cell, and a show
+that doesn't start on the half hour with its start time ("7:23 Columbo").
+**Just this once** in Studio swaps one episode of a run; the rest of the day
+follows on after it.
 
 **Bumps.** Put bump clips in a subfolder of your bumps root. On standard
 stations, breaks are filled with commercials and bumps. A commercial-free

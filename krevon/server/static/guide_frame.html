@@ -301,6 +301,26 @@
         return cell;
     }
 
+    // A back-to-back station (2026-12-07) plays several episodes of one
+    // show in a row: one cell with the show's name, from the first
+    // episode's start to the last one's end.
+    function mergeShowRuns(blocks) {
+        const first = b => (Array.isArray(b.content) ? b.content[0] : b.content) || {};
+        const out = [];
+        for (const b of blocks) {
+            const prev = out[out.length - 1];
+            const show = (first(b).show_title || '').trim();
+            if (prev && show && (first(prev).show_title || '').trim() === show
+                    && prev.end_time === b.start_time) {
+                const c = Object.assign({}, first(prev), {episode_title: null, title: show});
+                out[out.length - 1] = Object.assign({}, prev, {end_time: b.end_time, content: c});
+                continue;
+            }
+            out.push(b);
+        }
+        return out;
+    }
+
     async function drawLanes(token) {
         const outdated = () => token !== view.renderToken;
         const lanes = $('gf-lanes');
@@ -328,7 +348,8 @@
             try {
                 const blocks = await window.krevonCommon.fetchSchedule(st.network_name, from, to);
                 if (outdated()) return;
-                cells = (blocks || []).map(programmeCell).filter(Boolean);
+                const shown = st.commercials === 'back_to_back' ? mergeShowRuns(blocks || []) : (blocks || []);
+                cells = shown.map(programmeCell).filter(Boolean);
                 if (!blocks || !blocks.length) cells = [fullWidthCell('gf-cell--note', 'No Programming Data')];
             } catch (err) {
                 console.error('[guide] schedule for', st.network_name, 'failed', err);

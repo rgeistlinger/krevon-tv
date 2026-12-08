@@ -50,8 +50,9 @@ import tempfile
 from typing import Any, Dict, List
 
 # The platform tag an operator can give a box on the Clients page (blank =
-# not said). Windows and the Apple TV were missing (2026-12-06).
-PLATFORMS = ("", "mac", "linux", "windows", "tvos")
+# not said). Windows and the Apple TV were missing (2026-12-06); the iPhone
+# (Watch: the phone as a TV) since 2026-12-07.
+PLATFORMS = ("", "mac", "linux", "windows", "tvos", "ios")
 
 _log = logging.getLogger("Krevon.fleet_targets")
 

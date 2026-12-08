@@ -272,6 +272,52 @@ enum AuthLocal {
         return b64
     }
 
+    // MARK: - Sign-in hand-off from the server's Clients page
+
+    /// The server's answer to "whose one-time pass is this?" (its Clients
+    /// page opened this TV's portal with it), asked over this TV's paired
+    /// connection; that user from this TV's copy of the accounts, or nil.
+    /// The pass works once and for a minute (the server's auth_handoff.py).
+    static func redeemHandoff(_ ticket: String) async -> AuthUser? {
+        let ticket = ticket.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !ticket.isEmpty, ticket.count <= 200,
+              let master = SettingsStore.shared.current.masterURL?
+                  .trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+              !master.isEmpty,
+              let url = URL(string: master + "/auth/handoff/redeem") else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let secret = SettingsStore.shared.current.cachedMediaSecret
+        if !secret.isEmpty {
+            request.setValue(secret, forHTTPHeaderField: "X-Krevon-Media-Auth")
+        }
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["ticket": ticket])
+        guard let (data, response) = try? await URLSession.shared.masterData(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = (json["user"] as? [String: Any])?["id"] as? String else { return nil }
+        return userById(id)
+    }
+
+    /// Where to land after the hand-off: a path on this TV only.
+    static func handoffNext(_ raw: String?) -> String {
+        let p = (raw ?? "").trimmingCharacters(in: .whitespaces)
+        if !p.hasPrefix("/") || p.hasPrefix("//") || p.contains("\\") || p.contains("\n") || p.contains("\r") { return "/" }
+        return p
+    }
+
+    /// The Set-Cookie value for a session (the Apple TV's service writes it).
+    static func sessionCookie(_ token: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        let expires = f.string(from: Date(timeIntervalSinceNow: TimeInterval(cookieMaxAgeSeconds)))
+        return "\(cookieName)=\(token); Expires=\(expires); Max-Age=\(cookieMaxAgeSeconds); Path=/; HttpOnly; SameSite=Lax"
+    }
+
     #if canImport(Vapor)
     // MARK: - Vapor integration (the Mac's web server; the Apple TV's own
     // service signs in with the functions above)
@@ -378,6 +424,19 @@ enum AuthLocal {
                 "user": user.toPublicDict(),
             ])
             setCookie(on: resp, token: token)
+            return resp
+        }
+
+        // GET /auth/handoff?ticket=…&next=… — the server's Clients page
+        // opened this portal with a one-time pass: signed in as that user.
+        app.get("auth", "handoff") { req async throws -> Response in
+            let next = handoffNext(req.query[String.self, at: "next"])
+            guard let user = await redeemHandoff(req.query[String.self, at: "ticket"] ?? "") else {
+                let q = next.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "%2F"
+                return req.redirect(to: "/static/login.html?next=" + q)
+            }
+            let resp = req.redirect(to: next)
+            setCookie(on: resp, token: createSession(forUserId: user.id))
             return resp
         }
 

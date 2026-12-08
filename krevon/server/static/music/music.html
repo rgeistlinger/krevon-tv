@@ -121,7 +121,7 @@
     display:flex;align-items:center;justify-content:center;cursor:pointer}
   .rowbtn:hover,.rowbtn.focus{border-color:var(--accent);outline:none;
     box-shadow:0 0 0 0.463vh var(--ring)}
-  /* modal layer: add-to-playlist picker + on-screen keyboard */
+  /* modal layer: add-to-playlist picker + the Krevon keyboard (krevon_keyboard.js) */
   #modal{position:absolute;inset:0;display:none;align-items:center;
     justify-content:center;background:rgba(4,9,18,0.8);z-index:50}
   #modal.on{display:flex}
@@ -136,24 +136,9 @@
   .pl-row:hover,.pl-row.focus{border-color:var(--accent);background:var(--panel2);
     outline:none;box-shadow:0 0 0 0.463vh var(--ring)}
   .pl-row .pm{color:var(--dim);font-size:1.759vh;margin-left:auto}
-  .osk-field{font-size:2.778vh;background:var(--bg);border:0.185vh solid var(--border-strong);
-    border-radius:0.926vh;padding:1.296vh 1.667vh;margin-bottom:1.852vh;min-height:5.556vh;
-    color:var(--txt);word-break:break-all}
-  .sheet.osk-sheet{min-width:0;width:max-content;max-width:94vw}
-  .osk{display:flex;flex-direction:column;gap:1.296vh;align-items:center}
-  .osk-row{display:flex;gap:1.296vh;justify-content:center}
-  .osk-row.r-asdf{padding-left:4.259vh}
-  .osk-key{width:7.407vh;height:7.407vh;display:flex;align-items:center;
-    justify-content:center;background:var(--panel2);
-    border:0.278vh solid transparent;border-radius:1.111vh;
-    font-size:2.963vh;cursor:pointer;color:var(--txt);box-sizing:border-box}
-  .osk-key:hover,.osk-key.focus{border-color:var(--accent);outline:none;
-    box-shadow:0 0 0 0.463vh var(--ring)}
-  .osk-key.k-shift,.osk-key.k-back{width:11.481vh;font-size:2.407vh}
-  .osk-key.k-act{width:18.519vh;font-size:2.222vh}
-  .osk-key.k-space{width:48.148vh;font-size:2.037vh}
-  .osk-key.go{background:var(--accent);color:var(--accent-fg);font-weight:800}
-  .osk-key.shiftkey.on{background:var(--accent);color:var(--accent-fg);font-weight:800}
+  .sheet.osk-sheet{min-width:0;width:96vw;max-width:96vw;padding-left:0;padding-right:0;overflow:visible}
+  .sheet.osk-sheet h2{text-align:center}
+
   /* Real layout element (NOT absolute) so `main` ends exactly at
      the bar's top — the last grid row can't hide behind it. */
   #bar{flex:0 0 var(--bar);height:var(--bar);
@@ -259,6 +244,7 @@
   </div>
   <div id="modal"><div class="sheet" id="modal-sheet"></div></div>
 </div>
+<script src="/static/krevon_keyboard.js"></script>
 <script src="/static/music/music.js"></script>
 </body>
 </html>

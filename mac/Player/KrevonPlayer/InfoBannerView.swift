@@ -24,6 +24,11 @@
 //
 
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct InfoBannerView: View {
     let banner: InfoBannerModel
@@ -33,7 +38,6 @@ struct InfoBannerView: View {
     private var bannerHeight: CGFloat { screenHeight * 0.20 }
     private var imageInset: CGFloat { 24 * s }
     private var columnGap: CGFloat { 36 * s }
-    private var badgeInset: CGFloat { 28 * s }
     private var badgeRightInset: CGFloat { 36 * s }
 
     var body: some View {
@@ -118,17 +122,23 @@ struct InfoBannerView: View {
             .padding(.trailing, imageInset + badgeWidth + badgeRightInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Channel-number badge layered on top of the content.
+            // Channel-number badge layered on top of the content, centred
+            // in the card by what the eye sees: from the top of the digits
+            // to the foot of the network's name (the number's line keeps
+            // room above its digits, the name's room below its letters,
+            // and the first is far bigger, so centring the text boxes sat
+            // the pair low, the name on the card's edge).
             VStack(alignment: .trailing, spacing: 2 * s) {
                 Text(banner.channelNumber > 0 ? "\(banner.channelNumber)" : "")
-                    .font(.system(size: bannerHeight * 0.45, weight: .bold))
+                    .font(.system(size: numberSize, weight: .bold))
                     .foregroundStyle(.white)
                 Text(banner.networkName)
-                    .font(.system(size: bannerHeight * 0.13, weight: .bold))
+                    .font(.system(size: nameSize, weight: .bold))
                     .tracking(1.0)
                     .foregroundStyle(Color(red: 0.74, green: 0.81, blue: 1.0))
             }
-            .padding(.top, badgeInset)
+            .offset(y: -opticalLift)
+            .frame(maxHeight: .infinity, alignment: .center)
             .padding(.trailing, badgeRightInset)
         }
         .frame(height: bannerHeight)
@@ -153,6 +163,28 @@ struct InfoBannerView: View {
         if !prefix.isEmpty { return prefix }
         if !t.isEmpty { return t }
         return nil
+    }
+
+    private var numberSize: CGFloat { bannerHeight * 0.45 }
+    private var nameSize: CGFloat { bannerHeight * 0.13 }
+
+    /// How far to raise the badge so the ink, not the text boxes, is
+    /// centred: half of (the room above the number's digits − the room
+    /// below the name's letters).
+    private var opticalLift: CGFloat {
+        let big = Self.metrics(numberSize), small = Self.metrics(nameSize)
+        let above = big.ascender - big.capHeight
+        let below = -small.descender
+        return max(0, (above - below) / 2)
+    }
+
+    private static func metrics(_ size: CGFloat) -> (ascender: CGFloat, capHeight: CGFloat, descender: CGFloat) {
+        #if os(macOS)
+        let f = NSFont.systemFont(ofSize: size, weight: .bold)
+        #else
+        let f = UIFont.systemFont(ofSize: size, weight: .bold)
+        #endif
+        return (f.ascender, f.capHeight, f.descender)
     }
 
     /// Approximate width of the channel-number badge so the main

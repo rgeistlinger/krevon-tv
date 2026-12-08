@@ -30,7 +30,6 @@ Out of scope (later phases):
   - Game channels                 (Phase 5: embedded libretro) ← shipped
   - Guide channel                 (Phase 6: WebEngineView at master's
                                    /static/guide_frame.html) ← shipped
-  - Reception filters / scramble  (deferred polish)
   - Auto-bump URLs                (deferred polish)
   - Live schedule agent           (master-side concern)
 

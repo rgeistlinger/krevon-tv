@@ -159,6 +159,11 @@ class ProgrammingIO:
                 # hours": wake the station just for this rule
                 # (2026-09-26, specificity + explicit consent)
                 ("airs_when_offair", "INTEGER"),
+                # a slot rule on a back-to-back station (2026-12-07):
+                # "at" keeps its time to the minute (the run before it
+                # stops early), "around" starts at the first break
+                # between episodes after it. NULL = "at".
+                ("timing", "TEXT"),
             ):
                 if col not in cols:
                     cursor.execute(
@@ -176,7 +181,7 @@ class ProgrammingIO:
         "active_to, created_at, updated_at, kind, end_time, converted_key, "
         "annual, one_shot_date, min_days_between_repeats, "
         "banner_image_path, intro_clip_path, day_times, label, rerun_of, "
-        "rerun_count, airs_when_offair"
+        "rerun_count, airs_when_offair, timing"
     )
 
     @staticmethod
@@ -210,6 +215,7 @@ class ProgrammingIO:
             "rerun_of": row[24],
             "rerun_count": row[25] or 1,
             "airs_when_offair": bool(row[26]),
+            "timing": row[27] or "at",
         }
 
     def list_rules(self, station_name: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -257,9 +263,9 @@ class ProgrammingIO:
                     converted_key, annual, one_shot_date,
                     min_days_between_repeats, banner_image_path,
                     intro_clip_path, day_times, label, rerun_of,
-                    rerun_count, airs_when_offair
+                    rerun_count, airs_when_offair, timing
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     rule_uuid,
                     kw["station_name"],
@@ -287,6 +293,7 @@ class ProgrammingIO:
                     kw.get("rerun_of"),
                     kw.get("rerun_count"),
                     1 if kw.get("airs_when_offair") else 0,
+                    kw.get("timing") if kw.get("timing") == "around" else None,
                 ),
             )
             connection.commit()
@@ -303,7 +310,7 @@ class ProgrammingIO:
             "enabled", "active_from", "active_to", "kind", "end_time",
             "annual", "one_shot_date", "min_days_between_repeats",
             "banner_image_path", "intro_clip_path", "day_times", "label",
-            "rerun_of", "rerun_count", "airs_when_offair",
+            "rerun_of", "rerun_count", "airs_when_offair", "timing",
         )
         sets, vals = [], []
         for key in updatable:
@@ -317,6 +324,8 @@ class ProgrammingIO:
                     v = 1 if v else 0
                 elif key == "duration_minutes" and v is not None:
                     v = int(v)
+                elif key == "timing":
+                    v = "around" if v == "around" else None
                 sets.append(f"{key} = ?")
                 vals.append(v)
         if not sets:

@@ -237,20 +237,45 @@ async def _start_bonjour_advertisement():
 _bonjour = {"aiozc": None, "info": None, "ip": None}
 
 
+def _saved_bonjour_name():
+    """The player name as saved now (the player's Settings writes
+    main_config.json from its own process; this process read it at
+    start). None when it can't be read."""
+    import json
+    try:
+        path = StationManager().station_io.main_config_path
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return (data.get("bonjour_name") or "").strip() if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 async def _follow_network_once() -> bool:
-    """One check of the computer's address; advertise again on a new one.
+    """One check of the computer's address and of the player's name;
+    advertise again on a new one (a rename in Settings shows on the
+    remotes within the check, not at the next start: 2026-12-07).
     True when it advertised again."""
-    if not StationManager().server_conf.get("bonjour_enabled", True):
+    conf = StationManager().server_conf
+    if not conf.get("bonjour_enabled", True):
         return False
+    renamed = False
+    saved = await asyncio.to_thread(_saved_bonjour_name)
+    if saved is not None and saved != (conf.get("bonjour_name") or "").strip():
+        conf["bonjour_name"] = saved or None
+        renamed = _bonjour["aiozc"] is not None
     ip = await asyncio.to_thread(_get_primary_lan_ip)
-    if ip == _bonjour["ip"] or ip == "127.0.0.1":
+    if ip == "127.0.0.1" or (ip == _bonjour["ip"] and not renamed):
         return False
     old = _bonjour["ip"]
     await _stop_bonjour_advertisement(_bonjour["aiozc"], _bonjour["info"])
     _bonjour.update(aiozc=None, info=None, ip=None)
     aiozc, info = await _start_bonjour_advertisement()
     _bonjour.update(aiozc=aiozc, info=info, ip=ip if aiozc else None)
-    if aiozc and old:
+    if aiozc and renamed:
+        logging.getLogger("Krevon.bonjour").info(
+            "Bonjour: now advertised as %r", conf.get("bonjour_name"))
+    elif aiozc and old:
         logging.getLogger("Krevon.bonjour").info(
             "Bonjour: the network changed (%s -> %s)", old, ip)
     return aiozc is not None
@@ -296,6 +321,25 @@ async def _stop_bonjour_advertisement(aiozc, info):
         await aiozc.async_close()
     except Exception as e:
         log.debug("Bonjour close failed (ignored): %s", e)
+
+
+async def _repair_stored_text() -> None:
+    try:
+        from krevon.server.api.watch_progress import _is_player
+        if _is_player():
+            return
+        from krevon.station_manager import StationManager
+        from krevon.text_repair import repair_stored_overviews
+        db_path = StationManager().server_conf.get("db_path")
+        if db_path:
+            await asyncio.to_thread(repair_stored_overviews, db_path)
+            from krevon.library_io import repair_catalog_paths, repair_episode_still_links
+            await asyncio.to_thread(repair_catalog_paths, db_path)
+            await asyncio.to_thread(repair_episode_still_links, db_path)
+            from krevon.catalog_prune import prune_gone
+            await asyncio.to_thread(prune_gone, db_path)
+    except Exception as e:  # noqa: BLE001 — best effort; the text stays as it was
+        logging.getLogger("Krevon.server").info("stored text repair skipped: %s", e)
 
 
 async def _prewarm_weather() -> None:
@@ -420,6 +464,11 @@ async def _lifespan(app):
     # cold upstream build (see _prewarm_weather). Background task so it
     # never delays server startup.
     asyncio.create_task(_prewarm_weather())
+
+    # Episode text stored before TMDB's garbled characters were repaired on
+    # the way in (krevon/text_repair.py): fixed once, on the master; the
+    # TVs get the rows with their next sync. A second start finds nothing.
+    asyncio.create_task(_repair_stored_text())
 
     try:
         yield
@@ -1625,6 +1674,28 @@ def run_with_shutdown_queue(shutdown_queue, command_queue,
     except Exception as e:
         logging.getLogger("Krevon.api_boot").info(
             "built-in channel logos skipped: %s", e,
+        )
+
+    # Settings Krevon no longer has (aspect, panscan, scrambling) out of
+    # the station files, once.
+    try:
+        if conf.get("role") in ("master", "standalone"):
+            from krevon import retired_settings
+            retired_settings.strip()
+    except Exception as e:
+        logging.getLogger("Krevon.api_boot").info(
+            "retired settings tidy skipped: %s", e,
+        )
+
+    # Coming Up cards are silent now: the ones rendered with music go,
+    # once, and come back silent.
+    try:
+        if conf.get("role") in ("master", "standalone"):
+            from krevon import coming_up_bumper
+            coming_up_bumper.purge_cards_with_music_once()
+    except Exception as e:
+        logging.getLogger("Krevon.api_boot").info(
+            "Coming Up cards tidy skipped: %s", e,
         )
 
     # Installed add-ons: make sure their stations exist.

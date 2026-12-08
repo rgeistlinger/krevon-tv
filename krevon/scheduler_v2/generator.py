@@ -1065,6 +1065,17 @@ def generate_range_v2(
             _into = (int(_into // increment_seconds) + 1) * increment_seconds
         start_dt = _floor + datetime.timedelta(seconds=_into)
 
+    # No commercials, back to back (2026-12-07): blocks there start off
+    # the grid, so a window edge inside a day would wipe half a run or
+    # lay a new one over an old block. Its rebuilds re-plan whole days —
+    # from the day's midnight (the block on the air still stays: the
+    # roll-forward below) to the next midnight.
+    from krevon import commercials_mode as _cm_window
+    if _cm_window.is_back_to_back(station_conf):
+        from krevon.scheduler_v2.back_to_back import whole_days
+        start_dt, end_dt = whole_days(start_dt, end_dt,
+                                      replace_existing=replace_existing)
+
     # Sequence-cursor-contract Rule 1+2 enforcement (2026-05-08):
     # an in-progress block (start_time <= now < end_time) must be left
     # untouched across a wipe+regen, regardless of the snap above. The
@@ -1440,6 +1451,9 @@ def generate_range_v2(
         _bleed_pad = (station_conf.get("be_right_back_media")
                       or station_conf.get("standby_image")
                       or "runtime/brb.png")
+        from krevon import commercials_mode as _commercials_mode
+        from krevon.scheduler_v2 import back_to_back as _back_to_back
+        _b2b_station = _commercials_mode.is_back_to_back(station_conf)
         while True:
             if _bleed_trial is not None:
                 _verdict = _bleed_advance(cur, station_name, _bleed_trial,
@@ -1564,6 +1578,34 @@ def generate_range_v2(
                 )
                 _perf["override_match_only"] += _time.perf_counter() - _t_match
                 _has_match = bool(_matches)
+            # No commercials, back to back (2026-12-07): a fill chunk
+            # starts a run of episodes, Coming Up card between them, to
+            # the stretch's hard end (scheduler_v2/back_to_back.py); a
+            # pass that starts inside a stretch (after the block on the
+            # air) picks the run up there. The pass resumes on the grid.
+            if _b2b_station:
+                _b2b_end = _back_to_back.step(
+                    cur=cur, station_conf=station_conf,
+                    station_name=station_name, slot_dt=slot_dt,
+                    window_end=end_dt, slot_seconds=increment_seconds,
+                    catalog=catalog,
+                    matches=(_matches if _has_match else []),
+                    dark=_dark, prog_io=prog_io,
+                    station_rules_cache=station_rules_cache,
+                    station_overrides_cache=station_overrides_cache,
+                    station_preemptions_cache=station_preemptions_cache,
+                    in_flight_picks=override_picks_in_flight,
+                    rule_seq_cursors=rule_sequence_cursors,
+                    pass_window_start=start_dt)
+                if _b2b_end is not None:
+                    _perf["override_applied"] += 1
+                    _perf["override_total"] += _time.perf_counter() - _t0
+                    slots_generated += 1
+                    # Nothing after a run may undo a block of it (the
+                    # conf path's backward absorb).
+                    last_persisted_slot = None
+                    slot_dt = _b2b_end
+                    continue
             if not _has_match:
                 override_handled = None
             else:
@@ -5522,6 +5564,195 @@ def _rerun_content(*, station_name, primary, slot_dt, cur=None, count=1):
                            title=title, duration=duration)
 
 
+def _pick_sequence_episode(*, rule, identity, station_name, rule_seq_cursors,
+                           slot_dt, tail_before_dt, station_conf,
+                           authored_seconds):
+    """The next episode(s) of one rule sequence — an in-order show, or
+    one show of a folder rule (identity = its (station, name, tag_path)):
+    (content, sequence_key), or (None, None) when the sequence is empty."""
+    from types import SimpleNamespace
+    from krevon.scheduler_v2.sequence_reader import read_sequence_episodes
+    from krevon.scheduler_v2.sizing import decide_sizing, stack_cap_for
+    from krevon.scheduler_v2.types import StationConfig
+    st, seq_name, tag_path = identity
+    key = (st, seq_name, tag_path)
+    mem = rule_seq_cursors.get(key) if rule_seq_cursors is not None else None
+    if mem is None:
+        # Tail continuation (2026-09-25) — the rule-path port of
+        # the conf contract "generation continues from what is
+        # already scheduled; the persistent cursor only seeds a
+        # fully wiped window". A rebuild's wipe starts at the NEXT
+        # MIDNIGHT, preserving today's remaining blocks; without
+        # this, every show with a slot still pending today was
+        # re-laid one episode behind (the Crime graduation
+        # rehearsal's 110-slot drift).
+        # Tail anchor = the PASS WINDOW START (the wipe
+        # boundary), never this pick's own slot_dt: blocks at or
+        # beyond the window are the OLD schedule being replaced —
+        # counting one as "already laid" skipped its episode when
+        # the new pass consumed that airing (Dead Boy Detectives
+        # E04, fleet rebuild 2026-09-27). Preserved-but-unaired
+        # blocks all live before the window; in-pass continuity
+        # rides rule_seq_cursors.
+        _tail_anchor = tail_before_dt or slot_dt
+        if _tail_anchor > slot_dt:
+            _tail_anchor = slot_dt
+        mem = _rule_tail_continuation_index(
+            station_name=station_name, rule=rule,
+            seq_name=seq_name, tag_path=tag_path,
+            before_dt=_tail_anchor.isoformat(
+                sep=" ", timespec="seconds"),
+        )
+    eps = read_sequence_episodes(
+        station_name=st, sequence_name=seq_name, tag_path=tag_path,
+        in_memory_cursor=mem,
+        max_count=stack_cap_for(authored_seconds or 0),
+    )
+    if not eps:
+        return None, None
+    # Conf-path parity: the same sizing brain (decide_sizing)
+    # chooses clean-fit vs stacking short episodes into the
+    # authored duration — Powerpuff-style shorts pack 2+ per
+    # half-hour exactly like the day_block sequence path,
+    # instead of one-per-chunk at half pace.
+    stack = (eps[0],)
+    if station_conf is not None and authored_seconds:
+        try:
+            sizing = decide_sizing(
+                slot_seconds=int(authored_seconds),
+                available_episodes=eps,
+                station_conf=StationConfig.from_dict(station_conf),
+            )
+            if sizing.content_blocks:
+                stack = tuple(sizing.content_blocks)
+        except Exception:  # noqa: BLE001
+            stack = (eps[0],)
+    if rule_seq_cursors is not None:
+        rule_seq_cursors[key] = stack[-1].sequence_ep_index + 1
+    sequence_key = json.dumps({
+        "sequence_name": seq_name,
+        "tag_path": tag_path,
+    })
+    total_seconds = sum(int(cb.duration_seconds or 0) for cb in stack)
+    content = SimpleNamespace(
+        path=stack[0].realpath, realpath=stack[0].realpath,
+        title=stack[0].title, duration=float(total_seconds),
+        stack=stack,
+    )
+    return content, sequence_key
+
+
+def _folder_tail(*, station_name, rule, before_dt):
+    """(show, last realpath) of a folder rule's last block on the
+    schedule before ``before_dt``, or None."""
+    from krevon.db_util import connect_db as _cdb
+    from krevon.station_manager import StationManager as _SM
+    prefix = f'rule_{rule["uuid"][:8]}_'
+    try:
+        with _cdb(_SM().server_conf["db_path"]) as con:
+            row = con.execute(
+                "SELECT sequence_key, content_json FROM liquid_blocks "
+                "WHERE station = ? AND start_time < ? AND sequence_key LIKE ? "
+                "ORDER BY start_time DESC LIMIT 1",
+                (station_name, before_dt, f'%"{prefix}%')).fetchone()
+            if not row:
+                return None
+            show = (json.loads(row[0]) or {}).get("tag_path")
+            ids = json.loads(row[1]) if row[1] else []
+            ids = ids if isinstance(ids, list) else [ids]
+            rp = None
+            if ids:
+                r = con.execute("SELECT realpath FROM library_entries WHERE id = ?",
+                                (ids[-1],)).fetchone()
+                rp = r[0] if r else None
+            return show, rp
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _pick_folder_content(*, rule, station_name, recent, rule_seq_cursors,
+                         slot_dt, tail_before_dt, station_conf,
+                         authored_seconds, envelope_seconds):
+    """A folder rule's pick (2026-12-07): its hand-picked shows in the
+    owner's order —
+      shuffle:       any episode of any show (fresh first, fitting first);
+      rotate:        the next episode of show A, then B, then C …, each
+                     show keeping its own place;
+      one_at_a_time: show A in order to its last episode, then B …
+    Each show's place is its own sequence (folder_sequence_identity),
+    advanced at airtime like an in-order show's; which show is next comes
+    from this pass, else from the rule's last block on the schedule."""
+    import random as _random
+    from types import SimpleNamespace
+
+    from krevon.programming_rules import folder_sequence_identity, folder_shows
+    shows = folder_shows(rule)
+    if not shows:
+        return None, None
+    mode = rule.get("order_mode")
+    cursors = rule_seq_cursors if rule_seq_cursors is not None else {}
+
+    if mode not in ("rotate", "one_at_a_time"):
+        from krevon.db_util import connect_db as _cdb
+        from krevon.station_manager import StationManager as _SM
+        marks = ",".join("?" for _ in shows)
+        with _cdb(_SM().server_conf["db_path"]) as con:
+            pool = con.execute(
+                f"SELECT realpath, title, duration FROM library_entries "
+                f"WHERE category = 'shows' AND derived_tag IN ({marks}) "
+                f"AND realpath IS NOT NULL AND realpath != ''", shows).fetchall()
+        if not pool:
+            return None, None
+        if envelope_seconds:
+            fitting = [r for r in pool if float(r[2] or 0) <= envelope_seconds]
+            pool = fitting or pool
+        rng = _random.Random(f"{station_name}|{slot_dt.isoformat()}|{rule['uuid']}")
+        fresh = [r for r in pool if r[0] not in (recent or {})]
+        stale = [r for r in pool if r[0] in (recent or {})]
+        rng.shuffle(fresh)
+        rng.shuffle(stale)
+        rp, title, dur = (fresh + stale)[0]
+        return SimpleNamespace(path=rp, realpath=rp, title=title or rp,
+                               duration=float(dur or 0)), None
+
+    from krevon.sequence_io import SequenceIO
+    sio = SequenceIO()
+    n = len(shows)
+    key = ("folder", rule["uuid"])
+    nxt = cursors.get(key)
+    if nxt is None:
+        anchor = min(tail_before_dt or slot_dt, slot_dt)
+        tail = _folder_tail(station_name=station_name, rule=rule,
+                            before_dt=anchor.isoformat(sep=" ", timespec="seconds"))
+        nxt = 0
+        if tail is not None and tail[0] in shows:
+            i = shows.index(tail[0])
+            nxt = i + 1
+            if mode == "one_at_a_time":
+                seq = sio.get_sequence(*folder_sequence_identity(rule, tail[0]))
+                last = seq.episodes[-1].fpath if seq is not None and seq.episodes else None
+                nxt = i + 1 if (last is None or tail[1] == last) else i
+    for k in range(n):
+        idx = (nxt + k) % n
+        ident = folder_sequence_identity(rule, shows[idx])
+        content, sk = _pick_sequence_episode(
+            rule=rule, identity=ident, station_name=station_name,
+            rule_seq_cursors=cursors, slot_dt=slot_dt,
+            tail_before_dt=tail_before_dt, station_conf=station_conf,
+            authored_seconds=authored_seconds)
+        if content is None:
+            continue
+        after = idx + 1
+        if mode == "one_at_a_time":
+            seq = sio.get_sequence(*ident)
+            count = len(seq.episodes) if seq is not None else 0
+            if count and cursors.get(tuple(ident), 0) < count:
+                after = idx            # the show isn't finished: stay on it
+        cursors[key] = after % n
+        return content, sk
+    return None, None
+
+
 def _pick_show_rule_content(
     *,
     override: dict,
@@ -5591,77 +5822,21 @@ def _pick_show_rule_content(
 
     order_mode = (rule or {}).get("order_mode") or "shuffle"
 
-    if order_mode == "sequential" and rule is not None:
+    if order_mode == "sequential" and rule is not None \
+            and rule.get("source_type") != "folder":
         from krevon.programming_rules import sequence_identity
-        from krevon.scheduler_v2.sequence_reader import read_sequence_episodes
-        from krevon.scheduler_v2.sizing import decide_sizing, stack_cap_for
-        from krevon.scheduler_v2.types import StationConfig
-        st, seq_name, tag_path = sequence_identity(rule)
-        key = (st, seq_name, tag_path)
-        mem = rule_seq_cursors.get(key) if rule_seq_cursors is not None else None
-        if mem is None:
-            # Tail continuation (2026-09-25) — the rule-path port of
-            # the conf contract "generation continues from what is
-            # already scheduled; the persistent cursor only seeds a
-            # fully wiped window". A rebuild's wipe starts at the NEXT
-            # MIDNIGHT, preserving today's remaining blocks; without
-            # this, every show with a slot still pending today was
-            # re-laid one episode behind (the Crime graduation
-            # rehearsal's 110-slot drift).
-            # Tail anchor = the PASS WINDOW START (the wipe
-            # boundary), never this pick's own slot_dt: blocks at or
-            # beyond the window are the OLD schedule being replaced —
-            # counting one as "already laid" skipped its episode when
-            # the new pass consumed that airing (Dead Boy Detectives
-            # E04, fleet rebuild 2026-09-27). Preserved-but-unaired
-            # blocks all live before the window; in-pass continuity
-            # rides rule_seq_cursors.
-            _tail_anchor = tail_before_dt or slot_dt
-            if _tail_anchor > slot_dt:
-                _tail_anchor = slot_dt
-            mem = _rule_tail_continuation_index(
-                station_name=station_name, rule=rule,
-                seq_name=seq_name, tag_path=tag_path,
-                before_dt=_tail_anchor.isoformat(
-                    sep=" ", timespec="seconds"),
-            )
-        eps = read_sequence_episodes(
-            station_name=st, sequence_name=seq_name, tag_path=tag_path,
-            in_memory_cursor=mem,
-            max_count=stack_cap_for(authored_seconds or 0),
-        )
-        if not eps:
-            return None, None
-        # Conf-path parity: the same sizing brain (decide_sizing)
-        # chooses clean-fit vs stacking short episodes into the
-        # authored duration — Powerpuff-style shorts pack 2+ per
-        # half-hour exactly like the day_block sequence path,
-        # instead of one-per-chunk at half pace.
-        stack = (eps[0],)
-        if station_conf is not None and authored_seconds:
-            try:
-                sizing = decide_sizing(
-                    slot_seconds=int(authored_seconds),
-                    available_episodes=eps,
-                    station_conf=StationConfig.from_dict(station_conf),
-                )
-                if sizing.content_blocks:
-                    stack = tuple(sizing.content_blocks)
-            except Exception:  # noqa: BLE001
-                stack = (eps[0],)
-        if rule_seq_cursors is not None:
-            rule_seq_cursors[key] = stack[-1].sequence_ep_index + 1
-        sequence_key = json.dumps({
-            "sequence_name": seq_name,
-            "tag_path": tag_path,
-        })
-        total_seconds = sum(int(cb.duration_seconds or 0) for cb in stack)
-        content = SimpleNamespace(
-            path=stack[0].realpath, realpath=stack[0].realpath,
-            title=stack[0].title, duration=float(total_seconds),
-            stack=stack,
-        )
-        return content, sequence_key
+        return _pick_sequence_episode(
+            rule=rule, identity=sequence_identity(rule), station_name=station_name,
+            rule_seq_cursors=rule_seq_cursors, slot_dt=slot_dt,
+            tail_before_dt=tail_before_dt, station_conf=station_conf,
+            authored_seconds=authored_seconds)
+
+    if rule is not None and rule.get("source_type") == "folder":
+        return _pick_folder_content(
+            rule=rule, station_name=station_name, recent=recent,
+            rule_seq_cursors=rule_seq_cursors, slot_dt=slot_dt,
+            tail_before_dt=tail_before_dt, station_conf=station_conf,
+            authored_seconds=authored_seconds, envelope_seconds=envelope_seconds)
 
     # shuffle (or the owning rule vanished — degrade to shuffle so the
     # slot still airs the right SHOW rather than going off-air)
@@ -5922,7 +6097,7 @@ def _try_apply_override(
             preempt = []
     override = _resolve_contested_override(overrides, preempt, slot_dt,
                                            station_rules_cache)
-    if override["source_type"] not in ("tag_pool", "show", "specific_item"):
+    if override["source_type"] not in ("tag_pool", "show", "specific_item", "folder"):
         # Future source types — V2 doesn't yet handle
         return None
     # Authored dark hours: rules yield unless the save-time answer was
@@ -6056,7 +6231,7 @@ def _try_apply_override(
                                duration=float(_row3[2] or 0))
         except Exception:  # noqa: BLE001
             content = None
-    elif override["source_type"] == "show":
+    elif override["source_type"] in ("show", "folder"):
         # Programming-rule compiled override (Lineup, 2026-09-24):
         # the show's next-up episode (sequential, cursor-ordered) or a
         # repeat-spaced random episode (shuffle). Order/anchor live on
@@ -6301,7 +6476,7 @@ def _try_apply_override(
         # Beef bleed made the next chunk overrun and push Nurse Jackie
         # out).
         if (_bentry is not None and override.get("rule_uuid")
-                and override.get("source_type") != "tag_pool"):
+                and override.get("source_type") == "show"):
             _next = _match_override_in_memory(
                 station_overrides_cache or [],
                 slot_dt + datetime.timedelta(seconds=int(_ladder_env)), 0)

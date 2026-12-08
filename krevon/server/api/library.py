@@ -4717,6 +4717,18 @@ async def get_episode_still(realpath: str, request: Request):
     from fastapi.responses import FileResponse
     path = _episode_still_path(realpath)
     if not path:
+        # The file may have just moved (renamed, converted) and its still
+        # not yet with it: move what's waiting, then look again.
+        try:
+            import asyncio as _asyncio_still
+            from krevon.library_io import apply_episode_still_moves
+            from krevon.station_manager import StationManager
+            if await _asyncio_still.to_thread(apply_episode_still_moves,
+                                       StationManager().server_conf["db_path"]):
+                path = _episode_still_path(realpath)
+        except Exception as e:  # noqa: BLE001
+            _log.debug("pending still moves not applied: %s", e)
+    if not path:
         raise HTTPException(status_code=404, detail="No locally stored episode still for this realpath.")
     ext = _os_lib.path.splitext(path)[1].lower()
     media_type = "image/jpeg" if ext in (".jpg", ".jpeg") else "image/png"

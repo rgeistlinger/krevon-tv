@@ -388,6 +388,12 @@ actor PlaybackController {
     ///
     /// Spec: backlog/mac_player_master_reconnect_drift.md fix A.
     func recoverAfterMasterReconnect() async {
+        // Away (the Remote tab, the background): nothing plays until the
+        // screen is back, and coming back tunes the channel afresh.
+        if await MainActor.run(body: { PlayerState.shared.screenAway }) {
+            NSLog("[Playback] reconnect recovery: the screen is away — skipping")
+            return
+        }
         guard let chan = activeChannel else {
             NSLog("[Playback] reconnect recovery: no active channel — skipping")
             return
@@ -542,14 +548,9 @@ actor PlaybackController {
         // more episode stills, since 2026-05-01).
         Task { await fireInfoBanner(for: station) }
 
-        // Apply (or clear) the station's scramble effect up front so
-        // the filter is set before any loadBlock / loadLoopingPlaylist
-        // starts the next file. applyScramble also toggles hwdec — mpv
-        // ignores sw filters like geq when frames stay on the GPU.
         // clearMusicOSD wipes the now-playing overlay from any
         // previous music tune; loadMusicChannel reapplies it below.
         await MainActor.run {
-            VideoPlayer.shared.applyScramble(station.videoScrambleFx)
             VideoPlayer.shared.clearMusicOSD()
         }
 
@@ -575,9 +576,7 @@ actor PlaybackController {
         // so ContentView's binding picks the right view.
         switch station.networkType {
         case .standard, .playlist:
-            // Schedule-driven video playback via mpv. loadInitialBlock
-            // calls applyScramble itself once it has the real first
-            // entry's context; no explicit clear needed here.
+            // Schedule-driven video playback via mpv.
             //
             // .playlist shares this path because master's playlist
             // generator writes the same liquid_blocks shape standard
@@ -876,16 +875,22 @@ actor PlaybackController {
     /// Apple TV (and iPhone) not Games or the emulator channels (their
     /// cores would have to be built into the app, which the App Store's
     /// terms and the cores' GPL don't allow, 2026-12-06). Surfing skips
-    /// them; the Apple TV's Guide leaves them out.
+    /// them; the Apple TV's Guide leaves them out. On an iPhone, not
+    /// Studio either: its screens are too small for a phone (2026-12-07;
+    /// the iPad keeps it).
     nonisolated static func offeredHere(_ station: Station) -> Bool {
         #if os(macOS)
         return true
         #else
         if station.networkType == .emulator { return false }
+        if hidesStudio, StudioPinGate.isStudioStation(station) { return false }
         let url = (station.webUrl ?? "").lowercased()
         return !url.contains("games_tv_browse")
         #endif
     }
+
+    /// Set once at launch: this device is an iPhone (no Studio channel).
+    nonisolated(unsafe) static var hidesStudio = false
 
     private func tuneRelative(direction: Int) async throws -> Station? {
         // Two filters:

@@ -137,6 +137,13 @@ class ShowCatalog:
         self._enrich_with_tmdb(entries)
 
         CatalogAPI.upsert_catalog(self.config, entries)
+        # The rebuild only adds and refreshes: the rows of files that are
+        # gone since are removed here (2026-12-07).
+        try:
+            from krevon.catalog_prune import prune_gone
+            prune_gone(StationManager().server_conf["db_path"], self.config["network_name"])
+        except Exception as e:  # noqa: BLE001 — the build itself is done
+            self._l.info("catalog prune skipped: %s", e)
 
     def _enrich_with_tmdb(self, entries):
         """Apply TMDB episode metadata + manual overrides to feature
@@ -1628,40 +1635,38 @@ class ShowCatalog:
         reels = []
         while left > (target_duration * 0.1):
             if self.config["commercial_free"]:
-                reel = (self._coming_up_gap_candidate(when)
-                        or self.find_bump(target_duration, when, None, bump_dir, lookahead=lookahead))
+                reel = self.find_bump(target_duration, when, None, bump_dir, lookahead=lookahead)
             else:
                 reel = self.find_commercial(target_duration, when, commercial_dir, content_decade=content_decade)
             left -= reel.duration
             reels.append(reel)
         return ReelBlock(opener, reels, closer)
 
-    def _coming_up_gap_candidate(self, when):
-        """Commercial-free stations (2026-09-26): the break IS
-        the Coming Up card — gaps loop the station's dynamic bumper
-        instead of bump-pool roulette (interim call; full commercial-
-        free design review is on the backlog). Returns a reel
-        candidate (path/duration/media_type) or None when the card
-        can't exist here (no Bumpers/Coming_Up library root, no
-        network name) so callers fall back to the classic pools."""
-        if not self.config.get("commercial_free"):
-            return None
-        net = self.config.get("network_name")
-        if not net or not when:
-            return None
-        try:
-            from types import SimpleNamespace
-
-            from krevon import coming_up_bumper as cub
-            rel = cub.bumper_rel_path(net, when)
-            if not cub._abs_for_rel(rel):
-                return None
-            return SimpleNamespace(path=rel,
-                                   duration=float(cub.DEFAULT_DURATION_SECONDS),
-                                   media_type="video")
-        except Exception:  # noqa: BLE001
-            return None
-
+    def _commercial_free_fill(self, when, length, bump_dir=None):
+        """The time a show leaves free on a commercial-free station
+        (2026-12-07): a few bumps, up to the station's break length
+        (each once, least played first), then the Station ID for the
+        rest: the be-right-back filler, which the TVs play as the
+        station's Station ID loop. The Coming Up card is not here: it is
+        the block's last clip (LiquidBlock.make_plan), right before the
+        next show. One pod, so the show before it plays straight through."""
+        allowance = min(float(length), float(self.config.get("break_duration") or 120))
+        bumps, used = [], 0.0
+        while allowance - used >= 1:
+            try:
+                bump = self.find_bump(allowance - used, when, "fill", bump_tag=bump_dir)
+            except (MatchingContentNotFound, NoFillerContentFound):
+                break
+            if bump is None or bump in bumps:
+                break
+            bump.count += 1
+            bumps.append(bump)
+            used += bump.duration
+        rest = float(length) - used
+        filler = self.config.get("be_right_back_media") or self.config.get("standby_image")
+        if rest > 0 and filler:
+            bumps.append(CatalogEntry(filler, duration=rest, tag="brb"))
+        return [ReelBlock(None, bumps, None)]
 
     def make_reel_fill(self, when, length, use_bumpers=True, commercial_dir=None, bump_dir=None, strict_count=None,
                        lookahead=None, content_decade=None):
@@ -1673,6 +1678,8 @@ class ShowCatalog:
         Then single commercials or bumps that fit what is left, and the
         last gap — however small — is the be-right-back picture (or the
         standby image), so the slot never ends in dead air."""
+        if self.config.get("commercial_free"):
+            return self._commercial_free_fill(when, length, bump_dir)
         per_break = self.config["break_duration"]
         if self.config.get("break_strategy", None) == "end":
             per_break = length
@@ -1703,14 +1710,8 @@ class ShowCatalog:
         while left:
             single = None
             try:
-                if self.config["commercial_free"]:
-                    card = self._coming_up_gap_candidate(when)
-                    # the card only while a whole one fits
-                    single = (card if card and card.duration <= left
-                              else self.find_bump(left, when, "fill", bump_tag=bump_dir))
-                else:
-                    single = self.find_commercial(seconds=left, when=when, commercial_dir=commercial_dir,
-                                                  content_decade=content_decade)
+                single = self.find_commercial(seconds=left, when=when, commercial_dir=commercial_dir,
+                                              content_decade=content_decade)
             except (MatchingContentNotFound, NoFillerContentFound):
                 if left > self.min_gap:
                     self._l.debug("Could not find matching content for %s seconds - will attempt to fill with BRB",

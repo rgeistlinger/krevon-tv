@@ -77,6 +77,9 @@ def start_worker() -> bool:
 
     try:
         TranscodeIO().reset_stale_running()
+        TranscodeIO().requeue_airing_failures()
+        TranscodeIO().recheck_waiting()
+        TranscodeIO().remove_copies_of_failed_swaps()
     except Exception as e:  # noqa: BLE001
         _log.warning("reset_stale_running failed: %s", e)
 
@@ -104,7 +107,17 @@ def stop_worker() -> None:
 
 def _run_loop() -> None:
     io = TranscodeIO()
+    last_sweep = 0.0
     while not _shutdown.is_set():
+        # Converted clips' originals kept a day: to the quarantine when
+        # due (looked at every ten minutes).
+        if time.monotonic() - last_sweep >= 600:
+            last_sweep = time.monotonic()
+            try:
+                from krevon import transcode_kept
+                transcode_kept.sweep()
+            except Exception as e:  # noqa: BLE001
+                _log.debug("kept originals sweep failed: %s", e)
         try:
             job = io.claim_next_queued()
         except Exception as e:  # noqa: BLE001
@@ -136,13 +149,29 @@ def _process_job(io: TranscodeIO, job: dict) -> None:
         io.mark_failed(job_id, f"source file does not exist: {src}")
         return
 
+    # A file on the air can't be swapped: wait for its block to end
+    # rather than copy it now and fail at the swap. A short clip (a bump,
+    # a commercial) is in nearly every block, so it would wait for ever:
+    # it is swapped at once and its original kept a day (transcode_kept).
+    from krevon import transcode_kept
+    duration = _probe_duration_seconds(src)
+    short = transcode_kept.is_short(duration)
+    if int(job.get("swap_after_done") or 0) and not short and _wait_if_on_the_air(io, job_id, src):
+        return
+
     out_path = _output_path_for(src, fmt)
+    if int(job.get("swap_after_done") or 0):
+        from krevon.transcode_swap import _compute_final_realpath
+        final = _compute_final_realpath(src, out_path)
+        if final != src and os.path.exists(final):
+            io.mark_failed(job_id, f"{os.path.basename(final)} is already there, so this file "
+                                   "is probably a duplicate of it; nothing was converted")
+            return
     if os.path.exists(out_path):
         # Don't silently overwrite — fail and let operator decide.
         io.mark_failed(job_id, f"output already exists: {out_path}")
         return
 
-    duration = _probe_duration_seconds(src)
     if duration is not None:
         io.update_progress(job_id, 0.0, duration_s=duration)
 
@@ -188,11 +217,36 @@ def _process_job(io: TranscodeIO, job: dict) -> None:
             swap_summary = swap_in_transcoded(
                 source_realpath=src,
                 converted_realpath=out_path,
+                # A copy keeps every timestamp: the file's chapters, break
+                # points and segments still hold, so they follow it.
+                timing_kept=(job.get("video_codec") == COPY),
+                keep_original=short,
             )
             _log.info("swap-in completed for job %s: %s", job_id, swap_summary)
+            try:
+                from krevon.library_io import apply_episode_still_moves
+                from krevon.station_manager import StationManager
+                apply_episode_still_moves(StationManager().server_conf["db_path"])
+            except Exception as e:  # noqa: BLE001 — server start or the next look moves it
+                _log.info("episode still for job %s not moved yet: %s", job_id, e)
             # Track the FINAL (post-swap) path as the canonical output.
             io.mark_done(job_id, swap_summary.get("new_realpath") or out_path)
         except Exception as e:  # noqa: BLE001
+            from krevon.transcode_swap import SwapCurrentlyAiring, SwapTargetConflict
+            if isinstance(e, SwapTargetConflict):
+                _cleanup_partial(out_path)          # nothing left behind
+                io.mark_failed(job_id, f"a file of the new name is already there; the copy "
+                                       f"was removed ({e})")
+                return
+            if isinstance(e, SwapCurrentlyAiring):
+                # A block with this file began during the copy: drop the
+                # copy (nothing left behind) and come back after it.
+                _cleanup_partial(out_path)
+                if not _wait_if_on_the_air(io, job_id, src):
+                    import datetime as _dt
+                    io.defer(job_id, _dt.datetime.now().isoformat(sep=" ", timespec="seconds"),
+                             "the file was on the air; trying again")
+                return
             _log.exception("swap-in failed for job %s: %s", job_id, e)
             io.mark_failed(job_id, f"encode ok; swap-in failed: {e!r}")
         return
@@ -201,9 +255,110 @@ def _process_job(io: TranscodeIO, job: dict) -> None:
     _log.info("transcode job %s done -> %s", job_id, out_path)
 
 
+def _wait_if_on_the_air(io: TranscodeIO, job_id: int, src: str) -> bool:
+    """Defer the job to the end of the block airing its file. True if it
+    was deferred."""
+    try:
+        from krevon.transcode_swap import on_the_air_until
+        airing = on_the_air_until(src)
+    except Exception as e:  # noqa: BLE001 — the swap's own check still guards
+        _log.debug("on-the-air check failed for %s: %s", src, e)
+        return False
+    if not airing:
+        return False
+    station, until = airing
+    io.defer(job_id, until, f"waiting: on the air on {station} until {until[11:16]}")
+    _log.info("transcode job %s waits until %s (%s is on the air on %s)",
+              job_id, until, os.path.basename(src), station)
+    return True
+
+
 def _output_path_for(src: str, target_format: str) -> str:
     base = os.path.splitext(src)[0]
     return f"{base}.converted.{target_format}"
+
+
+# "Copy" in the Convert tab: the same streams in a new container, no
+# re-encode (2026-12-07). Lossless and quick (disk speed), so a whole
+# library can be rewrapped. MP4 to MKV is the use: an MP4 keeps its index
+# in one block (often at the end, up to ~20 MB for an hour of video) that a
+# player must fetch whole before the first frame, slow on a phone or a
+# remote link; an MKV's index is a few kilobytes.
+COPY = "copy"
+
+# Subtitle codecs that are pictures (no text to turn into MP4's mov_text).
+_IMAGE_SUBS = {"hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"}
+
+
+def _probe_streams(path: str) -> Optional[list]:
+    """ffprobe's streams: [{index, codec_type, codec_name, attached_pic}].
+    None when ffprobe is missing or fails."""
+    if not shutil.which("ffprobe"):
+        return None
+    try:
+        import json as _json
+        out = subprocess.check_output(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "stream=index,codec_type,codec_name:stream_disposition=attached_pic",
+             "-of", "json", path],
+            stderr=subprocess.DEVNULL, timeout=30,
+        )
+        streams = _json.loads(out.decode("utf-8")).get("streams") or []
+        return [{
+            "index": int(st["index"]),
+            "codec_type": st.get("codec_type") or "",
+            "codec_name": st.get("codec_name") or "",
+            "attached_pic": bool((st.get("disposition") or {}).get("attached_pic")),
+        } for st in streams]
+    except (subprocess.SubprocessError, ValueError, OSError, KeyError):
+        return None
+
+
+def copy_stream_args(streams: Optional[list], fmt: str) -> list:
+    """The -map/-c arguments that copy every stream the target can hold:
+    the video (not a cover picture), every audio track, the subtitles.
+    MP4's text subtitles (mov_text) become SRT in an MKV; text subtitles
+    become mov_text in an MP4, where picture subtitles have no place.
+    Data tracks (timecodes, chapter text) are left behind."""
+    if streams is None:
+        return ["-map", "0:V", "-map", "0:a?", "-map", "0:s?", "-c", "copy"]
+    args: list = []
+    sub_codecs: list = []
+    for st in streams:
+        kind, idx = st["codec_type"], st["index"]
+        if kind == "video" and not st["attached_pic"]:
+            args += ["-map", f"0:{idx}"]
+        elif kind == "audio":
+            args += ["-map", f"0:{idx}"]
+        elif kind == "subtitle":
+            name = st["codec_name"]
+            if fmt == "mkv":
+                sub_codecs.append("srt" if name == "mov_text" else "copy")
+            else:
+                if name in _IMAGE_SUBS:
+                    continue
+                sub_codecs.append("copy" if name == "mov_text" else "mov_text")
+            args += ["-map", f"0:{idx}"]
+    args += ["-c", "copy"]
+    for n, codec in enumerate(sub_codecs):
+        if codec != "copy":
+            args += [f"-c:s:{n}", codec]
+    return args
+
+
+def _build_copy_cmd(src: str, out_path: str, job: dict) -> list:
+    from krevon.low_priority import nice_prefix
+    nice_level = int(job.get("nice_level") if job.get("nice_level") is not None else 19)
+    fmt = job["target_format"]
+    cmd = list(nice_prefix(nice_level)) + [
+        "ffmpeg", "-nostdin", "-hide_banner", "-y",
+        "-i", src,
+        *copy_stream_args(_probe_streams(src), fmt),
+    ]
+    if fmt == "mp4":
+        cmd += ["-movflags", "+faststart"]
+    cmd += ["-progress", "pipe:1", "-loglevel", "error", out_path]
+    return cmd
 
 
 def _probe_duration_seconds(path: str) -> Optional[float]:
@@ -247,6 +402,8 @@ def _build_ffmpeg_cmd(src: str, out_path: str, job: dict) -> list:
         converted to MP4's text track. PGS/image subs are simply
         dropped (no good MP4 mapping; warn in error if it matters).
     """
+    if job.get("video_codec") == COPY:
+        return _build_copy_cmd(src, out_path, job)
     fmt = job["target_format"]
     vcodec = job["video_codec"] or "libx264"
     acodec = job["audio_codec"] or "aac"

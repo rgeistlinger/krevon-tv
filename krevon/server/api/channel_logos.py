@@ -16,7 +16,8 @@ Endpoints
 ---------
 * ``GET    /system/channel_logos``                  list existing logos
 * ``POST   /system/channel_logos/upload``           upload a new logo
-* ``DELETE /system/channel_logos/{filename}``       remove one
+* ``DELETE /system/channel_logos/{filename}``       put one in .Trash (refused while
+  another station uses it)
 
 Files in this directory are served by the existing
 ``/runtime/<...>`` static handler that already serves
@@ -191,11 +192,31 @@ async def upload_logo(request: Request):
     }
 
 
+def stations_using(filename: str, except_station: str = "") -> list:
+    """The stations whose channel_logo is this uploaded logo (by its file
+    name under channel_logos/), other than ``except_station``."""
+    from krevon.station_manager import StationManager
+    names = []
+    for st in StationManager().stations:
+        logo = (st.get("channel_logo") or "").strip().replace("\\", "/").rstrip("/")
+        name = st.get("network_name") or ""
+        if name and name == except_station:
+            continue
+        if logo.endswith(f"channel_logos/{filename}"):
+            names.append(name or "?")
+    return sorted(names)
+
+
+TRASH_DIR = os.path.join(LOGOS_DIR, ".Trash")
+
+
 @router.delete("/{filename}", dependencies=[Depends(require_admin)])
-def delete_logo(filename: str):
-    """Remove a stored logo. Stations that referenced the deleted
-    file will fall back to a text-only banner (the QML Image's
-    visibility is gated on Image.Ready)."""
+def delete_logo(filename: str, except_station: str = ""):
+    """Put an uploaded logo away (the station form's Delete). Refused
+    while another station uses it (409, naming them); ``except_station``
+    is the station being edited, whose field the form clears. The file
+    goes to runtime/channel_logos/.Trash/ rather than being erased (the
+    list skips dot-folders), so a mistaken delete can be undone by hand."""
     from krevon.server.api.role_guard import require_master
     require_master()
     safe_name = _sanitize_filename(filename)
@@ -204,12 +225,30 @@ def delete_logo(filename: str):
     path = os.path.join(LOGOS_DIR, safe_name)
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="logo not found")
+    users = stations_using(safe_name, except_station)
+    if users:
+        raise HTTPException(
+            status_code=409,
+            detail={"in_use": users,
+                    "message": "Still the logo of " + ", ".join(users)
+                               + " — pick another logo there first."},
+        )
     try:
-        os.unlink(path)
+        os.makedirs(TRASH_DIR, exist_ok=True)
+        dest = os.path.join(TRASH_DIR, safe_name)
+        if os.path.exists(dest):
+            stem, ext = os.path.splitext(safe_name)
+            n = 2
+            while os.path.exists(os.path.join(TRASH_DIR, f"{stem}-{n}{ext}")):
+                n += 1
+            dest = os.path.join(TRASH_DIR, f"{stem}-{n}{ext}")
+        os.replace(path, dest)
     except OSError as e:
         _log.warning("logo delete failed: %s", e)
         raise HTTPException(
             status_code=500,
             detail="failed to delete (see master logs)",
         )
-    return {"ok": True, "filename": safe_name}
+    _log.info("channel logo %s moved to %s", safe_name, dest)
+    return {"ok": True, "filename": safe_name,
+            "trashed": dest.replace(os.sep, "/")}

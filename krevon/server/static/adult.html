@@ -328,29 +328,6 @@
                         </div>
                         <div class="ad-field-help">Direct-tune still works.</div>
                     </div>
-                    <div>
-                        <div style="display:flex;align-items:center;gap:0.6em;">
-                            <label class="toggle-switch" style="display:inline-block;min-width:0;margin:0;"><input type="checkbox" id="ad-form-keepaspect" checked><span class="toggle-slider"></span></label>
-                            <span>Keep aspect ratio</span>
-                        </div>
-                    </div>
-                    <div class="ad-field-full">
-                        <label for="ad-form-scramble">Scrambling effect</label>
-                        <select id="ad-form-scramble">
-                            <option value="">— Default (no effect) —</option>
-                            <option value="horizontal_line">Horizontal line</option>
-                            <option value="diagonal_lines">Diagonal lines</option>
-                            <option value="static_overlay">Static overlay</option>
-                            <option value="pixel_block">Pixel block</option>
-                            <option value="color_inversion">Color inversion</option>
-                            <option value="severe_noise">Severe noise</option>
-                            <option value="wavy">Wavy</option>
-                            <option value="random_block">Random block</option>
-                            <option value="chunky_scramble">Chunky scramble</option>
-                            <option value="spicy">Spicy</option>
-                        </select>
-                        <div class="ad-field-help">Optional visual scramble overlay — the unsubscribed-cable-channel look.</div>
-                    </div>
                 </div>
                 <div class="ad-actions">
                     <button class="p-btn p-btn-outline"
@@ -615,8 +592,6 @@
         document.getElementById('ad-form-name').value = '';
         document.getElementById('ad-form-channel').value = '';
         document.getElementById('ad-form-hidden').checked = true;
-        document.getElementById('ad-form-keepaspect').checked = true;
-        document.getElementById('ad-form-scramble').value = '';
         document.getElementById('ad-form-error').textContent = '';
         await populateSubfolders();
         document.getElementById('ad-form-overlay').classList.remove('ad-state-hidden');
@@ -635,10 +610,6 @@
             document.getElementById('ad-form-name').value = station.network_name || '';
             document.getElementById('ad-form-channel').value = station.channel_number || '';
             document.getElementById('ad-form-hidden').checked = !!station.hidden;
-            document.getElementById('ad-form-keepaspect').checked =
-                station.video_keepaspect !== false;
-            document.getElementById('ad-form-scramble').value =
-                station.video_scramble_fx || '';
             document.getElementById('ad-form-error').textContent = '';
             await populateSubfolders(station.content_dir);
             document.getElementById('ad-form-overlay').classList.remove('ad-state-hidden');
@@ -676,14 +647,11 @@
         await window.krevonCommon.guardedSave('ad-station-save-btn', async () => {
             const errEl = document.getElementById('ad-form-error');
             errEl.textContent = '';
-            const scramble = document.getElementById('ad-form-scramble').value || null;
             const body = {
                 network_name: document.getElementById('ad-form-name').value.trim(),
                 channel_number: parseInt(document.getElementById('ad-form-channel').value, 10),
                 content_dir: document.getElementById('ad-form-content-dir').value,
                 hidden: document.getElementById('ad-form-hidden').checked,
-                video_keepaspect: document.getElementById('ad-form-keepaspect').checked,
-                video_scramble_fx: scramble,
             };
             if (!body.network_name) {
                 errEl.textContent = 'Channel name is required.';

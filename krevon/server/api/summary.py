@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Request
 
+from krevon import commercials_mode as _commercials_mode
 from krevon.catalog_api import CatalogAPI
 from krevon.liquid_manager import LiquidManager
 from krevon.server.api._master_proxy import proxy_get_to_master_if_player
@@ -125,6 +126,9 @@ def _station_overview(station):
         # rail uses it as cover art for reserved channels (Guide,
         # Weather, PPV, Games, TV Shows) that have no episode art.
         "channel_logo": station.get("channel_logo"),
+        # The Commercials setting (2026-12-07): the Guides draw a
+        # back-to-back station's runs of one show as one cell.
+        "commercials": _commercials_mode.mode_of(station),
         "catalog_summary": CatalogAPI.get_summary(station),
         "schedule_summary": _schedule_reach(station),
     })

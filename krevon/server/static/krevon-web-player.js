@@ -366,7 +366,7 @@
             // Skip Intro pill (media segments Phase 1b) — appears while
             // playback sits inside the episode's detected intro window.
             this.skipIntroBtn = el('button', { class: 'kwp-skip-intro',
-                onclick: () => this._skipIntro() }, '⏭  Skip intro');
+                onclick: () => this._skipIntro() }, 'Skip intro');
             this.skipIntroBtn.style.display = 'none';
 
             this.stage.appendChild(this.video);
@@ -1067,8 +1067,8 @@
             // <3s of the window remain.
             this._activePillSeg = null;
             let pillLabel = '';
-            for (const [seg, label] of [[this.recapSeg, '⏭  Skip recap'],
-                                        [this.introSeg, '⏭  Skip intro']]) {
+            for (const [seg, label] of [[this.recapSeg, 'Skip recap'],
+                                        [this.introSeg, 'Skip intro']]) {
                 if (!seg) continue;
                 const s0 = Number(seg.start_s), s1 = Number(seg.end_s);
                 if (t >= (s0 + 2) && t < (s1 - 3)) {

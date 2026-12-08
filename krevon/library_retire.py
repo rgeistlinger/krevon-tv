@@ -210,8 +210,11 @@ def airing_station(cur, realpath: str) -> Optional[str]:
 
 
 def upcoming_blocks(cur, realpath: str) -> List[Dict[str, Any]]:
-    """Blocks not yet finished whose plan plays this file."""
-    now = datetime.datetime.now().isoformat()
+    """Blocks not yet finished whose plan plays this file. Now is written
+    as the schedule writes its times (a space, not isoformat's "T": compared
+    as text, the "T" counted every block of the day as not yet finished)."""
+    from krevon.transcode_swap import _schedule_now
+    now = _schedule_now()
     rel = relpath(realpath)
     out = []
     for station, start, plan in cur.execute(

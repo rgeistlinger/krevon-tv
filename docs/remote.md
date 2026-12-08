@@ -112,6 +112,19 @@ network. Add it to your home screen. The TV's address is the one its
 December 2026 uses port 7979 instead of 7978. The TV's own portal, at the
 same address, has **Remote** too.
 
+**Typing from the phone.** While the TV shows a search or asks for a name,
+a box appears on the phone remote (the page, and the Krevon app's Remote
+tab on an iPhone): type there with the phone's keyboard and the words show
+on the TV as you type; a name has **Done**. Every TV does this: the Apple
+TV in its app, the others on their web screens (TV Shows, PPV, Music,
+Studio), which all type on the same keyboard, a row of keys across the
+top. For the curious: the TV's `/player/status` carries `typing` (`kind`
+search or name, `prompt`, `text`, `secure` for a PIN, whose digits it
+never shows) while it asks, and `POST /player/text` with
+`{"text": "…", "done": false}` types. A web screen reports itself at
+`POST /player/typing` and collects the words from
+`GET /player/typing/inbox`.
+
 ## Where the players differ
 
 - **Holding a button.** Channel up and down repeat on every TV, and so does

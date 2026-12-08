@@ -104,7 +104,12 @@
         },
         "commercial_free": {
           "type": "boolean",
-          "description": "When true, no commercials are scheduled on this channel."
+          "description": "When true, no commercials are scheduled on this channel. Worked out from `commercials` when that is set."
+        },
+        "commercials": {
+          "type": "string",
+          "enum": ["classic", "on_grid", "back_to_back"],
+          "description": "`classic`: ad breaks on the half-hour grid (default). `on_grid`: no commercials, shows stay on :00/:30. `back_to_back`: no commercials, episodes play back to back off the grid with the Coming Up card between them (standard stations)."
         },
         "break_duration": {
           "type": "integer",
@@ -225,19 +230,6 @@
           "description": "The pattern looped while this channel is off-air (test pattern, color bars, station ident). Defaults to runtime/off_air_pattern.mp4."
         },
 
-        "video_keepaspect": {
-          "type": "boolean",
-          "description": "When true, videos play at their original aspect ratio (letterboxing if needed). When false, videos stretch to fill."
-        },
-        "panscan": {
-          "type": "number",
-          "description": "Zoom-and-crop amount, 0–1. 1.0 fills the screen by cropping edges; 0 (default) keeps the full frame with letterbox bars where needed."
-        },
-        "video_scramble_fx": {
-          "type": "string",
-          "enum": ["horizontal_line", "diagonal_lines", "static_overlay", "pixel_block", "color_inversion", "severe_noise", "wavy", "random_block", "chunky_scramble", "spicy"],
-          "description": "Optional visual scramble overlay — the unsubscribed-cable-channel look. Useful for premium / adult / signed-off stations you want to advertise without showing the content."
-        },
         "livetv_multi_aspect": {
           "type": ["boolean", "null"],
           "description": "Browser streams (Live TV). true: always encode a 16:9 and a 4:3 version of this station side by side; false: never. Unset: follow main_config livetv_multi_aspect_default."
@@ -388,10 +380,6 @@
       "enum": ["standard", "end", "center"],
       "description": "Where commercial breaks land within a block. `standard`: between segments at natural cut points. `end`: only after the program ends. `center`: only mid-program."
     },
-    "scrambleEffect": {
-      "type": "string",
-      "enum": ["horizontal_line", "diagonal_lines", "static_overlay", "pixel_block", "color_inversion", "severe_noise", "wavy", "random_block", "chunky_scramble", "spicy"]
-    },
     "slot": {
       "type": "object",
       "description": "What one slot of the schedule plays, and how.",
@@ -478,13 +466,6 @@
               "description": "Episodes in a marathon."
             }
           }
-        },
-        "video_scramble_fx": {
-          "description": "This slot's scramble overlay, or false to switch the station's off for the slot.",
-          "oneOf": [
-            { "$ref": "#/$defs/scrambleEffect" },
-            { "type": "boolean", "enum": [false] }
-          ]
         }
       }
     }

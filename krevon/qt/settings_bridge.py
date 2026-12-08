@@ -75,6 +75,7 @@ class SettingsBridge(QObject):
     kbRowChanged    = Signal()
     kbColChanged    = Signal()
     kbShiftChanged  = Signal()
+    kbKeysChanged   = Signal()
     kbErrorChanged  = Signal()
     # Private: SettingsState.notify_changed() fires this on every key
     # action → _tick runs immediately (queued onto this GUI thread),
@@ -101,6 +102,8 @@ class SettingsBridge(QObject):
         self._kb_row = 0
         self._kb_col = 0
         self._kb_shift = False
+        self._kb_keys = []
+        self._kb_wide = []
         self._kb_error = ""
         self._kb_commit_tick = 0
         # L4 Bluetooth (bluetoothctl). Scanner runs only while the
@@ -664,6 +667,7 @@ class SettingsBridge(QObject):
         if idx == 0:  # This Player — name/server editable via the
                       # on-screen QWERTY keyboard (L3b-2).
             import socket
+            from krevon import net_addresses
             try:
                 host = socket.gethostname() or "(unknown)"
             except Exception:
@@ -741,6 +745,12 @@ class SettingsBridge(QObject):
                 {"title": "Media auth",
                  "status": ("Linked to server" if linked
                             else "Not linked — run setup or sync"),
+                 "actionable": False, "key": ""},
+                # Where to reach this player: the local network, and
+                # Tailscale when it's up (2026-12-07; same row on the
+                # Mac, Apple TV and iPhone).
+                {"title": "Address",
+                 "status": net_addresses.describe(),
                  "actionable": False, "key": ""},
                 # Disabled "coming later" rows (rule: show the
                 # slot, don't fake the control). Kiosk = the deferred
@@ -1344,6 +1354,12 @@ class SettingsBridge(QObject):
         if snap["kb_shift"] != self._kb_shift:
             self._kb_shift = snap["kb_shift"]
             self.kbShiftChanged.emit()
+        if snap["kb_keys"] != self._kb_keys or snap["kb_wide"] != self._kb_wide:
+            self._kb_keys = list(snap["kb_keys"])
+            self._kb_wide = list(snap["kb_wide"])
+            self.kbKeysChanged.emit()
+        # Typing from the phone while the keyboard is up (_PhoneTyping).
+        _PhoneTyping.shared().keep(snap)
         if snap["kb_error"] != self._kb_error:
             self._kb_error = snap["kb_error"]
             self.kbErrorChanged.emit()
@@ -1539,6 +1555,16 @@ class SettingsBridge(QObject):
     def kbCol(self) -> int:
         return self._kb_col
 
+    @Property("QVariantList", notify=kbKeysChanged)
+    def kbKeys(self):
+        """The row's key labels (settings_state._kb_keys)."""
+        return self._kb_keys
+
+    @Property("QVariantList", notify=kbKeysChanged)
+    def kbWide(self):
+        """Which keys are the wide ones (space, ⌫, 123, Done …)."""
+        return self._kb_wide
+
     @Property(bool, notify=kbShiftChanged)
     def kbShift(self) -> bool:
         return self._kb_shift
@@ -1583,3 +1609,77 @@ class SettingsBridge(QObject):
     @Slot()
     def activate(self) -> None:
         SettingsState.shared().activate()
+
+
+class _PhoneTyping:
+    """Settings' keyboard typed from the phone (2026-12-07): while it is
+    up, a thread reports it to this player's own API (POST
+    /player/typing, krevon/typing_relay.py: the phone remotes then show a
+    typing box) and takes the phone's words from GET /player/typing/inbox
+    into the keyboard; the phone's Done is the keyboard's Done. The API
+    runs in another process, hence HTTP on 127.0.0.1."""
+
+    _inst = None
+
+    @classmethod
+    def shared(cls) -> "_PhoneTyping":
+        if cls._inst is None:
+            cls._inst = cls()
+        return cls._inst
+
+    def __init__(self) -> None:
+        self._thread = None
+        self._snap = None
+        self._lock = threading.Lock()
+
+    def keep(self, snap: dict) -> None:
+        """The bridge's tick: the keyboard as it is now."""
+        with self._lock:
+            self._snap = {k: snap.get(k) for k in ("kb_active", "kb_title", "kb_buffer")}
+            running = self._thread is not None and self._thread.is_alive()
+        if snap.get("kb_active") and not running:
+            self._thread = threading.Thread(target=self._run, name="settings-phone-typing", daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        import time
+        import requests
+        from krevon import listen_port
+        try:
+            from krevon.station_manager import StationManager
+            base = f"http://127.0.0.1:{listen_port.port(StationManager().server_conf)}"
+        except Exception:  # noqa: BLE001
+            base = f"http://127.0.0.1:{listen_port.port()}"
+        seq = None
+        try:
+            while True:
+                with self._lock:
+                    snap = dict(self._snap or {})
+                if not snap.get("kb_active"):
+                    break
+                title = snap.get("kb_title") or ""
+                text = snap.get("kb_buffer") or ""
+                try:
+                    requests.post(f"{base}/player/typing", timeout=2, json={
+                        "kind": "name", "prompt": title, "text": text, "length": len(text),
+                        "secure": "pin" in title.lower()})
+                    box = requests.get(f"{base}/player/typing/inbox",
+                                       params={} if seq is None else {"after": seq}, timeout=2).json()
+                    if seq is None:
+                        seq = int(box.get("seq") or 0)   # earlier words aren't this keyboard's
+                    elif int(box.get("seq") or 0) > seq:
+                        seq = int(box["seq"])
+                        state = SettingsState.shared()
+                        if isinstance(box.get("text"), str):
+                            state.kb_set_text(box["text"])
+                        if box.get("done"):
+                            state.kb_done()
+                        state.notify_changed()
+                except Exception as e:  # noqa: BLE001
+                    _log.debug("settings phone typing: %s", e)
+                time.sleep(0.4)
+        finally:
+            try:
+                requests.post(f"{base}/player/typing", timeout=2, json={})
+            except Exception:  # noqa: BLE001
+                pass

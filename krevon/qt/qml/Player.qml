@@ -982,20 +982,14 @@ Item {
             id: skipIntroRow
             anchors.centerIn: parent
             spacing: 12 * ovlScale.safe
+            // Just the words (2026-12-07): OK/Enter skips, as in every
+            // app; the ⏭ icon and the "OK" key cap were clutter.
             Text {
                 text: (typeof overlayBridge !== "undefined" && overlayBridge.skipIntroKind === "recap")
-                      ? "⏭  Skip recap" : "⏭  Skip intro"
+                      ? "Skip recap" : "Skip intro"
                 color: "white"
                 font.family: "Sans"
                 font.pixelSize: skipIntroPill.height * 0.42
-                font.bold: true
-                anchors.verticalCenter: parent.verticalCenter
-            }
-            Text {
-                text: "OK"
-                color: "#7e93b6"
-                font.family: "Sans"
-                font.pixelSize: skipIntroPill.height * 0.34
                 font.bold: true
                 anchors.verticalCenter: parent.verticalCenter
             }
@@ -2244,10 +2238,10 @@ Item {
         }
 
         // ===================================================================
-        // On-screen QWERTY keyboard — centered modal (L3b-2). Lifted
-        // out of the narrow settings content pane so it's big and
-        // readable like the Mac one. Grid MUST stay in sync with
-        // settings_state.py's _KB_GRID. z above the panel.
+        // The on-screen keyboard (L3b-2): the Krevon keyboard (2026-12-07),
+        // one row of keys across the screen and the words above it, as on
+        // every Krevon screen. The keys are settings_state.py's
+        // (settingsBridge.kbKeys); ◀ ▶ move, OK presses, Back cancels.
         // ===================================================================
         Item {
             id: kbModal
@@ -2258,159 +2252,102 @@ Item {
 
             Rectangle {            // dim the panel behind
                 anchors.fill: parent
-                color: "#cc000000"
+                color: "#a6000000"
             }
 
             Rectangle {
                 id: kbCard
                 anchors.centerIn: parent
-                width: parent.width * 0.72
-                height: parent.height * 0.6
-                radius: parent.height * 0.018
-                color: "#f50b1018"
-                border.color: "#22ffffff"
+                width: parent.width * 0.96
+                height: kbCol.implicitHeight + u * 10
+                radius: u * 2.4
+                color: "#0b1220"
+                border.color: "#1fffffff"
                 border.width: 1
 
-                property real uh: parent.height   // unit height base
-                property var kbGrid: [
-                    [{k:"char",c:"1"},{k:"char",c:"2"},{k:"char",c:"3"},
-                     {k:"char",c:"4"},{k:"char",c:"5"},{k:"char",c:"6"},
-                     {k:"char",c:"7"},{k:"char",c:"8"},{k:"char",c:"9"},
-                     {k:"char",c:"0"}],
-                    [{k:"char",c:"q"},{k:"char",c:"w"},{k:"char",c:"e"},
-                     {k:"char",c:"r"},{k:"char",c:"t"},{k:"char",c:"y"},
-                     {k:"char",c:"u"},{k:"char",c:"i"},{k:"char",c:"o"},
-                     {k:"char",c:"p"}],
-                    [{k:"char",c:"a"},{k:"char",c:"s"},{k:"char",c:"d"},
-                     {k:"char",c:"f"},{k:"char",c:"g"},{k:"char",c:"h"},
-                     {k:"char",c:"j"},{k:"char",c:"k"},{k:"char",c:"l"}],
-                    [{k:"shift",c:""},{k:"char",c:"z"},{k:"char",c:"x"},
-                     {k:"char",c:"c"},{k:"char",c:"v"},{k:"char",c:"b"},
-                     {k:"char",c:"n"},{k:"char",c:"m"},{k:"bs",c:""}],
-                    [{k:"cancel",c:""},{k:"char",c:"."},{k:"char",c:":"},
-                     {k:"char",c:"/"},{k:"char",c:"-"},{k:"space",c:""},
-                     {k:"done",c:""}]
-                ]
-                function kw(kind) {
-                    return kind === "space" ? 3
-                         : (kind === "cancel" || kind === "done") ? 2
-                         : (kind === "shift" || kind === "bs") ? 1.5
-                         : 1;
-                }
-                property bool shifted:
-                    typeof settingsBridge !== "undefined"
-                    && settingsBridge.kbShift
+                // One unit: a hundredth of the screen's height, or less
+                // when the row would not fit the width.
+                property real u: Math.min(parent.height / 100, width / 172)
+                property var keys: typeof settingsBridge !== "undefined" ? settingsBridge.kbKeys : []
+                property var wide: typeof settingsBridge !== "undefined" ? settingsBridge.kbWide : []
+                property int at: typeof settingsBridge !== "undefined" ? settingsBridge.kbCol : 0
 
                 Column {
-                    anchors.fill: parent
-                    anchors.margins: kbCard.uh * 0.04
-                    spacing: kbCard.uh * 0.022
+                    id: kbCol
+                    anchors.centerIn: parent
+                    width: parent.width
+                    spacing: kbCard.u * 3
 
                     Text {
-                        text: typeof settingsBridge !== "undefined"
-                              ? settingsBridge.kbTitle : ""
-                        color: "#cfe0f5"
-                        font.pixelSize: kbCard.uh * 0.026
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: typeof settingsBridge !== "undefined" ? settingsBridge.kbTitle : ""
+                        color: "#b3ffffff"
+                        font.pixelSize: kbCard.u * 3.2
                         font.bold: true
                     }
-                    Rectangle {
-                        width: parent.width
-                        height: kbCard.uh * 0.062
-                        radius: kbCard.uh * 0.008
-                        color: "#16ffffff"
-                        border.color: "#33ffffff"; border.width: 1
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        height: kbCard.u * 6.5
+                        spacing: kbCard.u * 0.3
                         Text {
-                            anchors.fill: parent
-                            anchors.leftMargin: kbCard.uh * 0.016
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideLeft
-                            text: typeof settingsBridge !== "undefined"
-                                  ? settingsBridge.kbBuffer : ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: typeof settingsBridge !== "undefined" ? settingsBridge.kbBuffer : ""
                             color: "#ffffff"
-                            font.pixelSize: kbCard.uh * 0.032
+                            font.pixelSize: kbCard.u * 4.4
                             font.bold: true
+                        }
+                        Rectangle {        // the caret
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(2, kbCard.u * 0.28); height: kbCard.u * 4.4
+                            color: "#ffffff"
+                            SequentialAnimation on opacity {
+                                loops: Animation.Infinite
+                                PropertyAnimation { to: 0; duration: 0 }
+                                PauseAnimation { duration: 525 }
+                                PropertyAnimation { to: 1; duration: 0 }
+                                PauseAnimation { duration: 525 }
+                            }
                         }
                     }
                     Text {
-                        visible: typeof settingsBridge !== "undefined"
-                                 && settingsBridge.kbError !== ""
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        text: typeof settingsBridge !== "undefined"
-                              ? settingsBridge.kbError : ""
+                        visible: typeof settingsBridge !== "undefined" && settingsBridge.kbError !== ""
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: typeof settingsBridge !== "undefined" ? settingsBridge.kbError : ""
                         color: "#ff8a80"
-                        font.pixelSize: kbCard.uh * 0.020
+                        font.pixelSize: kbCard.u * 2.2
                     }
-
-                    // key grid
-                    Column {
-                        id: kbRows
-                        width: parent.width
-                        spacing: kbCard.uh * 0.013
-                        // 11 = heaviest row weight (row 4); subtract
-                        // the digit row's 9 gaps so nothing overflows.
-                        property real gap: kbCard.uh * 0.011
-                        property real unit: (width - gap * 9) / 11
-
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: kbCard.u * 0.37
                         Repeater {
-                            model: kbCard.kbGrid.length
-                            delegate: Row {
-                                property int rowIdx: index
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                spacing: kbRows.gap
-                                Repeater {
-                                    model: kbCard.kbGrid[rowIdx]
-                                    delegate: Rectangle {
-                                        property var cell: modelData
-                                        property bool focused:
-                                            typeof settingsBridge !== "undefined"
-                                            && settingsBridge.kbRow === rowIdx
-                                            && settingsBridge.kbCol === index
-                                        width: kbRows.unit * kbCard.kw(cell.k)
-                                               + kbRows.gap
-                                                 * (kbCard.kw(cell.k) - 1)
-                                        height: kbCard.uh * 0.072
-                                        radius: kbCard.uh * 0.008
-                                        color: focused ? "#4a90e2"
-                                             : (cell.k === "shift"
-                                                && kbCard.shifted)
-                                               ? "#3affffff" : "#16ffffff"
-                                        border.color: focused
-                                            ? "#9fc8f5" : "#2cffffff"
-                                        border.width: 1
-                                        Text {
-                                            anchors.centerIn: parent
-                                            text: {
-                                                if (cell.k === "char")
-                                                    return kbCard.shifted
-                                                        ? cell.c.toUpperCase()
-                                                        : cell.c;
-                                                if (cell.k === "bs") return "⌫";
-                                                if (cell.k === "shift") return "⇧";
-                                                if (cell.k === "space") return "space";
-                                                if (cell.k === "done") return "Done";
-                                                if (cell.k === "cancel") return "Cancel";
-                                                return "";
-                                            }
-                                            color: focused ? "#06121f" : "#e8eef7"
-                                            font.pixelSize: kbCard.uh
-                                                * ((cell.k === "char"
-                                                    || cell.k === "bs"
-                                                    || cell.k === "shift")
-                                                   ? 0.030 : 0.022)
-                                            font.bold: focused
-                                        }
-                                    }
+                            model: kbCard.keys
+                            delegate: Rectangle {
+                                property bool on: index === kbCard.at
+                                property bool isWide: kbCard.wide[index] === true
+                                z: on ? 1 : 0
+                                width: Math.max(kbCard.u * 4.26, keyText.implicitWidth
+                                       + kbCard.u * (isWide ? 3.2 : 0.8))
+                                height: kbCard.u * 5.9
+                                radius: kbCard.u * 0.93
+                                color: on ? "#ffffff" : (isWide ? "#1affffff" : "transparent")
+                                scale: on ? 1.3 : 1
+                                Behavior on scale { NumberAnimation { duration: 120 } }
+                                Text {
+                                    id: keyText
+                                    anchors.centerIn: parent
+                                    text: modelData
+                                    color: parent.on ? "#000000" : "#e6ffffff"
+                                    font.pixelSize: kbCard.u * (parent.isWide ? 2.4 : 3.15)
+                                    font.bold: parent.on
                                 }
                             }
                         }
                     }
-
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "↑↓←→ move · OK select · Back cancels"
-                        color: "#70ffffff"
-                        font.pixelSize: kbCard.uh * 0.018
+                        text: "Done keeps it · Back cancels"
+                        color: "#73ffffff"
+                        font.pixelSize: kbCard.u * 2
                     }
                 }
             }

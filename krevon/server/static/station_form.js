@@ -124,6 +124,7 @@
         // `uploadEndpoint` opt.
         const upload = opts.upload
             ? `<button type="button" class="p-btn p-btn-outline" data-upload-target="${key}" style="margin-left:0.4em;">Upload…</button>`
+              + `<button type="button" class="p-btn p-btn-outline" data-delete-logo="${key}" style="margin-left:0.4em;" title="Put this uploaded logo away (runtime/channel_logos/.Trash)">Delete…</button>`
             : '';
         return `
             <div class="sf-field" data-field-row="${key}">
@@ -333,7 +334,7 @@
                     browseFile: true,
                     browseExtensions: 'png,jpg,jpeg,webp,gif',
                     upload: true,
-                    help: 'Image shown on the left side of the banner. Square or 16:9 looks best — the banner crops to fit. Recommended size: 1280×720. Click Upload to drop in a new logo from your computer; it lands in runtime/channel_logos/.',
+                    help: 'Image shown on the left side of the banner. Square or 16:9 looks best — the banner crops to fit. Recommended size: 1280×720. Click Upload to drop in a new logo from your computer; it lands in runtime/channel_logos/. Delete puts an uploaded logo you no longer want away (not while another station uses it).',
                 })}
                 <div class="sf-grid-2">
                     ${textRow('info_banner_title', 'Banner title (fallback)', {
@@ -375,8 +376,12 @@
                         placeholder: '120',
                         help: 'Target duration of each commercial break. Picker fits commercials to this.',
                     })}
-                    ${boolRow('commercial_free', 'Commercial-free channel', {
-                        help: 'Skip commercial breaks entirely. Bumps still play.',
+                    ${selectRow('commercials', 'Commercials', [
+                        ['classic', 'Classic breaks'],
+                        ['on_grid', 'No commercials, on the grid'],
+                        ['back_to_back', 'No commercials, back to back'],
+                    ], {
+                        help: 'Classic breaks: ad breaks, shows on the half hour (the default). No commercials, on the grid: shows still start on :00/:30 and each episode plays straight through; the rest of the slot is a few bumps, the Station ID, then the Coming Up card. No commercials, back to back: episodes play one after another off the grid with only the Coming Up card between them (standard stations); time no episode fits gets bumps, the Station ID and the Coming Up card, and a scheduled show can start at its time or around it. Takes effect at the next schedule rebuild.',
                     })}
                 </div>
                 <div class="sf-grid-2">
@@ -693,30 +698,6 @@
             `,
         },
 
-        // ---- 9. Display & video effects (advanced-leaning) --------
-        {
-            id: 'display',
-            title: 'Display & video effects',
-            collapsedByDefault: true,
-            types: 'standard,loop,playlist,web,streaming',
-            html: () => `
-                <div class="sf-grid-2">
-                    ${boolRow('video_keepaspect', 'Keep aspect ratio', {
-                        help: 'When false, video fills the screen ignoring source aspect ratio.',
-                    })}
-                    ${numberRow('panscan', 'Panscan (0.0 - 1.0)', {
-                        min: 0, max: 1, step: 0.05,
-                        help: '1.0 = crop edges to fill the screen. 0 = show the whole frame (may letterbox).',
-                    })}
-                </div>
-                ${selectRow('video_scramble_fx', 'Scrambling effect', [
-                    'horizontal_line', 'diagonal_lines', 'static_overlay',
-                    'pixel_block', 'color_inversion', 'severe_noise',
-                    'wavy', 'random_block', 'chunky_scramble', 'spicy',
-                ], { help: 'Visual scramble overlay — for that "you haven\'t paid for this channel" vibe.' })}
-            `,
-        },
-
         // ---- 9b. Live TV (browser stream) override --------------
         // Standard + playlist channels go through the live TV HLS
         // broadcaster (see livetv/channels filter in api/livetv.py).
@@ -939,6 +920,10 @@
                     value = el.value;
                 }
                 patchValue(key, value);
+                // The flag the rest of Krevon reads follows the setting.
+                if (key === 'commercials') {
+                    patchValue('commercial_free', value === 'on_grid' || value === 'back_to_back');
+                }
                 if (key === 'network_type') applyTypeAwareVisibility();
                 window.StationForm._mirrorToMonaco();
             });
@@ -974,6 +959,12 @@
                 const target = btn.getAttribute('data-upload-target');
                 _triggerLogoUpload(target);
             });
+        });
+
+        // Delete buttons → put the uploaded logo in the field away
+        // (runtime/channel_logos/.Trash) and clear the field.
+        root.querySelectorAll('[data-delete-logo]').forEach(btn => {
+            btn.addEventListener('click', () => _deleteLogo(btn.getAttribute('data-delete-logo')));
         });
 
         // File-list editor: delegated handlers for input edits, browse
@@ -1400,6 +1391,12 @@
                 el.value = String(v);
             }
         });
+        // A file from before the Commercials setting: commercial-free
+        // reads as "no commercials, on the grid".
+        const commercialsEl = root.querySelector('[data-field="commercials"]');
+        if (commercialsEl && conf.commercials === undefined) {
+            commercialsEl.value = conf.commercial_free ? 'on_grid' : '';
+        }
         // File-list editors get their own render path
         root.querySelectorAll('[data-file-list]').forEach(el => {
             renderFileListRows(el.getAttribute('data-file-list'));
@@ -2076,6 +2073,36 @@
             }
         } catch (e) {
             alert('Upload failed: ' + (e && e.message || e));
+        }
+    }
+
+    async function _deleteLogo(targetField) {
+        const input = document.querySelector(`[data-field="${targetField}"]`);
+        const value = ((input && input.value) || '').trim().replace(/\\/g, '/');
+        if (!value) { alert('No logo to delete — the field is empty.'); return; }
+        if (!/(^|\/)channel_logos\/[^/]+$/.test(value)) {
+            alert('Only uploaded logos (runtime/channel_logos/) can be deleted here. Built-in logos stay; clear the field to show no logo.');
+            return;
+        }
+        const filename = value.split('/').pop();
+        const nameInput = document.querySelector('[data-field="network_name"]');
+        const station = (nameInput && nameInput.value || '').trim();
+        if (!confirm(`Delete the logo ${filename}?\n\nIt moves to runtime/channel_logos/.Trash and this station's logo is cleared — Save to keep the change.`)) return;
+        try {
+            const q = station ? `?except_station=${encodeURIComponent(station)}` : '';
+            const res = await fetch(`/system/channel_logos/${encodeURIComponent(filename)}${q}`, { method: 'DELETE' });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const d = body.detail;
+                alert('Couldn\'t delete it: ' + ((d && d.message) || d || ('HTTP ' + res.status)));
+                return;
+            }
+            if (input) {
+                input.value = '';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+        } catch (e) {
+            alert('Couldn\'t delete it: ' + (e && e.message || e));
         }
     }
 

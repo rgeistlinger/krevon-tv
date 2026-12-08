@@ -17,6 +17,7 @@ import logging
 import re
 import sqlite3
 from typing import Dict, Optional, Tuple
+from krevon.text_repair import repair
 
 _log = logging.getLogger("Krevon.overview_backfill")
 
@@ -72,7 +73,7 @@ def _tvdb_overviews(helper, tmdb_show_id: int) -> Dict[Tuple[int, str], str]:
                         break
                     if r.status_code != 200:
                         break
-                    body = r.json() or {}
+                    body = repair(r.json()) or {}
                     for ep in (body.get("data") or {}).get("episodes") or []:
                         ov = (ep.get("overview") or "").strip()
                         if ep.get("seasonNumber") is not None \

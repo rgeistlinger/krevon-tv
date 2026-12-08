@@ -357,11 +357,6 @@ class _AdultStationBody(BaseModel):
     channel_number: int
     content_dir: str
     hidden: bool = True  # default hidden — admin opts in to surfacing
-    video_keepaspect: Optional[bool] = None
-    panscan: Optional[float] = None
-    # Premium-channel scrambling preset. Empty / unset = no effect.
-    # Same enum values as station_config_schema.json.
-    video_scramble_fx: Optional[str] = None
 
 
 def _adult_root_or_400() -> str:
@@ -565,12 +560,6 @@ def adult_create_station(body: _AdultStationBody,
         "content_dir": body.content_dir.strip(),
         "hidden": bool(body.hidden),
     }
-    if body.video_keepaspect is not None:
-        station_conf["video_keepaspect"] = bool(body.video_keepaspect)
-    if body.panscan is not None:
-        station_conf["panscan"] = float(body.panscan)
-    if body.video_scramble_fx:
-        station_conf["video_scramble_fx"] = body.video_scramble_fx.strip()
 
     success, message, file_path = sm.write_station_config(
         body.network_name.strip(),
@@ -614,12 +603,6 @@ def adult_update_station(network_name: str, body: _AdultStationBody,
         "content_dir": body.content_dir.strip(),
         "hidden": bool(body.hidden),
     }
-    if body.video_keepaspect is not None:
-        station_conf["video_keepaspect"] = bool(body.video_keepaspect)
-    if body.panscan is not None:
-        station_conf["panscan"] = float(body.panscan)
-    if body.video_scramble_fx:
-        station_conf["video_scramble_fx"] = body.video_scramble_fx.strip()
 
     success, message, file_path = sm.write_station_config(
         network_name,

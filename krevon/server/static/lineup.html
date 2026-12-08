@@ -543,12 +543,18 @@
         list.forEach(g => { if (cnt[g.title] > 1) g.title = String(g.ref).replace(/_/g, ' '); });
         return list;
     }
+    function stationBackToBack() {
+        const sc = STATIONS.find(s => s.network_name === selStation) || {};
+        return sc.commercials === 'back_to_back';
+    }
     function airingRowHtml(r) {
         const isTag = r.source_type === 'tag_pool';
         const isFill = r.kind === 'fill';
         const ord = r.rerun_of
             ? `rerun${(r.rerun_count || 1) > 1 ? ' ×' + r.rerun_count : ''} · follows ${preNameOf(r.rerun_of)}`
             : isTag ? 'pool shuffle'
+            : r.source_type === 'folder' ? ({shuffle: 'folder · shuffle', rotate: 'folder · each show in turn',
+                                            one_at_a_time: 'folder · one show at a time'}[r.order_mode] || 'folder')
             : (r.order_mode === 'sequential' ? 'in order' : 'shuffle');
         const nu = sxe(r.next_up)
             || (r.next_up ? ('#' + (r.next_up.index + 1) + ' of ' + r.next_up.episode_count) : null);
@@ -570,7 +576,7 @@
                 .map(e => `<span style="color:#79b8ff">▴ over ${esc(preNameOf(e.loser_uuid))} · ${esc(edgeScope(e))}</span>`));
         return `<div class="lu-airing${r.uuid === selRule ? ' hl' : ''}${r.enabled ? '' : ' off'}" data-u="${r.uuid}">
             <span class="adot" style="background:${ruleColor(r.uuid)}"></span>
-            <div class="atxt">${r.rerun_of ? '<span class="aind">↳</span>' : ''}${nick}${esc(whenDays)}${esc(when)} · ${esc(ord)}${r.airs_when_offair ? ' · <span style="color:#9fb2e8">\u263e airs through sign-off</span>' : ''}${esc(winTxt)}${nuLine}${r.enabled ? '' : ' · <span style="color:#e8b04b">PAUSED</span>'}
+            <div class="atxt">${r.rerun_of ? '<span class="aind">↳</span>' : ''}${nick}${esc(whenDays)}${(!isFill && r.timing === 'around') ? 'around ' : ''}${esc(when)} · ${esc(ord)}${r.airs_when_offair ? ' · <span style="color:#9fb2e8">\u263e airs through sign-off</span>' : ''}${esc(winTxt)}${nuLine}${r.enabled ? '' : ' · <span style="color:#e8b04b">PAUSED</span>'}
                 ${badges.length ? '<div class="asub">' + badges.join(' &nbsp; ') + '</div>' : ''}</div>
             <div class="aacts">
                 <button class="pure-button" data-act="pause" data-u="${r.uuid}">${r.enabled ? 'Pause' : 'Resume'}</button>
@@ -922,12 +928,24 @@
                         <span class="lu-showcap" id="luKindHint" style="padding-top:6px"></span>
                     </div>
                 </div>
+                <div class="lu-row" id="luFieldTiming" style="display:none">
+                    <div class="lu-field"><div class="lu-lab">Starts</div>
+                        <div class="lu-chips">
+                            <span class="lu-chip" id="luTimAt">At the time</span>
+                            <span class="lu-chip" id="luTimAround">Around the time</span>
+                        </div>
+                    </div>
+                    <div class="lu-field" style="flex:1"><div class="lu-lab">&nbsp;</div>
+                        <span class="lu-showcap" id="luTimHint" style="padding-top:6px"></span>
+                    </div>
+                </div>
             </div>
 
             <div class="lu-step" id="luStepSrc"><div class="lu-lab">What airs</div>
                 <div class="lu-inline" style="margin-bottom:10px">
                     <span class="lu-chip" id="luSrcShow">TV show</span>
                     <span class="lu-chip" id="luSrcTag">Tag pool</span>
+                    <span class="lu-chip" id="luSrcFolder" title="Several shows the station draws from, in the order you pick">Folder of shows</span>
                     <input id="luQ" type="text" class="p-input" placeholder="Search your library…"
                            autocomplete="off" style="flex:1;min-width:260px;margin-left:12px">
                     <span class="lu-showcap" id="luCap">RECENTLY ADDED</span>
@@ -976,6 +994,8 @@
                         <div class="lu-chips">
                             <span class="lu-chip" id="luOrdSeq">In order</span>
                             <span class="lu-chip" id="luOrdShuf">Shuffle</span>
+                            <span class="lu-chip" id="luOrdRot" title="Next episode of each show in turn, each keeping its place">Rotate</span>
+                            <span class="lu-chip" id="luOrdOne" title="One show in order to its last episode, then the next">One show at a time</span>
                             <span class="lu-chip" id="luAnchor">Continue where it left off</span>
                         </div>
                     </div>
@@ -1160,10 +1180,16 @@
                annual: !!rule.annual, awo: !!rule.airs_when_offair, spacing: (rule.min_days_between_repeats == null ? '' : String(rule.min_days_between_repeats)),
                banner: rule.banner_image_path || '', intro: rule.intro_clip_path || '',
                perDay: !!rule.day_times, dayTimes: rule.day_times ? Object.assign({}, rule.day_times) : {},
-               wlabel: rule.label || ''}
+               wlabel: rule.label || '', timing: rule.timing || 'at'}
             : {src: 'show', kind: 'slot', end: '23:00', show: null, days: [], time: '20:00', dur: '30', order: 'sequential', editing: null,
                oneShot: null, af: '', at: '', annual: false, awo: false, spacing: '', banner: '', intro: '',
-               perDay: false, dayTimes: {}, wlabel: ''};
+               perDay: false, dayTimes: {}, wlabel: '', timing: 'at'};
+        W.folder = [];
+        if (rule && rule.source_type === 'folder') {
+            W.folder = (rule.folder_shows || []).map(f =>
+                ALLSHOWS.find(s => s.derived_tag === f.ref) || {derived_tag: f.ref, show_title: f.title});
+            W.show = folderShow();
+        }
         if (!rule && opts) {
             // Program-card / grid entry points: source and/or day+time
             // arrive pre-chosen (carve = the grid cell was off-air and
@@ -1246,8 +1272,13 @@
         document.getElementById('luOrdShuf').onclick = () => { W.order = 'shuffle'; syncWiz(); };
         document.getElementById('luSrcShow').onclick = () => setSrc('show');
         document.getElementById('luSrcTag').onclick = () => setSrc('tag_pool');
+        document.getElementById('luSrcFolder').onclick = () => setSrc('folder');
+        document.getElementById('luOrdRot').onclick = () => { W.order = 'rotate'; syncWiz(); };
+        document.getElementById('luOrdOne').onclick = () => { W.order = 'one_at_a_time'; syncWiz(); };
         document.getElementById('luKindSlot').onclick = () => { W.kind = 'slot'; renderDayChips(); syncWiz(); };
         document.getElementById('luKindFill').onclick = () => { W.kind = 'fill'; renderDayChips(); syncWiz(); };
+        document.getElementById('luTimAt').onclick = () => { W.timing = 'at'; syncWiz(); };
+        document.getElementById('luTimAround').onclick = () => { W.timing = 'around'; syncWiz(); };
         document.getElementById('luEnd').value = W.end;
         document.getElementById('luEnd').onchange = e => { W.end = e.target.value; syncWiz(); };
         const _set = (id, key, ev) => { const el = document.getElementById(id);
@@ -1282,17 +1313,27 @@
         W.dur = String([30, 60, 90, 120, 180, 240].find(v => v >= norm) || 240);
         document.getElementById('luDur').value = W.dur;
     }
+    // A folder of shows (2026-12-07): W.folder holds the picked shows in
+    // the order picked; W.show stands for the folder once it has any.
+    function folderShow() {
+        return W.folder && W.folder.length
+            ? {folder: true, show_title: W.folder.map(x => x.show_title || x.derived_tag).join(', ')}
+            : null;
+    }
     function setSrc(src) {
         if (W.src === src) return;
-        W.src = src; W.show = null;
+        W.src = src; W.show = null; W.folder = [];
+        if (src === 'folder' && !['shuffle', 'rotate', 'one_at_a_time'].includes(W.order)) W.order = 'rotate';
+        if (src !== 'folder' && !['sequential', 'shuffle'].includes(W.order)) W.order = 'sequential';
         document.getElementById('luQ').value = '';
         document.getElementById('luQ').placeholder =
             src === 'tag_pool' ? 'Search your tags…' : 'Search your library…';
         renderShowPicker(); syncWiz();
     }
     function renderShowPicker() {
-        document.getElementById('luSrcShow').classList.toggle('on', W.src !== 'tag_pool');
+        document.getElementById('luSrcShow').classList.toggle('on', W.src === 'show');
         document.getElementById('luSrcTag').classList.toggle('on', W.src === 'tag_pool');
+        document.getElementById('luSrcFolder').classList.toggle('on', W.src === 'folder');
         const q = (document.getElementById('luQ').value || '').trim().toLowerCase();
         const el = document.getElementById('luShows');
         if (W.src === 'tag_pool') {
@@ -1322,19 +1363,39 @@
             list = ALLSHOWS.slice().sort((a,b) => String(b.last_added||'').localeCompare(String(a.last_added||''))).slice(0,5);
             cap = 'RECENTLY ADDED';
         }
-        if (W.show && !list.some(s => s.derived_tag === W.show.derived_tag)) list = [W.show, ...list];
+        const isFolder = W.src === 'folder';
+        const picked = s => isFolder ? (W.folder || []).some(x => x.derived_tag === s.derived_tag)
+                                     : !!(W.show && W.show.derived_tag === s.derived_tag);
+        if (isFolder) {
+            const out = (W.folder || []).filter(x => !list.some(s => s.derived_tag === x.derived_tag));
+            list = [...out, ...list];
+            if ((W.folder || []).length)
+                cap = (W.folder || []).map((x, i) => `${i + 1}. ${x.show_title || x.derived_tag}`).join('  ') + '  ·  ' + cap;
+        } else if (W.show && !list.some(s => s.derived_tag === W.show.derived_tag)) list = [W.show, ...list];
         const extra = Math.max(0, list.length - 10);
         document.getElementById('luCap').textContent = cap;
         el.innerHTML = list.slice(0,10).map(s => {
             const title = s.show_title || s.derived_tag || '';
             const img = posterUrl(s);
-            return `<div class="lu-showcard${W.show && W.show.derived_tag === s.derived_tag ? ' on' : ''}" data-t="${esc(s.derived_tag)}">
+            return `<div class="lu-showcard${picked(s) ? ' on' : ''}" data-t="${esc(s.derived_tag)}">
                 <div class="pos" style="background:${tileCol(title)}">${esc(title)}${img ? `<img src="${esc(img)}" loading="lazy" onerror="this.remove()">` : ''}</div>
                 <div class="nm">${s.episode_count || '?'} eps</div></div>`;
         }).join('') + (extra ? `<div class="lu-more">+${extra} more — keep typing</div>` : '')
           + (q && !list.length ? `<div class="lu-more">No shows match “${esc(q)}”</div>` : '');
         el.querySelectorAll('.lu-showcard').forEach(c =>
-            c.addEventListener('click', () => { W.show = ALLSHOWS.find(s => s.derived_tag === c.dataset.t) || W.show; autoDur(); renderShowPicker(); syncWiz(); }));
+            c.addEventListener('click', () => {
+                const s = ALLSHOWS.find(x => x.derived_tag === c.dataset.t)
+                    || (W.folder || []).find(x => x.derived_tag === c.dataset.t);
+                if (isFolder) {
+                    // a click adds the show to the folder, or takes it out
+                    if (s) W.folder = W.folder.some(x => x.derived_tag === s.derived_tag)
+                        ? W.folder.filter(x => x.derived_tag !== s.derived_tag) : [...W.folder, s];
+                    W.show = folderShow();
+                } else {
+                    W.show = s || W.show; autoDur();
+                }
+                renderShowPicker(); syncWiz();
+            }));
     }
     function renderDayChips() {
         const el = document.getElementById('luDays');
@@ -1384,6 +1445,8 @@
             ? (W.show.name || W.show.id)
             : (W.show.show_title || W.show.derived_tag);
     }
+    const FOLDER_ORD = {shuffle: 'shuffle', rotate: 'each show in turn',
+                        one_at_a_time: 'one show at a time'};
     function syncWiz() {
         if (W.primary) {
             document.getElementById('luRouteHint').style.display = 'none';
@@ -1412,11 +1475,26 @@
         document.getElementById('luKindHint').textContent = isFill
             ? 'authors a whole day-part; appointments and manual overrides win their cells'
             : 'claims one time slot on the chosen days';
+        // "At" / "around" (2026-12-07): only back-to-back stations, whose
+        // episodes run off the half hour, have a choice.
+        const timed = !isFill && stationBackToBack();
+        document.getElementById('luFieldTiming').style.display = timed ? '' : 'none';
+        document.getElementById('luTimAt').classList.toggle('on', W.timing !== 'around');
+        document.getElementById('luTimAround').classList.toggle('on', W.timing === 'around');
+        document.getElementById('luTimHint').textContent = W.timing === 'around'
+            ? 'starts at the first break between episodes after this time; the episodes before it run to their end'
+            : 'starts exactly on time; the episodes before it stop early, and the gap gets bumps and the Station ID';
         document.getElementById('luToWrap').style.display = isFill ? '' : 'none';
         document.getElementById('luTimeLab').innerHTML = isFill ? 'Range &amp; pick size' : 'Time &amp; slot';
+        const isFolder = W.src === 'folder';
         document.getElementById('luOrdSeq').parentElement.parentElement.style.display = isTag ? 'none' : '';
+        document.getElementById('luOrdSeq').style.display = isFolder ? 'none' : '';
+        document.getElementById('luOrdRot').style.display = isFolder ? '' : 'none';
+        document.getElementById('luOrdOne').style.display = isFolder ? '' : 'none';
         document.getElementById('luOrdSeq').classList.toggle('on', W.order === 'sequential');
         document.getElementById('luOrdShuf').classList.toggle('on', W.order === 'shuffle');
+        document.getElementById('luOrdRot').classList.toggle('on', W.order === 'rotate');
+        document.getElementById('luOrdOne').classList.toggle('on', W.order === 'one_at_a_time');
         document.getElementById('luAnchor').style.display = (!isTag && W.order === 'sequential' && !W.editing) ? '' : 'none';
         // Repeat spacing only steers RANDOM picks (shuffle shows, tag
         // pools) — an in-order run plays by its episode cursor and the
@@ -1430,7 +1508,7 @@
         // Picking an already-scheduled show offers the same-run /
         // rerun fork instead of silently minting a twin run.
         const hint = document.getElementById('luRouteHint');
-        const rprim = (!W.editing && !W.primary && W.show && !isTag)
+        const rprim = (!W.editing && !W.primary && W.show && !isTag && !isFolder)
             ? RULES.find(r => r.source_ref === W.show.derived_tag && !r.rerun_of
                 && r.source_type !== 'tag_pool'
                 && r.order_mode === 'sequential' && !r.one_shot_date)
@@ -1450,6 +1528,7 @@
         const annualOk = !W.annual || (W.af && W.at);
         if (W.show && daysOk && rangeOk && annualOk) {
             const ord = isTag ? 'pool shuffle'
+                : isFolder ? (FOLDER_ORD[W.order] || 'shuffle')
                 : (W.order === 'sequential' ? 'in order' : 'shuffle');
             const whenDays = (W.oneShot != null) ? W.oneShot : dayLabel(W.days);
             let winTxt = '';
@@ -1514,10 +1593,11 @@
             return p;
         }
         const isTag = W.src === 'tag_pool';
+        const isFolder = W.src === 'folder';
         const p = {
             station_name: selStation,
-            source_type: isTag ? 'tag_pool' : 'show',
-            source_ref: isTag ? W.show.id : W.show.derived_tag,
+            source_type: isTag ? 'tag_pool' : isFolder ? 'folder' : 'show',
+            source_ref: isTag ? W.show.id : isFolder ? (W.folder || []).map(x => x.derived_tag) : W.show.derived_tag,
             days: W.days,
             start_time: W.time,
             label: (W.wlabel || '').trim() || null,
@@ -1539,6 +1619,7 @@
         };
         if (p.one_shot_date) p.days = [];
         if (W.kind === 'fill') p.end_time = W.end;
+        if (stationBackToBack() || W.editing) p.timing = (W.kind === 'slot' && W.timing === 'around') ? 'around' : 'at';
         return p;
     }
     // Claim-stack save: a 409 'contested' answer means cells this rule

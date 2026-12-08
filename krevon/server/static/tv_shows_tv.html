@@ -69,27 +69,15 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
 .ktv-pill.foc .ktv-pill-key{color:#06222f}
 /* Search pill focus (reached by pressing Up from the top rail) */
 .ktv-pill.foc{background:var(--acc);color:#06222f;border-color:var(--acc);box-shadow:0 0 0 0.28vh rgba(70,182,232,.4)}
-/* ---- Search overlay (on-screen keyboard + live results) ---- */
-.sr-ov{position:fixed;inset:0;z-index:20;background:#070b12;display:none;flex-direction:column;color:var(--txt)}
+/* ---- Search overlay: the Krevon keyboard (krevon_keyboard.js) + live results ---- */
+.sr-ov{position:fixed;inset:0;z-index:20;background:#0b1220;display:none;flex-direction:column;color:var(--txt)}
 .sr-ov.on{display:flex}
-.sr-top{display:flex;align-items:center;gap:2.4vh;padding:3vh 3.7vh 2.2vh;border-bottom:0.093vh solid var(--border)}
-.sr-label{font-size:2.4vh;letter-spacing:.14em;color:var(--mut);text-transform:uppercase;white-space:nowrap}
-.sr-q{flex:1;min-height:6.4vh;display:flex;align-items:center;background:var(--scr);border:0.093vh solid #2c3850;border-radius:1.1vh;padding:0.6vh 2vh;font-size:3.8vh;font-weight:500;overflow:hidden;white-space:nowrap}
-.sr-q .ph{color:var(--mut);font-weight:400}
-.sr-cur{display:inline-block;width:0.28vh;height:4.2vh;margin-left:0.3vh;background:var(--acc);animation:srblink 1.05s steps(1) infinite}
-@keyframes srblink{50%{opacity:0}}
-.sr-hint{font-size:1.9vh;color:var(--mut);white-space:nowrap}
-.sr-body{flex:1;display:flex;gap:3vh;padding:2.6vh 3.7vh 3vh;overflow:hidden}
-.sr-kb{width:40%;max-width:80vh;display:flex;flex-direction:column;gap:1.3vh}
-.sr-kbrow{display:flex;gap:1.3vh}
-.key{flex:1;height:8.6vh;display:flex;align-items:center;justify-content:center;background:var(--bar);border:0.093vh solid #2c3850;border-radius:1.1vh;font-size:3.4vh;font-weight:500;color:var(--txt);cursor:pointer}
-.key.key-sp{font-size:2.3vh;letter-spacing:.03em;color:var(--mut)}
-.key.foc{background:var(--acc);color:#06222f;border-color:var(--acc);box-shadow:0 0 0 0.37vh rgba(70,182,232,.32)}
-.sr-results{flex:1;overflow-y:auto;overflow-x:hidden}
+.sr-field{padding-top:6.5vh}
+.sr-results{flex:1;overflow-y:auto;overflow-x:hidden;padding:2.2vh 3.7vh 3vh}
 .sr-results::-webkit-scrollbar{width:0;height:0}
 .sr-rhead{font-size:2.2vh;color:var(--mut);margin:0 0 1.6vh 0.9vh}
-.sr-grid{display:flex;flex-wrap:wrap;gap:2vh 2vh;align-content:flex-start;padding:0.9vh}
-.sr-empty{color:var(--mut);font-size:2.6vh;padding:3vh 0.9vh}
+.sr-grid{display:flex;flex-wrap:wrap;justify-content:center;gap:2vh 2vh;align-content:flex-start;padding:0.9vh}
+.sr-empty{color:var(--mut);font-size:2.6vh;padding:3vh 0.9vh;text-align:center}
 </style>
 </head>
 <body>
@@ -107,19 +95,14 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
     </div>
     <div class="ktv-toast" id="ktv-toast"><i class="ti ti-player-play" aria-hidden="true"></i><span id="ktv-toast-t"></span></div>
   </div>
-  <!-- Search overlay: on-screen keyboard (d-pad) + live-filtered results -->
+  <!-- Search overlay: the Krevon keyboard (one row of keys) + live-filtered results -->
   <div class="sr-ov" id="sr-ov">
-    <div class="sr-top">
-      <div class="sr-label"><i class="ti ti-search" aria-hidden="true"></i> Search</div>
-      <div class="sr-q" id="sr-q"><span id="sr-qt" class="ph">Type to search…</span><span class="sr-cur"></span></div>
-      <div class="sr-hint">▲▼◀▶ move · OK select · Back close</div>
-    </div>
-    <div class="sr-body">
-      <div class="sr-kb" id="sr-kb"></div>
-      <div class="sr-results" id="sr-results"></div>
-    </div>
+    <div class="sr-field" id="sr-field"></div>
+    <div id="sr-row"></div>
+    <div class="sr-results" id="sr-results"></div>
   </div>
 </div>
+<script src="/static/krevon_keyboard.js"></script>
 <script>
 (function(){
   var PAL=['#23415f','#5a3550','#3a5a3f','#6b5a2e','#2e4a6b','#4a2e6b','#5a3a2e','#2e5a55'];
@@ -154,8 +137,7 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
   // Search overlay state. ALLSHOWS is the full library (set in load()) so
   // typing filters instantly client-side — no per-keystroke round-trip.
   var ALLSHOWS=[];
-  var srOpen=false, srQuery='', srZone='kb';
-  var srKbR=0, srKbC=0, srKbWant=0;
+  var srOpen=false, srQuery='', srZone='kb', srKb=null;
   var srResCells=[], srResIdx=0, srResCols=1;
 
   // <img> with a fallback URL: tries `primary` (player-local cache,
@@ -349,44 +331,9 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
 
   // ---------------- Search overlay ----------------
   var srOv=document.getElementById('sr-ov');
-  var srKbEl=document.getElementById('sr-kb');
   var srResEl=document.getElementById('sr-results');
-  var srQt=document.getElementById('sr-qt');
-  // On-screen keyboard grid — the remote only forwards arrows/OK/Back, so
-  // the user types by d-pad. Special keys: SPACE / DEL (backspace) / CLEAR.
-  var KB=[
-    ['A','B','C','D','E','F','G'],
-    ['H','I','J','K','L','M','N'],
-    ['O','P','Q','R','S','T','U'],
-    ['V','W','X','Y','Z','0','1'],
-    ['2','3','4','5','6','7','8'],
-    ['9','SPACE','DEL','CLEAR']
-  ];
-  var KBLBL={SPACE:'space',DEL:'⌫',CLEAR:'clear'};
-
-  function renderKb(){
-    var html='';
-    KB.forEach(function(row,ri){
-      html+='<div class="sr-kbrow">';
-      row.forEach(function(key,ci){
-        var sp=KBLBL[key];
-        html+='<div class="key'+(sp?' key-sp':'')+'" data-r="'+ri+'" data-c="'+ci+'">'+esc(sp||key)+'</div>';
-      });
-      html+='</div>';
-    });
-    srKbEl.innerHTML=html;
-    Array.prototype.slice.call(srKbEl.querySelectorAll('.key')).forEach(function(el){
-      el.addEventListener('click',function(){
-        srKbR=+el.dataset.r; srKbC=+el.dataset.c; srKbWant=srKbC; srZone='kb';
-        pressKey(KB[srKbR][srKbC]);
-      });
-    });
-  }
-
-  function updateQ(){
-    if(srQuery){ srQt.textContent=srQuery; srQt.classList.remove('ph'); }
-    else { srQt.textContent='Type to search…'; srQt.classList.add('ph'); }
-  }
+  var srFieldEl=document.getElementById('sr-field');
+  var srRowEl=document.getElementById('sr-row');
 
   // Columns in the wrapped results grid = cells sharing row-0's offsetTop.
   // Computed from the live layout so up/down works at any resolution.
@@ -421,11 +368,7 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
   }
 
   function paintSearch(){
-    Array.prototype.slice.call(srKbEl.querySelectorAll('.key')).forEach(function(el){el.classList.remove('foc');});
-    if(srZone==='kb'){
-      var kel=srKbEl.querySelector('.key[data-r="'+srKbR+'"][data-c="'+srKbC+'"]');
-      if(kel) kel.classList.add('foc');
-    }
+    if(srKb) srKb.active(srZone==='kb');
     srResCells.forEach(function(el){el.classList.remove('foc');});
     if(srZone==='results' && srResCells[srResIdx]){
       var rel=srResCells[srResIdx];
@@ -436,27 +379,22 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
 
   function openSearch(){
     setHead(false);
-    srOpen=true; srQuery=''; srZone='kb'; srKbR=0; srKbC=0; srKbWant=0;
+    srOpen=true; srQuery=''; srZone='kb';
     // Show the overlay BEFORE rendering: gridCols() reads offsetTop (needs
     // layout) and result <img>s must be created in a VISIBLE container or
     // WKWebView's lazy-load skips images first laid out while hidden.
     srOv.classList.add('on');
-    renderKb(); updateQ(); renderResults();
+    srKb=KrevonKeyboard.create({
+      field:srFieldEl, row:srRowEl, kind:'search', prompt:'Show title',
+      onText:function(q){ srQuery=q; renderResults(); paintSearch(); }
+    });
+    renderResults();
     paintSearch();
   }
   function closeSearch(){
+    if(srKb){ srKb.close(); srKb=null; }
     srOpen=false; srOv.classList.remove('on');
     paint();   // restore the rail focus we left behind
-  }
-
-  function pressKey(key){
-    if(key==='SPACE') srQuery+=' ';
-    else if(key==='DEL') srQuery=srQuery.slice(0,-1);
-    else if(key==='CLEAR') srQuery='';
-    else srQuery+=key;
-    updateQ();
-    renderResults();     // resets srResIdx to 0
-    paintSearch();
   }
 
   function toResults(){
@@ -472,31 +410,30 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
     location.href='show_tv.html?show='+encodeURIComponent(tag);
   }
 
-  function srKey(k){
-    if(k==='Escape'){ closeSearch(); return; }
+  // The keys: ◀ ▶ OK on the row (and typing, Backspace); ▼ into the
+  // matches, ▲ from their top row back to the keys; Back from the matches
+  // returns to the keys, from the keys closes.
+  function srKey(e){
+    var k=e.key;
     if(srZone==='kb'){
-      var rowLen=KB[srKbR].length;
-      if(k==='ArrowUp'){ if(srKbR>0){srKbR--; srKbC=Math.min(srKbWant,KB[srKbR].length-1); paintSearch();} }
-      else if(k==='ArrowDown'){ if(srKbR<KB.length-1){srKbR++; srKbC=Math.min(srKbWant,KB[srKbR].length-1); paintSearch();} }
-      else if(k==='ArrowLeft'){ if(srKbC>0){srKbC--; srKbWant=srKbC; paintSearch();} }
-      else if(k==='ArrowRight'){ if(srKbC<rowLen-1){srKbC++; srKbWant=srKbC; paintSearch();} else { toResults(); } }
-      else if(k==='Enter'||k===' '){ pressKey(KB[srKbR][srKbC]); }
-      else if(k==='PageDown'){ toResults(); }
-    } else {
-      var cols=srResCols, n=srResCells.length;
-      if(!n){ srZone='kb'; paintSearch(); return; }
-      if(k==='ArrowLeft'){ if(srResIdx%cols===0){ srZone='kb'; paintSearch(); } else { srResIdx--; paintSearch(); } }
-      else if(k==='ArrowRight'){ if(srResIdx%cols!==cols-1 && srResIdx<n-1){ srResIdx++; paintSearch(); } }
-      else if(k==='ArrowUp'){ if(srResIdx-cols>=0){ srResIdx-=cols; paintSearch(); } else { srZone='kb'; paintSearch(); } }
-      else if(k==='ArrowDown'){ if(srResIdx+cols<n){ srResIdx+=cols; paintSearch(); } }
-      else if(k==='Enter'||k===' '){ srActivate(); }
-      else if(k==='PageUp'){ srZone='kb'; paintSearch(); }
+      if(k==='Escape'){ closeSearch(); return; }
+      if(k==='ArrowDown'||k==='PageDown'){ toResults(); return; }
+      if(k==='ArrowUp') return;
+      srKb.key(e);
+      return;
     }
+    var cols=srResCols, n=srResCells.length;
+    if(!n||k==='Escape'||k==='PageUp'){ srZone='kb'; paintSearch(); return; }
+    if(k==='ArrowLeft'){ if(srResIdx%cols>0){ srResIdx--; paintSearch(); } }
+    else if(k==='ArrowRight'){ if(srResIdx%cols!==cols-1 && srResIdx<n-1){ srResIdx++; paintSearch(); } }
+    else if(k==='ArrowUp'){ if(srResIdx-cols>=0){ srResIdx-=cols; paintSearch(); } else { srZone='kb'; paintSearch(); } }
+    else if(k==='ArrowDown'){ if(srResIdx+cols<n){ srResIdx+=cols; paintSearch(); } }
+    else if(k==='Enter'||k===' '){ srActivate(); }
   }
 
   document.addEventListener('keydown',function(e){
     var k=e.key;
-    if(srOpen){ srKey(k); e.preventDefault(); return; }
+    if(srOpen){ srKey(e); e.preventDefault(); return; }
     if(headFocus){
       if(k==='ArrowDown'){ setHead(false); r=0;c=0;want=0;first=false; paint(); }
       else if(k==='Enter'||k===' '){ openSearch(); }

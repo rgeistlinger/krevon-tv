@@ -53,11 +53,14 @@ def _feature_seconds(plan_json: str) -> float:
 
 def _off_grid_stations() -> set:
     """Stations whose blocks aren't on the half-hour grid at all
-    (playlist stations: one block per video)."""
+    (playlist stations: one block per video; back-to-back stations:
+    episodes one after another)."""
     try:
+        from krevon import commercials_mode
         from krevon.station_manager import StationManager
         return {s.get("network_name") for s in StationManager().stations
-                if (s.get("network_type") or "standard") != "standard"}
+                if (s.get("network_type") or "standard") != "standard"
+                or commercials_mode.is_back_to_back(s)}
     except Exception:  # noqa: BLE001
         return set()
 

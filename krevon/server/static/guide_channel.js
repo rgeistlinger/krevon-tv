@@ -1180,9 +1180,15 @@
         }
         overlapping.sort((a, b) => a.s - b.s);
 
+        // A back-to-back station (2026-12-07) plays several episodes of
+        // one show in a row, off the half hour: one cell with the show's
+        // name (the info banner still names the episode on now).
+        const runs = (station && station.commercials === 'back_to_back')
+            ? mergeShowRuns(overlapping) : overlapping;
+
         const out = [];
         let cursor = anchor;
-        for (const item of overlapping) {
+        for (const item of runs) {
             const visStart = Math.max(item.s, anchor);
             const visEnd = Math.min(item.e, endMs);
             if (visStart > cursor) {
@@ -1221,8 +1227,9 @@
                     startedEarlier: item.s < anchor,
                     endsLater: item.e > endMs,
                     showTitle: content.show_title || null,
-                    episodeTitle: content.episode_title || null,
+                    episodeTitle: item.merged ? null : (content.episode_title || null),
                     tag: content.tag || null,
+                    startMs: item.s,
                 });
             }
             cursor = visEnd;
@@ -1246,6 +1253,37 @@
 
         return out;
     }
+
+    // Consecutive blocks of the same show, end to start, as one item.
+    function mergeShowRuns(items) {
+        const showOf = it => {
+            const c = Array.isArray(it.block.content) ? (it.block.content[0] || {}) : (it.block.content || {});
+            return (c.show_title || '').trim();
+        };
+        const out = [];
+        for (const it of items) {
+            const prev = out[out.length - 1];
+            const show = showOf(it);
+            if (prev && show && prev.show === show && Math.abs(prev.e - it.s) < 2000) {
+                prev.e = it.e;
+                prev.merged = true;
+                continue;
+            }
+            out.push({block: it.block, s: it.s, e: it.e, show, merged: false});
+        }
+        return out;
+    }
+
+    // "7:23" — a cell that starts off the half hour shows its start.
+    function offGridLabel(ms) {
+        const d = new Date(ms);
+        if (d.getMinutes() % 30 === 0 && d.getSeconds() === 0) return '';
+        const h = d.getHours() % 12 || 12;
+        return `${h}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+
+    // Under this many seconds a cell is a sliver: no title, just its edge.
+    const SLIVER_SECONDS = 6 * 60;
 
     function buildBlockCell(cell) {
         const el = document.createElement('div');
@@ -1280,7 +1318,13 @@
         // Build title text. Show name preferred over filename-derived
         // title, with leading/trailing chevrons for blocks that extend
         // past the visible window.
-        const title = (cell.showTitle || cell.title || '').trim() || 'Untitled';
+        let title = (cell.showTitle || cell.title || '').trim() || 'Untitled';
+        const sliver = !cell.isPlaceholder && !cell.isOffAir && cell.widthSeconds < SLIVER_SECONDS;
+        if (sliver) title = '';
+        else if (cell.startMs && !cell.startedEarlier) {
+            const at = offGridLabel(cell.startMs);
+            if (at) title = `${at} ${title}`;
+        }
         if (cell.startedEarlier) {
             const lead = document.createElement('span');
             lead.className = 'chevron-leading';

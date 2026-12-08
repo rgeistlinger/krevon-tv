@@ -160,7 +160,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     <div class="p-page-title">
       <div>
         <h1>Convert</h1>
-        <p class="desc">Re-encode source media into a streaming-friendly container. By default the output is a sibling <code>.converted.&lt;ext&gt;</code> file and the source is left untouched; turn on <strong>Replace original</strong> below to swap the converted file in-place and quarantine the source.</p>
+        <p class="desc">Re-encode source media, or copy it unchanged into a new container (<strong>Copy</strong>), for smoother streaming. By default the output is a sibling <code>.converted.&lt;ext&gt;</code> file and the source is left untouched; turn on <strong>Replace original</strong> below to swap the converted file in-place and quarantine the source.</p>
       </div>
       <div>
         <button id="tx-clear-done" class="pure-button" type="button" title="Delete all completed (done) jobs from this list. Queued/running/failed are kept.">Clear completed</button>
@@ -175,6 +175,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       read pathologies that cause those failures.
       <strong>MKV</strong> is recommended for content with embedded subtitles or multiple audio tracks;
       <strong>MP4</strong> is the broadly compatible alternative.
+      <br><br>
+      <strong>MP4s slow to start away from home:</strong> an MP4 keeps its index in one block
+      (often at the end of the file, up to ~20&nbsp;MB for an hour of video) that a player
+      has to download whole before the first frame. On the home network that takes a
+      moment; on a phone or over the internet it can take half a minute. An MKV's index is
+      a few kilobytes. Choose <strong>MKV</strong> with video <strong>Copy</strong>: the same
+      picture, sound and subtitles in the new container, nothing re-encoded, as fast as the
+      disk allows. With <strong>Replace original</strong> the library, schedules, chapter
+      and break points all follow the file.
     </div>
 
     <div class="tx-card">
@@ -214,6 +223,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               <option value="hevc_nvenc">H.265 (NVENC · GPU — fast)</option>
               <option value="libx264" selected>H.264 (libx264 · CPU — best size)</option>
               <option value="libx265">H.265 (libx265 · CPU — best size)</option>
+              <option value="copy">Copy — no re-encode (new container only, lossless)</option>
             </select>
           </div>
           <div>
@@ -298,6 +308,15 @@ async function init() {
   document.getElementById('tx-fmt-load').addEventListener('click', loadFormatFiles);
   loadFormats();
   loadEncoders();
+  // Copy re-encodes nothing: quality and speed don't apply.
+  const vsel = document.getElementById('tx-vcodec');
+  const syncCopy = () => {
+    const copy = vsel.value === 'copy';
+    document.getElementById('tx-crf').disabled = copy;
+    document.getElementById('tx-preset').disabled = copy;
+  };
+  vsel.addEventListener('change', syncCopy);
+  syncCopy();
   refresh();
 }
 

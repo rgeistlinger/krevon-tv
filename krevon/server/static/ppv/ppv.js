@@ -33,17 +33,6 @@
     window.addEventListener('pageshow', () => { pageLeaving = false; });
 
     const ALL_GENRES = 'All Genres';
-    // The search keyboard: the remote only has arrows and OK, so letters
-    // are picked off a grid (the TV Shows page's, 2026-12-06).
-    const SEARCH_KEYS = [
-        ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
-        ['H', 'I', 'J', 'K', 'L', 'M', 'N'],
-        ['O', 'P', 'Q', 'R', 'S', 'T', 'U'],
-        ['V', 'W', 'X', 'Y', 'Z', '0', '1'],
-        ['2', '3', '4', '5', '6', '7', '8'],
-        ['9', 'SPACE', 'DEL', 'CLEAR'],
-    ];
-    const SEARCH_KEY_LABELS = { SPACE: 'space', DEL: '⌫', CLEAR: 'clear' };
     const TWICE_MS = 400;            // second press inside this = letter jump
     const SWAP_MS = 500;             // poster leaves, then the next one arrives
     const CREDITS_EVERY_MS = 15000;
@@ -140,8 +129,7 @@
             this.searchOpen = false;
             this.searchQuery = '';
             this.searchZone = 'keys';   // 'keys' | 'results'
-            this.searchRow = 0;
-            this.searchCol = 0;
+            this.searchKb = null;       // the Krevon keyboard while searching
             this.searchHits = [];       // the movies matching the query
             this.searchAt = 0;          // the focused result
             this.searchCols = 1;        // results per row, from the layout
@@ -362,8 +350,6 @@
             this.searchOpen = true;
             this.searchQuery = '';
             this.searchZone = 'keys';
-            this.searchRow = 0;
-            this.searchCol = 0;
             this.stopSlideshow();
             const panel = el('search');
             // Shown before the results are drawn: the grid's columns come
@@ -371,8 +357,16 @@
             // while hidden (the TV Shows page found that).
             panel.classList.add('is-shown');
             panel.setAttribute('aria-hidden', 'false');
-            this.drawSearchKeys();
+            this.searchKb = window.KrevonKeyboard.create({
+                field: el('searchField'), row: el('searchRow'), kind: 'search', prompt: 'Movie title',
+                onText: (q) => { this.searchQuery = q; this.searchChanged(); },
+            });
             this.searchChanged();
+        }
+
+        /** The keyboard's typing done with (the search closed or a movie picked). */
+        dropSearchKb() {
+            if (this.searchKb) { this.searchKb.close(); this.searchKb = null; }
         }
 
         /** Back without picking: the list as it was. */
@@ -381,29 +375,8 @@
             panel.classList.remove('is-shown');
             panel.setAttribute('aria-hidden', 'true');
             this.searchOpen = false;
+            this.dropSearchKb();
             this.armIdle();
-        }
-
-        drawSearchKeys() {
-            const box = el('searchKb');
-            box.innerHTML = SEARCH_KEYS.map((row, r) => '<div class="search-kbrow">' + row.map((key, c) => {
-                const label = SEARCH_KEY_LABELS[key];
-                return `<div class="search-key${label ? ' is-word' : ''}" data-r="${r}" data-c="${c}">${escapeHtml(label || key)}</div>`;
-            }).join('') + '</div>').join('');
-            box.querySelectorAll('.search-key').forEach((key) => key.addEventListener('click', () => {
-                this.searchZone = 'keys';
-                this.searchRow = Number(key.dataset.r);
-                this.searchCol = Number(key.dataset.c);
-                this.typeKey(SEARCH_KEYS[this.searchRow][this.searchCol]);
-            }));
-        }
-
-        typeKey(key) {
-            if (key === 'SPACE') this.searchQuery += ' ';
-            else if (key === 'DEL') this.searchQuery = this.searchQuery.slice(0, -1);
-            else if (key === 'CLEAR') this.searchQuery = '';
-            else this.searchQuery += key;
-            this.searchChanged();
         }
 
         /** The movies whose titles hold every word typed, in channel order. */
@@ -417,9 +390,6 @@
         }
 
         searchChanged() {
-            const text = el('searchText');
-            text.textContent = this.searchQuery || 'Type a title…';
-            text.classList.toggle('is-empty', !this.searchQuery);
             this.searchHits = this.matches(this.searchQuery);
             this.searchAt = 0;
             const n = this.searchHits.length;
@@ -447,10 +417,7 @@
         }
 
         paintSearch() {
-            el('searchKb').querySelectorAll('.search-key').forEach((key) => {
-                key.classList.toggle('is-focus', this.searchZone === 'keys' &&
-                    Number(key.dataset.r) === this.searchRow && Number(key.dataset.c) === this.searchCol);
-            });
+            if (this.searchKb) this.searchKb.active(this.searchZone === 'keys');
             const cells = el('searchGrid').querySelectorAll('.search-hit');
             cells.forEach((cell, i) => cell.classList.toggle('is-focus', this.searchZone === 'results' && i === this.searchAt));
             if (this.searchZone === 'results' && cells[this.searchAt]) {
@@ -467,6 +434,7 @@
             panel.classList.remove('is-shown');
             panel.setAttribute('aria-hidden', 'true');
             this.searchOpen = false;
+            this.dropSearchKb();
             this.genreAt = 0;
             if (query) {
                 this.view = this.searchHits;
@@ -482,68 +450,34 @@
             this.armIdle();
         }
 
+        /** The keys while searching: left/right/OK on the row (and typing,
+         *  Backspace, Play/Pause); down into the matches and up from their
+         *  top row back; Back from the matches to the keys, from the keys out. */
         searchKey(e) {
-            const typed = e.key && e.key.length === 1 && /[a-z0-9 ]/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey;
-            if (typed) {
-                // A real keyboard types straight in.
-                e.preventDefault();
-                this.takeRemote();
-                this.typeKey(e.key === ' ' ? 'SPACE' : e.key.toUpperCase());
-                return;
-            }
-            const keys = this.searchZone === 'keys';
-            switch (e.key) {
-                case 'Escape':
-                    e.preventDefault(); this.closeSearch(); return;
-                case 'Backspace':
-                    // A keyboard's Backspace deletes; with nothing typed (or
-                    // a remote's Back) it closes.
-                    e.preventDefault();
-                    if (this.searchQuery) this.typeKey('DEL'); else this.closeSearch();
-                    return;
-                case 'Enter':
-                    e.preventDefault();
-                    if (keys) this.typeKey(SEARCH_KEYS[this.searchRow][this.searchCol]);
-                    else this.pickSearchHit();
-                    return;
-                case 'ArrowUp':
-                case 'ArrowDown':
-                case 'ArrowLeft':
-                case 'ArrowRight':
-                    e.preventDefault();
-                    this.moveSearch(e.key);
-                    return;
-                default:
-                    return;   // everything else is swallowed while searching
-            }
-        }
-
-        moveSearch(key) {
+            this.takeRemote();
             if (this.searchZone === 'keys') {
-                const rows = SEARCH_KEYS.length;
-                if (key === 'ArrowUp') this.searchRow = Math.max(0, this.searchRow - 1);
-                if (key === 'ArrowDown') this.searchRow = Math.min(rows - 1, this.searchRow + 1);
-                const width = SEARCH_KEYS[this.searchRow].length;
-                if (key === 'ArrowLeft') this.searchCol = Math.max(0, this.searchCol - 1);
-                if (key === 'ArrowRight') {
-                    if (this.searchCol >= width - 1 && this.searchHits.length) {
-                        this.searchZone = 'results';
-                        this.searchAt = 0;
-                    } else {
-                        this.searchCol = Math.min(width - 1, this.searchCol + 1);
-                    }
+                if (e.key === 'Escape') { e.preventDefault(); this.closeSearch(); return; }
+                if (e.key === 'ArrowDown' || e.key === 'PageDown') {
+                    e.preventDefault();
+                    if (this.searchHits.length) { this.searchZone = 'results'; this.searchAt = 0; this.paintSearch(); }
+                    return;
                 }
-                this.searchCol = Math.min(this.searchCol, SEARCH_KEYS[this.searchRow].length - 1);
-            } else {
-                const cols = this.searchCols;
-                const n = this.searchHits.length;
-                if (key === 'ArrowLeft') {
-                    if (this.searchAt % cols === 0) this.searchZone = 'keys';
-                    else this.searchAt -= 1;
-                }
-                if (key === 'ArrowRight' && this.searchAt % cols < cols - 1 && this.searchAt + 1 < n) this.searchAt += 1;
-                if (key === 'ArrowUp' && this.searchAt - cols >= 0) this.searchAt -= cols;
-                if (key === 'ArrowDown' && this.searchAt + cols < n) this.searchAt += cols;
+                if (e.key === 'ArrowUp') { e.preventDefault(); return; }
+                if (this.searchKb && this.searchKb.key(e)) e.preventDefault();
+                return;   // everything else is swallowed while searching
+            }
+            const cols = this.searchCols;
+            const n = this.searchHits.length;
+            e.preventDefault();
+            switch (e.key) {
+                case 'Escape': case 'PageUp': case 'Backspace':
+                    this.searchZone = 'keys'; break;
+                case 'Enter': this.pickSearchHit(); return;
+                case 'ArrowLeft': if (this.searchAt % cols > 0) this.searchAt -= 1; break;
+                case 'ArrowRight': if (this.searchAt % cols < cols - 1 && this.searchAt + 1 < n) this.searchAt += 1; break;
+                case 'ArrowUp': if (this.searchAt - cols >= 0) this.searchAt -= cols; else this.searchZone = 'keys'; break;
+                case 'ArrowDown': if (this.searchAt + cols < n) this.searchAt += cols; break;
+                default: return;
             }
             this.paintSearch();
         }

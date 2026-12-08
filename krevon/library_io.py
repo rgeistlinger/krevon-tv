@@ -132,7 +132,48 @@ _REALPATH_KEYED = (
 # Keyed on the relative library path instead.
 _RELPATH_KEYED = (
     ("tag_assignments", "item_path"),
+    # The per-station catalog keeps the library form too (2026-12-07: a
+    # converted or renamed file's realpath moved here but its path did not).
+    ("catalog_entries", "path"),
 )
+
+
+def repair_catalog_paths(db_path: str) -> int:
+    """Catalog rows whose path still names a file's old name after a
+    rename or conversion moved its realpath (those moves carried the
+    realpath only, before 2026-12-07): the path is set to the library's,
+    or the row is removed when the station already has one under the new
+    name (a duplicate). Once at master start; a second run finds none.
+    Works in small batches so the write lock is never held for long.
+    Returns rows changed or removed."""
+    from krevon.db_util import connect_db
+    with connect_db(db_path) as db:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"catalog_entries", "library_entries"} <= tables:
+            return 0
+        rows = db.execute(
+            "SELECT ce.rowid, le.path, EXISTS (SELECT 1 FROM catalog_entries x WHERE "
+            "x.station = ce.station AND x.tag IS ce.tag AND x.path = le.path) "
+            "FROM catalog_entries ce JOIN library_entries le ON le.realpath = ce.realpath "
+            "WHERE le.path IS NOT NULL AND le.path != ce.path").fetchall()
+    fix = [(path, rowid) for rowid, path, twin in rows if not twin]
+    drop = [(rowid,) for rowid, path, twin in rows if twin]
+    for sql, batch_rows in (("UPDATE OR IGNORE catalog_entries SET path = ? WHERE rowid = ?", fix),
+                            ("DELETE FROM catalog_entries WHERE rowid = ?", drop)):
+        _in_batches(db_path, sql, batch_rows)
+    if rows:
+        _log.info("catalog: %d rows now name their file as the library does, %d duplicates removed",
+                  len(fix), len(drop))
+    return len(rows)
+
+
+def _in_batches(db_path: str, sql: str, rows, size: int = 500) -> None:
+    """executemany in short transactions: other writers get the lock between."""
+    from krevon.db_util import connect_db
+    for i in range(0, len(rows), size):
+        with connect_db(db_path) as db:
+            db.executemany(sql, rows[i:i + size])
+            db.commit()
 
 
 def moved_relpath(old_realpath: str, new_realpath: str,
@@ -198,7 +239,170 @@ def migrate_path_keyed_rows(cursor, old_realpath: str, new_realpath: str,
                 moved[table] = cursor.rowcount
         except Exception:  # noqa: BLE001 — table/column not created yet
             continue
+    if old_path and new_path and old_path != new_path:
+        # A station that already lists the file under its new name kept
+        # the old row (OR IGNORE): that one is a duplicate now.
+        try:
+            cursor.execute(
+                "DELETE FROM catalog_entries WHERE path = ? AND EXISTS (SELECT 1 FROM "
+                "catalog_entries x WHERE x.station = catalog_entries.station "
+                "AND x.tag IS catalog_entries.tag AND x.path = ?)", (old_path, new_path))
+            if cursor.rowcount:
+                moved["catalog_entries duplicates"] = cursor.rowcount
+        except Exception:  # noqa: BLE001 — table not created yet
+            pass
+    if old_realpath and new_realpath and old_realpath != new_realpath:
+        n = _relink_episode_still(cursor, old_realpath, new_realpath)
+        if n:
+            moved["episode_still_path"] = n
     return moved
+
+
+# ---- episode stills follow their file (2026-12-07) ------------------------
+#
+# A still is cached as runtime/episode_stills/<sha1(realpath)[:16]><ext> and
+# linked as "/library/episode-still?realpath=<the realpath>". When the file
+# moves, the link is rewritten in the move's own transaction, and the move of
+# the cached image is written down beside it (episode_still_moves); the image
+# itself is moved only once that is committed (apply_episode_still_moves), so
+# a move that rolls back leaves the image where its link still points.
+
+_STILL_URL = "/library/episode-still?realpath="
+_STILL_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+
+
+def _still_url(realpath: str) -> str:
+    from urllib.parse import quote
+    return _STILL_URL + quote(realpath, safe="")
+
+
+def ensure_still_moves(conn) -> None:
+    """Create episode_still_moves when missing: at start (krevon/db_schema.py)."""
+    conn.execute("CREATE TABLE IF NOT EXISTS episode_still_moves ("
+                 "id INTEGER PRIMARY KEY, old_realpath TEXT NOT NULL, new_realpath TEXT NOT NULL)")
+
+
+def _relink_episode_still(cursor, old_realpath: str, new_realpath: str) -> int:
+    """Point the still links at the new realpath and note the image move."""
+    old_url, new_url = _still_url(old_realpath), _still_url(new_realpath)
+    changed = 0
+    for table in ("library_entries", "catalog_entries"):
+        try:
+            cursor.execute(f"UPDATE {table} SET episode_still_path = ? WHERE episode_still_path = ?",
+                           (new_url, old_url))
+            changed += cursor.rowcount or 0
+        except Exception:  # noqa: BLE001 — table/column not created yet
+            continue
+    try:
+        cursor.execute("INSERT INTO episode_still_moves (old_realpath, new_realpath) VALUES (?, ?)",
+                       (old_realpath, new_realpath))
+    except Exception:  # noqa: BLE001 — no such table (a TV's copy): the image stays put
+        pass
+    return changed
+
+
+def apply_episode_still_moves(db_path: str, still_dir: Optional[str] = None) -> int:
+    """Move the cached images of committed moves, in the order they were
+    made (a renumber goes A → pending → B), with the TMDB note that marks
+    an image as TMDB's. Returns how many images moved."""
+    from krevon.db_util import connect_db
+    from krevon import tmdb_image_cache
+    still_dir = still_dir or tmdb_image_cache.EPISODE_STILL_DIR
+    name = tmdb_image_cache._sha1_basename
+    with connect_db(db_path) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                          "AND name='episode_still_moves'").fetchone():
+            return 0
+        rows = db.execute("SELECT id, old_realpath, new_realpath FROM episode_still_moves "
+                          "ORDER BY id").fetchall()
+    if not rows:
+        return 0
+    moved_names = []
+    dropped_names = []
+    done_ids = []
+    for row_id, old, new in rows:
+        done_ids.append(row_id)
+        if not os.path.isdir(still_dir):
+            continue
+        if any(os.path.exists(os.path.join(still_dir, name(new) + e)) for e in _STILL_EXTS):
+            # The new file has its own still already: the old one is left
+            # over, and nothing is left behind.
+            for ext in _STILL_EXTS:
+                try:
+                    os.remove(os.path.join(still_dir, name(old) + ext))
+                    dropped_names.append(name(old))
+                except OSError:
+                    pass
+            continue
+        for ext in _STILL_EXTS:
+            src = os.path.join(still_dir, name(old) + ext)
+            if os.path.exists(src):
+                try:
+                    os.replace(src, os.path.join(still_dir, name(new) + ext))
+                    moved_names.append((name(old), name(new)))
+                except OSError as e:
+                    _log.warning("episode still not moved (%s): %s", src, e)
+                break
+    if moved_names or dropped_names:
+        try:
+            from krevon import tmdb_refresh
+            tmdb_refresh.rename_image_notes("still", moved_names, drop=dropped_names)
+        except Exception as e:  # noqa: BLE001 — the image moved; only its note is behind
+            _log.warning("TMDB notes for moved stills not updated: %s", e)
+    with connect_db(db_path) as db:
+        db.executemany("DELETE FROM episode_still_moves WHERE id = ?", [(i,) for i in done_ids])
+        db.commit()
+    if moved_names or dropped_names:
+        _log.info("episode stills: %d moved with their files, %d left over removed",
+                  len(moved_names), len(dropped_names))
+    return len(moved_names) + len(dropped_names)
+
+
+def repair_episode_still_links(db_path: str) -> int:
+    """Stills left behind by moves made before stills followed their file:
+    a row whose link names a realpath the library no longer has gets a link
+    to its own realpath, and the image is moved to match. Once at master
+    start; a second run finds none. Reads first, then writes in small
+    batches by rowid, so the write lock is never held for long. Returns
+    how many links changed."""
+    from urllib.parse import unquote
+    from krevon.db_util import connect_db
+    updates = {}
+    moves = []
+    with connect_db(db_path) as db:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "library_entries" not in tables:
+            return 0
+        known = {r[0] for r in db.execute("SELECT realpath FROM library_entries")}
+        noted = set()
+        for table in ("library_entries", "catalog_entries"):
+            if table not in tables:
+                continue
+            cols = {r[1] for r in db.execute(f"PRAGMA table_info({table})")}
+            if not {"episode_still_path", "realpath"} <= cols:
+                continue
+            fixes = []
+            for rowid, realpath, url in db.execute(
+                    f"SELECT rowid, realpath, episode_still_path FROM {table} "
+                    "WHERE episode_still_path LIKE ?", (_STILL_URL + "%",)):
+                linked = unquote(url[len(_STILL_URL):])
+                if not realpath or linked == realpath or linked in known or realpath not in known:
+                    continue
+                fixes.append((_still_url(realpath), rowid))
+                if (linked, realpath) not in noted:
+                    noted.add((linked, realpath))
+                    moves.append((linked, realpath))
+            updates[table] = fixes
+    for table, fixes in updates.items():
+        _in_batches(db_path, f"UPDATE {table} SET episode_still_path = ? WHERE rowid = ?", fixes)
+    if moves and "episode_still_moves" in tables:
+        _in_batches(db_path, "INSERT INTO episode_still_moves (old_realpath, new_realpath) "
+                    "VALUES (?, ?)", moves)
+    changed = sum(len(f) for f in updates.values())
+    if changed:
+        _log.info("episode stills: %d links now name their file", changed)
+    apply_episode_still_moves(db_path)
+    return changed
 
 
 def _renamed_folder(old_realpath: str, new_realpath: str):
@@ -3105,6 +3309,7 @@ class LibraryIO:
                 """SELECT
                        id,
                        realpath,
+                       path,
                        track_number,
                        COALESCE(track_title_override, track_title, title)
                            AS track_title,
@@ -3219,7 +3424,7 @@ class LibraryIO:
                 return None
             c.execute("""
                 SELECT mt.position, mt.entry_id,
-                       le.realpath, le.track_number,
+                       le.realpath, le.path, le.track_number,
                        COALESCE(le.track_title_override, le.track_title,
                                 le.title) AS track_title,
                        le.artist, le.derived_tag, le.album,
@@ -3235,6 +3440,9 @@ class LibraryIO:
                     "position": r["position"],
                     "entry_id": r["entry_id"],
                     "realpath": r["realpath"],
+                    # What a TV plays: the stored form (media/<folder>/...);
+                    # realpath is the master's own disk path (2026-12-07).
+                    "path": r["path"],
                     "track_number": r["track_number"],
                     "track_title": r["track_title"] or "Untitled",
                     "artist": r["artist"] or r["derived_tag"],
@@ -3618,6 +3826,7 @@ class LibraryIO:
             albums_by_key[key]["tracks"].append({
                 "id": r.get("id"),
                 "realpath": r.get("realpath"),
+                "path": r.get("path"),
                 "track_number": r.get("track_number"),
                 "track_title": (r.get("track_title_override")
                                 or r.get("track_title")

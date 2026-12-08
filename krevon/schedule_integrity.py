@@ -117,7 +117,11 @@ def audit_schedule_integrity(
             # The off_grid_* checks would fire on every block. Skip
             # grid alignment for them but still run continuity +
             # plan-duration checks.
-            grid_aligned = (sc.get("network_type") or "").lower() != "playlist"
+            # Back-to-back stations (no commercials, episodes back to
+            # back) are off the grid by design, like playlists.
+            from krevon import commercials_mode as _cm
+            grid_aligned = ((sc.get("network_type") or "").lower() != "playlist"
+                            and not _cm.is_back_to_back(sc))
             is_v2 = str(sc.get("scheduler_version", "v1")).lower() == "v2"
             station_report = _audit_one_station(
                 conn, station, increment, sio,

@@ -146,9 +146,9 @@ class ComingUpBumperAgent:
         for station in stations:
             if self._stop.is_set() or rendered >= cap:
                 break
-            # Commercial-free stations loop the Coming Up card through
-            # their break gaps (catalog._coming_up_gap_candidate,
-            # 2026-09-26), so the agent renders for them too.
+            # Commercial-free stations end every block with the card
+            # (LiquidBlock.make_plan, 2026-12-07), so the agent renders
+            # for them too.
             if not (station.get("coming_up_bumper")
                     or station.get("commercial_free")):
                 continue
@@ -225,11 +225,17 @@ class ComingUpBumperAgent:
             stations = os.listdir(bumpers_root)
         except OSError:
             return 0
+        live = _station_folders()
         for st in stations:
             if self._stop.is_set():
                 break
             d = os.path.join(bumpers_root, st)
             if not os.path.isdir(d):
+                continue
+            if live is not None and st not in live:
+                # A station that no longer exists (deleted): its cards
+                # and then its folder go now, not as they age out.
+                reaped += _clear_gone_station(d)
                 continue
             station_name = None     # looked up once a file needs it
             try:
@@ -286,6 +292,58 @@ class ComingUpBumperAgent:
                 "coming_up_bumper_agent: reaped %d stale bumper(s), "
                 "freed %.1f MB", reaped, freed / 1e6)
         return reaped
+
+
+def _station_folders() -> Optional[set]:
+    """The Coming Up folder names of the stations there are, or None when
+    the list can't be read (then no folder counts as a removed station's)."""
+    try:
+        from krevon.coming_up_bumper import _safe_token
+        from krevon.station_manager import StationManager
+        names = [s.get("network_name") for s in StationManager().stations
+                 if isinstance(s, dict) and s.get("network_name")]
+    except (Exception, SystemExit):  # noqa: BLE001 — no settings to read
+        return None
+    if not names:
+        return None
+    return {_safe_token(n) for n in names} | set(names)
+
+
+def _clear_gone_station(d: str) -> int:
+    """Remove a removed station's cards (boundary-keyed .mp4, their .key,
+    failed .tmp.mp4) and then its folder when nothing else is in it.
+    Anything else in the folder is left alone. Returns MP4s removed."""
+    n = 0
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return 0
+    for fn in names:
+        fp = os.path.join(d, fn)
+        card = False
+        if fn.endswith(".tmp.mp4") or fn.endswith(".mp4.key"):
+            card = True
+        elif fn.endswith(".mp4"):
+            try:
+                datetime.datetime.strptime(fn[:-len(".mp4")], "%Y%m%dT%H%M%S")
+                card = True
+            except ValueError:
+                card = False
+        if not card or not os.path.isfile(fp):
+            continue
+        try:
+            os.remove(fp)
+            if fn.endswith(".mp4") and not fn.endswith(".tmp.mp4"):
+                n += 1
+        except OSError as e:  # noqa: BLE001
+            _log.debug("reap: could not remove %s: %s", fp, e)
+    try:
+        os.rmdir(d)
+        _log.info("coming_up_bumper_agent: removed the Coming Up folder of "
+                  "a station that no longer exists (%s)", os.path.basename(d))
+    except OSError:
+        pass
+    return n
 
 
 def _block_end_for(station_name: str, start: datetime.datetime

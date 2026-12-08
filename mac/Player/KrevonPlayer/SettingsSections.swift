@@ -167,9 +167,30 @@ struct SettingsRowList: View {
 
     /// Is this row the currently-focused actionable row?
     private func isFocused(_ idx: Int) -> Bool {
+        // A phone is touched, not steered: no focus ring left on the row
+        // that was tapped.
+        if Self.touchOnly { return false }
         guard playerState.settingsFocusZone == .content else { return false }
         guard let pos = actionableIndices.firstIndex(of: idx) else { return false }
         return pos == playerState.settingsContentIndex
+    }
+
+    #if os(iOS)
+    private static let touchOnly = true
+    #else
+    private static let touchOnly = false
+    #endif
+
+    /// The hints say "press OK" for a remote; on the phone it's a tap.
+    static func spoken(_ status: String) -> String {
+        #if os(iOS)
+        status.replacingOccurrences(of: "press OK to ", with: "tap to ")
+            .replacingOccurrences(of: "— OK to ", with: "— tap to ")
+            .replacingOccurrences(of: "(OK to ", with: "(tap to ")
+            .replacingOccurrences(of: "OK to use", with: "Tap to use")
+        #else
+        status
+        #endif
     }
 
     @ViewBuilder
@@ -181,7 +202,7 @@ struct SettingsRowList: View {
                     .font(.custom("Inter", size: m.body)
                         .weight(row.isActionable ? .semibold : .regular))
                     .foregroundStyle(.white.opacity(row.isActionable ? 1 : 0.85))
-                Text(row.status)
+                Text(Self.spoken(row.status))
                     .font(.custom("Inter", size: m.bodySmall))
                     .foregroundStyle(.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
@@ -389,14 +410,27 @@ struct CoresSectionView: View {
 
 struct RemoteSectionView: View {
     let m: SettingsOverlay.Metrics
+    #if os(tvOS)
+    @State private var sofabaton = KeyboardRemote.buttonsOn
+    #endif
 
     // The app handles the remote's keystrokes itself (RemoteKeyHandler,
     // always on). This section just reports that, mirroring the Linux
     // player's Remote section.
     private var rows: [SettingsRowSpec] {
         #if os(tvOS)
-        // The Siri Remote (tvOS): what each press does on this TV.
+        // The Siri Remote (tvOS): what each press does on this TV. First,
+        // the one choice: is the Bluetooth keyboard here a Sofabaton?
         [
+            SettingsRowSpec(
+                id: "sofabaton", title: "Sofabaton",
+                status: sofabaton
+                    ? "On — its buttons work everywhere: Guide, channels, numbers, colours (a keyboard's letters can't type)"
+                    : "Off — a Bluetooth keyboard types in search and names; Page Up / Down change channel",
+                action: {
+                    sofabaton.toggle()
+                    KeyboardRemote.buttonsOn = sofabaton
+                }),
             SettingsRowSpec(
                 id: "surf", title: "Change channel",
                 status: "Click ▲ or ▼ on live channels; hold ▲ or ▼ on any channel",
@@ -527,6 +561,10 @@ struct ThisPlayerSectionView: View {
                 action: sync.isSyncing ? nil : { SyncStatus.shared.run() }),
             SettingsRowSpec(id: "mediaauth", title: "Media auth",
                             status: mediaAuthStatus, action: nil),
+            // Where to reach this player: the local network, and Tailscale
+            // when it's up (2026-12-07).
+            SettingsRowSpec(id: "address", title: "Address",
+                            status: NetAddresses.describe(), action: nil),
         ] + desktopRows
     }
 
@@ -650,10 +688,10 @@ struct ThisPlayerSectionView: View {
         do {
             try SettingsStore.shared.update { $0.bonjourName = clean }
             name = SettingsStore.shared.current.bonjourName
-            #if os(macOS)
+            // The Mac re-advertises; the Apple TV renames its service too
+            // (PlayerService), so remotes see the new name at once.
             NotificationCenter.default.post(name: .krevonBonjourNameChanged,
                                             object: nil)
-            #endif
         } catch {
             NSLog("%@", "[settings] failed to save bonjour name: \(error)")
         }
@@ -1487,5 +1525,53 @@ private struct LicenseReaderView: View {
                 .frame(width: m.accentBar)
                 .opacity(focused ? 1 : 0)
         }
+    }
+}
+
+// MARK: - This device's addresses
+
+/// This device's addresses, for Settings → This Player → Address: the local
+/// network one, and the Tailscale one when Tailscale is up (2026-12-07; the
+/// Linux/Windows player shows the same, krevon/net_addresses.py).
+enum NetAddresses {
+    /// (local network address, Tailscale address); either may be nil.
+    static func current() -> (lan: String?, tailscale: String?) {
+        var ifap: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifap) == 0, let first = ifap else { return (nil, nil) }
+        defer { freeifaddrs(ifap) }
+        var wired: String?, other: String?, tailscale: String?
+        for p in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let flags = Int32(p.pointee.ifa_flags)
+            guard let sa = p.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET),
+                  flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0 else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count),
+                              nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let ip = String(cString: host)
+            let name = String(cString: p.pointee.ifa_name)
+            if isTailscale(ip) {
+                tailscale = tailscale ?? ip
+            } else if !ip.hasPrefix("169.254.") {
+                // en*: Wi-Fi and Ethernet on Apple devices; then anything
+                // but tunnels and bridges (a phone on cellular has none).
+                if name.hasPrefix("en") { wired = wired ?? ip }
+                else if !name.hasPrefix("utun"), !name.hasPrefix("bridge"), !name.hasPrefix("pdp_ip") { other = other ?? ip }
+            }
+        }
+        return (wired ?? other, tailscale)
+    }
+
+    /// Tailscale gives every device an address in 100.64.0.0/10.
+    static func isTailscale(_ ip: String) -> Bool {
+        let parts = ip.split(separator: ".").compactMap { Int($0) }
+        return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
+    }
+
+    /// One line: "192.168.1.52  ·  Tailscale 100.64.0.1".
+    static func describe() -> String {
+        let (lan, tailscale) = current()
+        var parts = [lan ?? "No local network"]
+        if let tailscale { parts.append("Tailscale \(tailscale)") }
+        return parts.joined(separator: "  ·  ")
     }
 }

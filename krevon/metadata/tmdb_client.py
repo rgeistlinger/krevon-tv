@@ -26,6 +26,8 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from krevon.text_repair import repair
+
 
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
 # Request timeout in seconds. Short enough that a stalled TMDB doesn't
@@ -206,7 +208,7 @@ class TMDBClient:
                 timeout=_REQUEST_TIMEOUT,
             )
             resp.raise_for_status()
-            data = resp.json()
+            data = repair(resp.json())
         except requests.exceptions.RequestException as e:
             self._log.warning("TMDB show search failed for '%s': %s", name, e)
             self._show_lookup_memo[memo_key] = None
@@ -250,7 +252,7 @@ class TMDBClient:
                         "include_adult": "false"},
                 timeout=_REQUEST_TIMEOUT)
             resp.raise_for_status()
-            results = (resp.json() or {}).get("results") or []
+            results = (repair(resp.json()) or {}).get("results") or []
         except Exception as e:  # noqa: BLE001
             self._log.warning("TMDB show search failed for %r: %s", name, e)
             return []
@@ -287,7 +289,7 @@ class TMDBClient:
                 self._cache_save("show", cache_key, {"_not_found": True})
                 return None
             resp.raise_for_status()
-            raw = resp.json() or {}
+            raw = repair(resp.json()) or {}
         except requests.exceptions.RequestException as e:
             self._log.warning("TMDB show-by-id fetch failed for %s: %s", show_id, e)
             return None
@@ -340,7 +342,7 @@ class TMDBClient:
                 self._cache_save("season", cache_key, {"_not_found": True})
                 return None
             resp.raise_for_status()
-            raw = resp.json() or {}
+            raw = repair(resp.json()) or {}
         except requests.exceptions.RequestException as e:
             self._log.warning("TMDB season fetch failed for show=%s s%s: %s", show_id, season, e)
             return None
@@ -403,7 +405,7 @@ class TMDBClient:
                 timeout=_REQUEST_TIMEOUT,
             )
             resp.raise_for_status()
-            data = resp.json()
+            data = repair(resp.json())
         except requests.exceptions.RequestException as e:
             self._log.warning("TMDB movie search failed for '%s': %s", name, e)
             return None
@@ -455,7 +457,7 @@ class TMDBClient:
                 self._cache_save("movie_details", cache_key, {"_not_found": True})
                 return None
             resp.raise_for_status()
-            raw = resp.json() or {}
+            raw = repair(resp.json()) or {}
         except requests.exceptions.RequestException as e:
             self._log.warning("TMDB movie-details failed for %s: %s", movie_id, e)
             return None
@@ -514,7 +516,7 @@ class TMDBClient:
                 self._cache_save("episode_groups", cache_key, {"_not_found": True})
                 return []
             resp.raise_for_status()
-            raw = resp.json() or {}
+            raw = repair(resp.json()) or {}
         except requests.exceptions.RequestException as e:
             self._log.warning("TMDB episode_groups fetch failed for show=%s: %s", show_id, e)
             return None
@@ -594,7 +596,7 @@ class TMDBClient:
                 self._cache_save("episode_group", cache_key, {"_not_found": True})
                 return []
             resp.raise_for_status()
-            raw = resp.json() or {}
+            raw = repair(resp.json()) or {}
         except requests.exceptions.RequestException as e:
             self._log.warning("TMDB episode_group fetch failed for group=%s: %s", group_id, e)
             return None
@@ -668,7 +670,7 @@ class TMDBClient:
                 self._cache_save("episode", cache_key, {"_not_found": True})
                 return None
             resp.raise_for_status()
-            raw = resp.json()
+            raw = repair(resp.json())
         except requests.exceptions.RequestException as e:
             self._log.warning(
                 f"TMDB episode fetch failed for show={show_id} s{season}e{episode}: {e}"
@@ -711,7 +713,8 @@ class TMDBClient:
             return None
         try:
             with open(path, "r", encoding="utf-8") as f:
-                return json.load(f)
+                # Answers cached before the repair was applied on the way in.
+                return repair(json.load(f))
         except Exception as e:
             self._log.debug("Cache read failed for %s: %s", path.name, e)
             return None

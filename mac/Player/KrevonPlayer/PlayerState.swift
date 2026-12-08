@@ -183,6 +183,11 @@ final class PlayerState: @unchecked Sendable {
     /// subtitle (other types). Auto-clears after 4s.
     /// Shared with the Apple TV app (InfoBannerModel.swift).
     typealias InfoBanner = InfoBannerModel
+    /// The player's screen is away (the app in the background; the
+    /// iPhone's Remote tab): nothing should start playing by itself; coming
+    /// back tunes the channel again.
+    var screenAway = false
+
     private(set) var infoBanner: InfoBanner?
     private var infoBannerClearTask: Task<Void, Never>?
     private static let infoBannerVisibleSeconds: TimeInterval = 4.0
@@ -386,26 +391,25 @@ final class PlayerState: @unchecked Sendable {
     //   keyboardVisible    — is the keyboard up
     //   keyboardBuffer     — current edited text
     //   keyboardTitle      — what we're editing ("Player name")
-    //   keyboardRow/Col    — 2D cursor into the fixed key grid
-    //   keyboardShift      — caps for the next/all alpha keys
+    //   keyboardCol        — the highlighted key on the one row
+    //                        (keyboardRow stays 0: the Krevon keyboard)
+    //   keyboardShift      — a capital for the next letter
+    //   keyboardSymbols    — the row shows 123 (numbers and signs)
     //   keyboardCommitTick — bumped on Done; the presenting view
     //                        observes (tick) and applies keyboardBuffer
     //   keyboardCancelTick — bumped on Cancel; view just dismisses
     //
-    // The key grid is fixed (see OnScreenKeyboard.grid); PlayerState
-    // only needs the row lengths to clamp the cursor, published by
-    // the view on appear via keyboardRowLengths.
+    // The keys are KeyboardLayout.keys (OnScreenKeyboard.swift).
     private(set) var keyboardVisible: Bool = false
     private(set) var keyboardBuffer: String = ""
     private(set) var keyboardTitle: String = ""
     private(set) var keyboardRow: Int = 0
     private(set) var keyboardCol: Int = 0
     private(set) var keyboardShift: Bool = false
+    /// The row shows 123 (numbers and signs) instead of the letters.
+    private(set) var keyboardSymbols: Bool = false
     private(set) var keyboardCommitTick: Int = 0
     private(set) var keyboardCancelTick: Int = 0
-    /// Per-row key counts, published by OnScreenKeyboard on appear so
-    /// the cursor clamp matches the rendered grid exactly.
-    var keyboardRowLengths: [Int] = []
     /// Something was typed on a real keyboard in this edit: Return then
     /// means Done, not "press the highlighted key" (a remote's OK).
     var keyboardTypedOnKeyboard: Bool = false
@@ -417,7 +421,9 @@ final class PlayerState: @unchecked Sendable {
         keyboardBuffer = initial
         keyboardRow = 0
         keyboardCol = 0
-        keyboardShift = initial.isEmpty   // start shifted for a fresh name
+        // A PIN starts on the numbers; a fresh name with a capital.
+        keyboardSymbols = title.localizedCaseInsensitiveContains("pin")
+        keyboardShift = initial.isEmpty && !keyboardSymbols
         keyboardVisible = true
     }
 
@@ -426,20 +432,13 @@ final class PlayerState: @unchecked Sendable {
         keyboardVisible = false
     }
 
+    /// The Krevon keyboard is one row (KeyboardLayout.keys): ◀ ▶ move
+    /// along it; ▲ ▼ have nothing to move to.
     @MainActor
     func moveKeyboardCursor(dRow: Int, dCol: Int) {
-        guard keyboardVisible, !keyboardRowLengths.isEmpty else { return }
-        if dRow != 0 {
-            keyboardRow = min(keyboardRowLengths.count - 1,
-                              max(0, keyboardRow + dRow))
-        }
-        let rowLen = keyboardRowLengths[keyboardRow]
-        if dCol != 0 {
-            keyboardCol = min(rowLen - 1, max(0, keyboardCol + dCol))
-        } else {
-            // Row changed — clamp the column into the new row.
-            keyboardCol = min(rowLen - 1, max(0, keyboardCol))
-        }
+        guard keyboardVisible, dCol != 0 else { return }
+        let n = KeyboardLayout.keys(symbols: keyboardSymbols).count
+        keyboardCol = min(n - 1, max(0, keyboardCol + dCol))
     }
 
     /// Called by OnScreenKeyboard when OK lands on a key. The view
@@ -450,6 +449,7 @@ final class PlayerState: @unchecked Sendable {
         case backspace
         case shift
         case space
+        case mode       // letters ⇄ 123
         case done
         case cancel
     }
@@ -467,6 +467,11 @@ final class PlayerState: @unchecked Sendable {
             keyboardShift.toggle()
         case .space:
             keyboardBuffer.append(" ")
+        case .mode:
+            keyboardSymbols.toggle()
+            keyboardShift = false
+            // Stay on the switch key, now the other one.
+            keyboardCol = KeyboardLayout.keys(symbols: keyboardSymbols).firstIndex(of: .mode) ?? 0
         case .done:
             keyboardCommitTick &+= 1
             keyboardVisible = false
@@ -476,8 +481,17 @@ final class PlayerState: @unchecked Sendable {
         }
     }
 
-    /// Text typed on a keyboard of the device's own (the Apple TV's, with
-    /// the iPhone's keyboard and dictation): it becomes the edit, as Done.
+    /// The whole of the words at once (the Krevon keyboard's panel on the
+    /// Apple TV, the phone's own keyboard): it becomes the edit, as Done.
+    /// The whole of the words, typed elsewhere (the phone remote's box),
+    /// the keyboard staying up.
+    @MainActor
+    func setKeyboardText(_ text: String) {
+        guard keyboardVisible else { return }
+        keyboardBuffer = String(text.prefix(128))
+        keyboardShift = false
+    }
+
     @MainActor
     func commitKeyboardText(_ text: String) {
         guard keyboardVisible else { return }

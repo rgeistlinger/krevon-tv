@@ -297,6 +297,12 @@ class StationIO:
         for key, value in self.STATION_DEFAULTS.items():
             if key not in conf:
                 conf[key] = value
+        # The three-way Commercials setting and the commercial_free flag
+        # the rest of Krevon reads, agreeing (krevon/commercials_mode.py).
+        # A file without the setting loads exactly as it always did.
+        if "commercials" in conf:
+            from krevon import commercials_mode
+            commercials_mode.normalize(conf)
 
         # A missing file only gets a warning: the station must still load
         # (and stay editable) before its folder or media are in place.
@@ -482,6 +488,11 @@ class StationIO:
     def save_station_config(self, network_name, config_data, existing_stations, is_update=False):
         """Check and write one station: ``(ok, message, file_path)``. On
         a rename the old file goes once the new one is written."""
+        sc = config_data.get("station_conf") if isinstance(config_data, dict) else None
+        if isinstance(sc, dict) and "commercials" in sc:
+            # The file says both, agreeing (krevon/commercials_mode.py).
+            from krevon import commercials_mode
+            commercials_mode.normalize(sc)
         ok, message, path, replaced = self.preflight_save(
             network_name, config_data, existing_stations, is_update)
         if ok:

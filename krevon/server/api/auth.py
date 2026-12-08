@@ -37,7 +37,7 @@ _log = logging.getLogger("KREVONAUTH")
 # Cookie helpers
 # ---------------------------------------------------------------------------
 
-def _set_session_cookie(response: JSONResponse, token: str,
+def _set_session_cookie(response, token: str,
                         request: Optional[Request] = None) -> None:
     # Secure flag: KREVON_COOKIE_SECURE if set, otherwise per request —
     # true for a sign-in that arrived over HTTPS, false on the
@@ -305,6 +305,100 @@ def login(body: LoginBody, request: Request):
     kauth.touch_last_login(user.id)
     resp = JSONResponse({"ok": True, "user": user.to_dict()})
     _set_session_cookie(resp, token, request)
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# Sign-in hand-off to a TV's own portal (krevon/auth_handoff.py)
+# ---------------------------------------------------------------------------
+
+class HandoffRedeemBody(BaseModel):
+    ticket: str = Field(..., max_length=200)
+
+
+@router.post("/handoff")
+def handoff_mint(request: Request):
+    """The server: a one-time pass for the signed-in user, for the Clients
+    page to open a TV's portal already signed in."""
+    from krevon import auth_handoff
+    from krevon.server.api.role_guard import require_master
+    require_master()
+    user = kauth.current_user_from_request(request)
+    if user is None:
+        raise HTTPException(status_code=401, detail="not logged in")
+    return {"ticket": auth_handoff.mint(user.id), "expires_in": auth_handoff.TTL_SECONDS}
+
+
+@router.post("/handoff/redeem")
+def handoff_redeem(body: HandoffRedeemBody, request: Request):
+    """The server, asked by a TV: whose pass is this (once)? Only a paired
+    TV (its pairing token) or a player holding the media secret may ask."""
+    from krevon import auth_handoff, player_pairing
+    from krevon.server.api.role_guard import require_master
+    require_master()
+    if player_pairing.player_from_request(request) is None and not kauth._request_has_media_secret(request):  # noqa: SLF001
+        raise HTTPException(status_code=401, detail="a paired TV only")
+    user_id = auth_handoff.redeem(body.ticket)
+    user = kauth.get_user_by_id(user_id) if user_id else None
+    if user is None:
+        raise HTTPException(status_code=404, detail="pass unknown, used or expired")
+    return {"user": {"id": user.id, "username": user.username, "role": user.role}}
+
+
+def _redeem_with_server(ticket: str) -> Optional[str]:
+    """A TV: ask the server whose pass this is. The user's id, or None."""
+    import requests
+    from krevon import master_pairing
+    from krevon.station_manager import StationManager
+    try:
+        conf = StationManager().server_conf or {}
+    except Exception:  # noqa: BLE001
+        return None
+    master = (conf.get("master_url") or "").strip().rstrip("/")
+    if not master or not ticket:
+        return None
+    headers = dict(master_pairing.auth_headers() or {})
+    secret = (conf.get("cached_media_secret") or "").strip()
+    if secret:
+        headers["X-Krevon-Media-Auth"] = secret
+    try:
+        r = requests.post(f"{master}/auth/handoff/redeem", json={"ticket": ticket},
+                          headers=headers, timeout=8)
+    except Exception as e:  # noqa: BLE001
+        _log.info("sign-in hand-off: server unreachable: %s", e)
+        return None
+    if r.status_code != 200:
+        _log.info("sign-in hand-off refused by the server (HTTP %d)", r.status_code)
+        return None
+    try:
+        return str(((r.json() or {}).get("user") or {}).get("id") or "") or None
+    except ValueError:
+        return None
+
+
+@router.get("/handoff")
+def handoff_land(request: Request, ticket: str = "", next: str = "/"):  # noqa: A002
+    """A TV's portal opened from the server's Clients page with a pass:
+    signed in as that user, then on to ``next`` (a path on this TV). On the
+    server itself, or when the pass doesn't hold, the usual sign-in page."""
+    from urllib.parse import quote
+
+    from fastapi.responses import RedirectResponse
+
+    from krevon import auth_handoff
+    from krevon.server.api.role_guard import is_player
+    dest = auth_handoff.safe_next(next)
+    if not is_player():
+        return RedirectResponse(url=dest, status_code=303)
+    user_id = _redeem_with_server(ticket)
+    user = kauth.get_user_by_id(user_id) if user_id else None
+    if user is None:
+        return RedirectResponse(url="/static/login.html?next=" + quote(dest, safe=""), status_code=303)
+    token = kauth.create_session(user.id)
+    kauth.touch_last_login(user.id)
+    resp = RedirectResponse(url=dest, status_code=303)
+    _set_session_cookie(resp, token, request)
+    _log.info("sign-in hand-off: %s signed in from the server's Clients page", user.username)
     return resp
 
 

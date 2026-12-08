@@ -325,6 +325,12 @@ On the Krevon side:
   the master. Without the file, nothing is added.
 - **HTTPS.** A sign-in that arrives over HTTPS gets a cookie that is only
   sent over HTTPS.
+- **MP4 files start slowly away from home.** A TV or phone has to download an
+  MP4's whole index before the first frame, and in many MP4s it is large (up
+  to about 20 MB for an hour of video). On the home network that takes a
+  moment; on a phone or a slow connection it can take half a minute. MKV
+  files start quickly anywhere. See
+  [A show or movie is slow to start away from home](troubleshooting.md#a-show-or-movie-is-slow-to-start-away-from-home).
 
 ## Weather
 

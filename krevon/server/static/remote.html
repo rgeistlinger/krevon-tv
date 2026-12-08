@@ -119,6 +119,26 @@
                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .rc-now.dim { color: var(--p-text-muted); }
 
+        /* Typing for the TV: shown while it searches or asks for a name
+           (its /player/status says so); the words go to it as typed. */
+        .rc-type { margin: 0 4px 16px; }
+        .rc-type[hidden] { display: none; }
+        .rc-type-label { font-size: 11px; color: var(--rc-label); margin: 0 0 5px 2px; }
+        .rc-type-row { display: flex; gap: 8px; }
+        .rc .rc-type input {
+            flex: 1; min-width: 0; box-sizing: border-box;
+            padding: 9px 11px; border-radius: 10px;
+            border: 1px solid var(--rc-key-edge); background: var(--rc-glass);
+            color: var(--rc-glyph); font-size: 16px;   /* 16px: no zoom on focus (iOS) */
+        }
+        .rc .rc-type button {
+            display: inline-block; flex: none; width: auto; height: auto;
+            padding: 0 14px; border-radius: 10px;
+            border: 1px solid var(--rc-key-edge); background: var(--rc-key-hi);
+            color: var(--rc-glyph); font-size: 14px; font-weight: 600;
+        }
+        .rc .rc-type button[hidden] { display: none; }
+
         /* ---------- Keys ---------- */
         .rc button {
             display: flex;
@@ -331,6 +351,13 @@
                 <div class="rc-now dim" id="rc-now-2">&nbsp;</div>
                 <div class="rc-now dim" id="rc-now-3"></div>
             </div>
+            <div class="rc-type" id="rc-type" hidden>
+                <div class="rc-type-label" id="rc-type-label">Search on the TV</div>
+                <div class="rc-type-row">
+                    <input id="rc-type-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+                    <button type="button" id="rc-type-done" hidden>Done</button>
+                </div>
+            </div>
             <div class="rc-row three">
                 ${key('menu', '☰', 'MENU', 'rc-pill')}
                 ${key('home', '⌂', 'GUIDE', 'rc-pill')}
@@ -534,6 +561,7 @@
                 $('rc-now-2').innerHTML = '&nbsp;';
                 return;
             }
+            typingBox.update(st.typing || null);
             if (st.adult_pin_prompt_active) pinDialog.open(st.adult_pin_pending_channel || null);
             else if (pinDialog.isOpen()) pinDialog.close();
 
@@ -571,6 +599,55 @@
         }
 
         // ---------- Adult PIN dialog ----------
+        // ---------- Typing for the TV ----------
+        // While the TV searches or asks for a name (the Krevon keyboard,
+        // st.typing), a box here sends the words as they are typed
+        // (POST /player/text {text, done}); a name has Done.
+        const typingBox = {
+            key: null,
+            timer: null,
+            update(t) {
+                const box = $('rc-type');
+                if (!box) return;
+                if (!t) {
+                    if (this.key !== null) { box.hidden = true; this.key = null; }
+                    return;
+                }
+                const key = `${t.kind}|${t.prompt}`;
+                if (key === this.key) return;   // the same box: keep what is typed here
+                this.key = key;
+                const input = $('rc-type-input');
+                const name = t.kind === 'name';
+                $('rc-type-label').textContent = name ? (t.prompt || 'Type on the TV') : 'Search on the TV';
+                input.type = t.secure ? 'password' : 'text';
+                input.inputMode = t.secure ? 'numeric' : 'text';
+                input.autocapitalize = name ? 'words' : 'off';
+                input.enterKeyHint = name ? 'done' : 'search';
+                input.placeholder = t.prompt || 'Type here';
+                input.value = t.text || '';
+                $('rc-type-done').hidden = !name;
+                box.hidden = false;
+                this.name = name;
+            },
+            send(done) {
+                clearTimeout(this.timer);
+                const text = $('rc-type-input').value;
+                const go = () => api().post('player/text', { text, done: !!done }).catch(() => {});
+                if (done) go(); else this.timer = setTimeout(go, 120);
+            },
+            wire() {
+                const input = $('rc-type-input');
+                if (!input) return;
+                input.addEventListener('input', () => this.send(false));
+                input.addEventListener('keydown', e => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    if (this.name) this.send(true); else input.blur();
+                });
+                $('rc-type-done').addEventListener('click', () => this.send(true));
+            },
+        };
+
         const pinDialog = {
             isOpen: () => $('adult-pin-modal').classList.contains('visible'),
             open(channel) {
@@ -691,6 +768,7 @@
             }
             wireKeys(document);
             pinDialog.wire();
+            typingBox.wire();
             refresh();
             const poller = setInterval(refresh, 1000);
             window.addEventListener('beforeunload', () => clearInterval(poller));

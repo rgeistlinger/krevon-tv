@@ -57,11 +57,19 @@ _log = logging.getLogger("Krevon.db_schema")
 #                  episode overviews (library_entries, catalog_entries;
 #                  krevon/overview_quotes.py). The rows already stored are
 #                  mended the first time this version starts.
-SCHEMA_VERSION = 3
+#   4  2026-12-07  episode_still_moves: an episode's still follows its file
+#                  when the file is renamed or converted (the image is moved
+#                  once the move is committed; krevon/library_io.py).
+#   5  2026-12-07  transcode_jobs.not_before: a conversion whose file is on
+#                  the air waits until the block ends (transcode_worker).
+#   6  2026-12-07  programming_rules.timing: a scheduled show on a
+#                  back-to-back station starts "at" its time or "around" it
+#                  (the first break after it; scheduler_v2/back_to_back.py).
+SCHEMA_VERSION = 6
 
 # Fingerprint of the schema ensure_schema() builds in an EMPTY database.
 # It only exists so the test notices a schema change that forgot the bump.
-SCHEMA_FINGERPRINT = "7a6056e1a790d00b"
+SCHEMA_FINGERPRINT = "1bd128274dbfac60"
 
 LEGACY = 0      # what an unstamped database reads
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
@@ -342,6 +350,7 @@ _ON_A_CONNECTION: Tuple[Tuple[str, str], ...] = (
     ("krevon.cursor_moves", "ensure_table"),            # sequence_cursor_moves
     ("krevon.episode_renumber", "ensure_tables"),       # renumber_locks, renumber_commits
     ("krevon.library_io", "ensure_health_acks"),
+    ("krevon.library_io", "ensure_still_moves"),        # episode_still_moves
     ("krevon.server.api.watch_progress", "ensure_table"),   # continue_dismissed
     ("krevon.commercial_dupes", "ensure_table"),        # commercial_pairs
     ("krevon.overview_quotes", "ensure_table"),         # triggers on two tables above

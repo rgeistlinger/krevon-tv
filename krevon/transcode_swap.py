@@ -74,8 +74,19 @@ def swap_in_transcoded(
     *,
     source_realpath: str,
     converted_realpath: str,
+    timing_kept: bool = False,
+    keep_original: bool = False,
 ) -> Dict[str, Any]:
-    """Atomic swap.
+    """Atomic swap. ``timing_kept``: the new file has the old one's
+    timestamps (a copy into a new container, no re-encode), so chapter
+    and break points, segments and the judge's ledger follow the file
+    instead of being re-derived.
+
+    ``keep_original`` (a short clip, 2026-12-07): swapped even while a
+    block on the air plays it; the original stays at its place for a day
+    (krevon/transcode_kept.py) instead of going to the quarantine now, so
+    a TV playing it, or holding an older copy of the schedule, still
+    finds it.
 
     Order of operations (revised 2026-05-14 evening after a
     correctness review flagged the post-commit FS-move window as
@@ -123,7 +134,8 @@ def swap_in_transcoded(
     # Cheap check before we take the write lock. The authoritative
     # check happens INSIDE the transaction below — this just gives a
     # faster error message in the common case.
-    airing = _find_currently_airing(db_path, source_realpath, source_path_rel)
+    airing = None if keep_original else _find_currently_airing(
+        db_path, source_realpath, source_path_rel)
     if airing:
         raise SwapCurrentlyAiring(
             f"file is currently airing on station '{airing}' — retry after the block ends"
@@ -148,7 +160,7 @@ def swap_in_transcoded(
             # so we see committed state at the moment we acquired the
             # write lock. If a block went live between the pre-flight
             # and here, abort.
-            airing_now = _find_currently_airing_with_cursor(
+            airing_now = None if keep_original else _find_currently_airing_with_cursor(
                 cur, source_realpath, source_path_rel,
             )
             if airing_now:
@@ -180,7 +192,8 @@ def swap_in_transcoded(
 
             # Timestamp-derived records go first, while still keyed on
             # the old path; everything else then follows the file.
-            n = _delete_metadata_keyed_by_path(cur, source_realpath, source_path_rel)
+            n = _delete_metadata_keyed_by_path(cur, source_realpath, source_path_rel,
+                                               timing_kept=timing_kept)
             summary["tables_updated"].update(n)
 
             from krevon.library_io import migrate_path_keyed_rows
@@ -231,6 +244,12 @@ def swap_in_transcoded(
     # the swap is still correct on disk + in DB; the original just sits
     # as an orphan at source_realpath until the operator cleans it up.
     quarantine_dest = _quarantine_path(source_realpath, media_root)
+    if keep_original:
+        from krevon import transcode_kept
+        summary["original_kept_until"] = transcode_kept.keep(source_realpath, quarantine_dest)
+        _log.info("swap done: dbid=%s %s -> %s (original kept until %s)",
+                  dbid, source_realpath, final_realpath, summary["original_kept_until"])
+        return summary
     try:
         os.makedirs(os.path.dirname(quarantine_dest), exist_ok=True)
         shutil.move(source_realpath, quarantine_dest)
@@ -294,6 +313,15 @@ def _quarantine_path(source_realpath: str, media_root: str) -> str:
     )
 
 
+def _schedule_now() -> str:
+    """Now as liquid_blocks write their times ("2026-12-07 23:00:00", local,
+    a space before the time). The times are compared as text: with
+    isoformat()'s "T" every block of the day sorted as begun and not yet
+    ended, so a file anywhere in today's schedule counted as on the air
+    all day (2026-12-07)."""
+    return datetime.datetime.now().isoformat(sep=" ")
+
+
 def _find_currently_airing(db_path: str, source_realpath: str,
                            source_path_rel: str) -> Optional[str]:
     """Return the station name if a liquid_block whose plan_json
@@ -320,7 +348,7 @@ def _find_currently_airing_with_cursor(
     # a block airing NOW looked "already past" and the swap could rename/
     # quarantine the source MID-BROADCAST. Use local now() to match the
     # schedule's basis. Fixed 2026-06-02, review #8.
-    now_iso = datetime.datetime.now().isoformat()
+    now_iso = _schedule_now()
     # Two LIKE prefilters (one for realpath, one for relative path) —
     # plan_json stores the relative form in practice but be defensive
     # about both.
@@ -333,6 +361,22 @@ def _find_currently_airing_with_cursor(
     )
     row = cur.fetchone()
     return row[0] if row else None
+
+
+def on_the_air_until(source_realpath: str, db_path: Optional[str] = None):
+    """(station, end) when a block airing now plays this file, else None.
+    ``end`` is the latest end among such blocks, local ISO time as the
+    blocks keep it: the moment a swap is allowed."""
+    db_path = db_path or StationManager().server_conf["db_path"]
+    media_root = _detect_media_root(source_realpath)
+    rel = _relative_to_media_root(source_realpath, media_root)
+    now_iso = _schedule_now()
+    with connect_db(db_path) as conn:
+        row = conn.execute(
+            "SELECT station, MAX(end_time) FROM liquid_blocks "
+            "WHERE start_time <= ? AND end_time > ? AND (plan_json LIKE ? OR plan_json LIKE ?)",
+            (now_iso, now_iso, f"%{source_realpath}%", f"%{rel}%")).fetchone()
+    return (row[0], row[1]) if row and row[1] else None
 
 
 def _lookup_library_id(cur, source_realpath: str) -> Optional[int]:
@@ -371,7 +415,7 @@ def _update_library_entries(
 
 
 def _delete_metadata_keyed_by_path(
-    cur, old_realpath: str, old_path_rel: str,
+    cur, old_realpath: str, old_path_rel: str, timing_kept: bool = False,
 ) -> Dict[str, int]:
     """Timestamp-derived per-file records, keyed by ``path``.
     DELETE so they're re-derived against the new encode — break-point
@@ -392,9 +436,11 @@ def _delete_metadata_keyed_by_path(
                 return
             raise
 
+    safe_delete("file_meta",      "path")   # size and the like: re-read
+    if timing_kept:
+        return out
     safe_delete("chapter_points", "path")
     safe_delete("break_points",   "path")
-    safe_delete("file_meta",      "path")
     # Segment bounds are timestamps too, and the judge's ledger must
     # reopen so it rules on the re-derived chapter boundaries. Its
     # verdicts, transcripts and history are kept — they follow the

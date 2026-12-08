@@ -210,6 +210,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         IdleCursor.start()
         // Keep the display awake while something is being watched.
         ScreenAwake.start()
+        // Settings' keyboard, typed from the phone too (TypingRelay.swift).
+        SettingsTyping.start()
 
         // Sparkle updater — starts the daily background check; the
         // Software Update settings section drives explicit checks

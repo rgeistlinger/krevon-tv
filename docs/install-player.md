@@ -100,11 +100,11 @@ box.
 
 1. Get the code: the release that matches your server, in `~/Krevon`. The
    commands on this page use that path. The server's version is on the
-   portal's **Home** page; for a 1.0.1 server:
+   portal's **Home** page; for a 1.0.2 server:
 
    ```sh
    sudo apt update && sudo apt install -y git
-   git clone --branch v1.0.1 https://github.com/rgeistlinger/krevon-tv ~/Krevon
+   git clone --branch v1.0.2 https://github.com/rgeistlinger/krevon-tv ~/Krevon
    cd ~/Krevon
    ```
 

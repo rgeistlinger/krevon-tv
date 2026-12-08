@@ -19,7 +19,7 @@ class ConfigurationError(Exception):
 _OVERRIDABLE = [
     "start_bump", "end_bump", "bump_dir", "commercial_dir", "break_strategy",
     "sequence", "sequence_start", "sequence_end", "schedule_increment",
-    "random_tags", "video_scramble_fx", "marathon",
+    "random_tags", "marathon",
 ]
 
 

@@ -320,6 +320,20 @@ def _check_override_shadowed(override_dict):
         },
         "override_target": target,
     }
+    back_to_back = False
+    try:
+        from krevon import commercials_mode as _cm
+        from krevon.station_manager import StationManager
+        back_to_back = _cm.is_back_to_back(StationManager().station_by_name(station) or {})
+    except Exception:  # noqa: BLE001
+        pass
+    if back_to_back and not (str(bst) <= now < str(bend)) and kind == "fill":
+        # A back-to-back run (2026-12-07): the episode on then plays to
+        # its end and the change starts at the run's next break.
+        return dict(base, type="after_the_episode_on", severity="info",
+                    message=(f"'{btitle}' ({t0}–{t1}) plays to its end; this "
+                             f"change starts right after it, and the rest of "
+                             f"the day follows on."))
     if str(bst) <= now < str(bend):
         return dict(base, type="shadowed_by_airing_block", severity="warning",
                     message=(f"'{btitle}' ({t0}–{t1}) is on the air right "
@@ -805,13 +819,37 @@ def _validate_rule_payload(payload: dict, *, is_update: bool = False,
 
     if "source_type" in payload or not is_update:
         stype = (payload.get("source_type") or "show").strip()
-        if stype not in ("show", "tag_pool"):
-            bad("source_type must be 'show' or 'tag_pool'")
+        if stype not in ("show", "tag_pool", "folder"):
+            bad("source_type must be 'show', 'tag_pool' or 'folder'")
         cleaned["source_type"] = stype
     eff_type = cleaned.get("source_type") \
         or (existing or {}).get("source_type") or "show"
 
-    if "source_ref" in payload or not is_update:
+    if ("source_ref" in payload or not is_update) and eff_type == "folder":
+        # A folder of shows (2026-12-07): the shows, in the owner's order
+        # (a list, or the same as JSON text).
+        import json as _json
+        raw = payload.get("source_ref")
+        if isinstance(raw, str):
+            try:
+                raw = _json.loads(raw)
+            except ValueError:
+                bad("a folder's source_ref is a list of shows")
+        if not isinstance(raw, list):
+            bad("a folder's source_ref is a list of shows")
+        shows = []
+        for sh in raw:
+            sh = str(sh or "").strip()
+            if sh and sh not in shows:
+                shows.append(sh)
+        if not shows:
+            bad("a folder needs at least one show")
+        from krevon.programming_rules import _show_episode_files
+        for sh in shows:
+            if not _show_episode_files(sh):
+                bad(f"Show {sh!r} has no episodes in the library")
+        cleaned["source_ref"] = _json.dumps(shows)
+    elif "source_ref" in payload or not is_update:
         ref = (payload.get("source_ref") or "").strip()
         if not ref:
             bad("source_ref is required")
@@ -858,8 +896,13 @@ def _validate_rule_payload(payload: dict, *, is_update: bool = False,
         cleaned["duration_minutes"] = dur
 
     if "order_mode" in payload or not is_update:
-        om = (payload.get("order_mode") or "sequential").strip()
-        if om not in ("sequential", "shuffle"):
+        om = (payload.get("order_mode") or ("shuffle" if eff_type == "folder"
+                                            else "sequential")).strip()
+        if eff_type == "folder":
+            from krevon.programming_rules import FOLDER_ORDERS
+            if om not in FOLDER_ORDERS:
+                bad("a folder's order_mode must be 'shuffle', 'rotate' or 'one_at_a_time'")
+        elif om not in ("sequential", "shuffle"):
             bad("order_mode must be 'sequential' or 'shuffle'")
         cleaned["order_mode"] = om
     # Tag pools have no episode order — they're LRU-shuffled by the
@@ -995,6 +1038,17 @@ def _validate_rule_payload(payload: dict, *, is_update: bool = False,
     if "airs_when_offair" in payload:
         cleaned["airs_when_offair"] = bool(payload.get("airs_when_offair"))
 
+    # "at" / "around" (2026-12-07): how a slot rule keeps its time on a
+    # back-to-back station; elsewhere every slot is "at".
+    if "timing" in payload:
+        tm = (payload.get("timing") or "at").strip().lower()
+        if tm not in ("at", "around"):
+            bad("timing must be 'at' or 'around'")
+        if tm == "around" and (cleaned.get("kind") or (existing or {}).get("kind")
+                               or "slot") != "slot":
+            bad("only a scheduled show can start 'around' its time")
+        cleaned["timing"] = tm
+
     _DATE_RE = r"\d{4}-\d{2}-\d{2}"
     for k in ("active_from", "active_to", "one_shot_date"):
         if k in payload:
@@ -1065,11 +1119,16 @@ def _rule_with_extras(rule: dict) -> dict:
     from krevon import programming_rules as pr
     out = dict(rule)
     try:
-        out["show_title"] = (
-            pr._tag_label(rule["source_ref"])
-            if rule.get("source_type") == "tag_pool"
-            else pr._show_label(rule["source_ref"])
-        )
+        if rule.get("source_type") == pr.FOLDER:
+            shows = pr.folder_shows(rule)
+            out["folder_shows"] = [{"ref": sh, "title": pr._show_label(sh)} for sh in shows]
+            out["show_title"] = pr._folder_label(rule)
+        else:
+            out["show_title"] = (
+                pr._tag_label(rule["source_ref"])
+                if rule.get("source_type") == "tag_pool"
+                else pr._show_label(rule["source_ref"])
+            )
     except Exception:  # noqa: BLE001
         out["show_title"] = rule["source_ref"]
     try:
@@ -1169,9 +1228,11 @@ def _rule_display_name(r) -> str:
     """Human name for warning/contest copy — a converted rule's
     source_ref can be a bare tag UUID, and tag names carry
     underscores that read badly in prose."""
-    from krevon.programming_rules import _show_label, _tag_label
+    from krevon.programming_rules import FOLDER, _folder_label, _show_label, _tag_label
     if r.get("label"):
         name = r["label"]
+    elif r.get("source_type") == FOLDER:
+        name = _folder_label(r)
     elif r.get("source_type") == "tag_pool":
         name = _tag_label(r["source_ref"])
     else:
@@ -2101,6 +2162,8 @@ def block_why(station: str, at_iso: str) -> dict:
                      + _rule_display_name(prog_io.get_rule(rule["rerun_of"]) or {})
                      if rule.get("rerun_of")
                      else "plays in order" if rule.get("order_mode") == "sequential"
+                     else "takes its shows in turn, each in order" if rule.get("order_mode") == "rotate"
+                     else "plays its shows one at a time, each in order" if rule.get("order_mode") == "one_at_a_time"
                      else "shuffles its episodes")
             lines.append(f"Scheduled by the rule “{nm}” ({days}) — it "
                          f"{kind} and {order}.")

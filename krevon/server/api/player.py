@@ -1032,7 +1032,52 @@ def get_player_status():
         base.setdefault("adult_pin_prompt_active", False)
         base.setdefault("adult_pin_pending_channel", 0)
         base.setdefault("adult_unlocked", False)
+    # A search or a name being typed on a web screen: the phone remotes
+    # show a typing box (krevon/typing_relay.py).
+    # Only while one is open, so the status is as it always was otherwise.
+    from krevon import typing_relay
+    typing = typing_relay.state()
+    if typing is not None:
+        base["typing"] = typing
     return base
+
+
+# ---- Typing from the phone (2026-12-07; docs/remote.md) ----
+
+@router.post("/typing")
+async def player_typing(request: Request):
+    """The web screen's Krevon keyboard: what it asks for and what is
+    typed ({kind, prompt, text, secure, length}); {} when it closed."""
+    from krevon import typing_relay
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = None
+    typing_relay.set_state(body if isinstance(body, dict) else None)
+    return {"ok": True}
+
+
+@router.get("/typing/inbox")
+def player_typing_inbox(after: Optional[int] = None):
+    """The keyboard's poll for the phone's words (newer than ``after``)."""
+    from krevon import typing_relay
+    return typing_relay.inbox(after)
+
+
+@router.post("/text")
+async def player_text(request: Request):
+    """The phone remote's typing box: {"text": the whole of the words,
+    "done": true to finish a name}. 409 when nothing takes typing."""
+    from krevon import typing_relay
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+        raise HTTPException(status_code=400, detail='send {"text": …}')
+    if not typing_relay.send(body["text"], bool(body.get("done"))):
+        raise HTTPException(status_code=409, detail="nothing to type into")
+    return {"ok": True}
 
 
 @router.get("/status/queue_connected")

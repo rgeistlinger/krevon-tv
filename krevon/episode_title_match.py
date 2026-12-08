@@ -33,6 +33,7 @@ import re
 import unicodedata
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from krevon.text_repair import repair
 
 _log = logging.getLogger("Krevon.episode_title_match")
 
@@ -301,7 +302,7 @@ def fetch_episode_pool(tmdb_show_id: int) -> List[Dict[str, Any]]:
                 _log.warning("season %s fetch: HTTP %s", snum,
                              resp.status_code)
                 continue
-            for ep in (resp.json() or {}).get("episodes") or []:
+            for ep in (repair(resp.json()) or {}).get("episodes") or []:
                 pool.append({
                     "season": ep.get("season_number"),
                     "episode": ep.get("episode_number"),
@@ -337,7 +338,7 @@ def fetch_tvmaze_pool(show_title: str) -> Optional[List[Dict[str, Any]]]:
                         params={"q": show_title}, timeout=10)
         if r.status_code != 200:
             return None
-        show = r.json() or {}
+        show = repair(r.json()) or {}
         if score_titles(show_title, show.get("name") or "") < 0.7:
             _log.info("tvmaze: %r resolved to %r — too different, "
                       "ignoring", show_title, show.get("name"))
@@ -348,7 +349,7 @@ def fetch_tvmaze_pool(show_title: str) -> Optional[List[Dict[str, Any]]]:
         if r2.status_code != 200:
             return None
         pool = []
-        for ep in (r2.json() or []):
+        for ep in (repair(r2.json()) or []):
             if ep.get("number") is None or not ep.get("name"):
                 continue   # specials carry no number — unmappable
             pool.append({"season": ep.get("season"),
@@ -452,7 +453,7 @@ def fetch_tvdb_pool(show_title: str) -> Optional[List[Dict[str, Any]]]:
                     params={"page": page}, headers=hdrs, timeout=10)
                 if r2.status_code != 200:
                     break
-                data = (r2.json() or {}).get("data") or {}
+                data = (repair(r2.json()) or {}).get("data") or {}
                 eps = data.get("episodes") or []
                 if not eps:
                     break

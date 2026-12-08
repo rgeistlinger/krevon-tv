@@ -74,6 +74,37 @@ def sequence_identity(rule: Dict[str, Any]) -> tuple:
     )
 
 
+# A station's folder of shows (2026-12-07): a rule whose source is a
+# hand-picked list of shows, played in one of three orders.
+FOLDER = "folder"
+FOLDER_ORDERS = ("shuffle", "rotate", "one_at_a_time")
+
+
+def folder_shows(rule: Dict[str, Any]) -> List[str]:
+    """The shows (derived tags) of a folder rule, in the owner's order."""
+    import json
+    ref = (rule or {}).get("source_ref")
+    try:
+        shows = json.loads(ref) if isinstance(ref, str) else list(ref or [])
+    except (TypeError, ValueError):
+        return []
+    return [s for s in shows if isinstance(s, str) and s]
+
+
+def folder_sequence_identity(rule: Dict[str, Any], show: str) -> tuple:
+    """(station, sequence_name, tag_path) of one show's place inside a
+    folder rule (rotate / one at a time). The name carries the show, so a
+    show's blocks are told apart by their sequence_key alone."""
+    import hashlib
+    tag = hashlib.sha1(show.encode("utf-8")).hexdigest()[:8]
+    return (rule["station_name"], f"rule_{rule['uuid'][:8]}_{tag}", show)
+
+
+def folder_keeps_places(rule: Dict[str, Any]) -> bool:
+    return (rule or {}).get("source_type") == FOLDER \
+        and (rule or {}).get("order_mode") in ("rotate", "one_at_a_time")
+
+
 def _show_episode_files(source_ref: str) -> List[str]:
     """The show's episode realpaths in broadcast order (season, episode,
     specials slotted where they aired; NULLs LAST) — the ordering SequenceAPI uses for
@@ -127,7 +158,8 @@ def _delete_sequence(station: str, name: str, tag_path: str) -> None:
 
 
 def ensure_sequence(rule: Dict[str, Any], *, reset_cursor: bool = False,
-                    force_order: Optional[List[str]] = None) -> int:
+                    force_order: Optional[List[str]] = None,
+                    show: Optional[str] = None) -> int:
     """Create or refresh the rule's named_sequence (sequential rules
     only). The cursor is PRESERVED by current-file match (falling
     back to the old index, then 0) unless reset_cursor.
@@ -152,8 +184,12 @@ def ensure_sequence(rule: Dict[str, Any], *, reset_cursor: bool = False,
     from krevon.sequence import NamedSequence
     from krevon.sequence_io import SequenceIO
 
-    station, seq_name, tag_path = sequence_identity(rule)
-    files = _show_episode_files(rule["source_ref"])
+    if show is not None:
+        # one show of a folder rule: its own place
+        station, seq_name, tag_path = folder_sequence_identity(rule, show)
+    else:
+        station, seq_name, tag_path = sequence_identity(rule)
+    files = _show_episode_files(show if show is not None else rule["source_ref"])
     if not files:
         _log.warning(
             "rule %s: no S/E-numbered episodes for %r — sequence left empty",
@@ -209,12 +245,17 @@ def compile_rule(rule: Dict[str, Any]) -> Dict[str, Any]:
     episode_count = None
 
     is_tag = rule.get("source_type") == "tag_pool"
-    if not is_tag and rule.get("order_mode") == "sequential":
+    is_folder = rule.get("source_type") == FOLDER
+    if is_folder:
+        if folder_keeps_places(rule):
+            episode_count = sum(ensure_sequence(rule, show=sh) for sh in folder_shows(rule))
+    elif not is_tag and rule.get("order_mode") == "sequential":
         episode_count = ensure_sequence(rule)
 
     if rule.get("enabled", True):
         label = rule.get("label") or (
             _tag_label(rule["source_ref"]) if is_tag
+            else _folder_label(rule) if is_folder
             else _show_label(rule["source_ref"])
         )
         # Slot rule → ONE start per day. Fill rule → a chunk every
@@ -235,8 +276,9 @@ def compile_rule(rule: Dict[str, Any]) -> Dict[str, Any]:
         # order needs none (the cursor IS the order).
         spacing = rule.get("min_days_between_repeats")
         if spacing is None:
-            spacing = (0 if (not is_tag
-                             and rule.get("order_mode") == "sequential")
+            spacing = (0 if ((not is_tag and not is_folder
+                              and rule.get("order_mode") == "sequential")
+                             or folder_keeps_places(rule))
                        else _SHUFFLE_MIN_DAYS_BETWEEN_REPEATS)
         # One-shot rules: a single DATE instead of weekly days —
         # compiled as the editor's one-shot shape (day_of_week NULL,
@@ -249,7 +291,7 @@ def compile_rule(rule: Dict[str, Any]) -> Dict[str, Any]:
             # tag_pool overrides ride the generator's EXISTING
             # pick_for_slot path untouched — a tag rule is purely
             # "the editor's tag override, but multi-day + managed".
-            source_type="tag_pool" if is_tag else "show",
+            source_type="tag_pool" if is_tag else FOLDER if is_folder else "show",
             source_ref=rule["source_ref"],
             label=label,
             min_days_between_repeats=spacing,
@@ -299,6 +341,9 @@ def delete_rule_artifacts(rule: Dict[str, Any]) -> None:
     ProgrammingIO().delete_overrides_for_rule(rule["uuid"])
     station, seq_name, tag_path = sequence_identity(rule)
     _delete_sequence(station, seq_name, tag_path)
+    if rule.get("source_type") == FOLDER:
+        for sh in folder_shows(rule):
+            _delete_sequence(*folder_sequence_identity(rule, sh))
 
 
 def move_cursor(rule: Dict[str, Any], index: int) -> None:
@@ -328,7 +373,7 @@ def next_up_for_rule(rule: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     sequence cursor currently points at. None for shuffle rules or an
     empty sequence."""
     if rule.get("order_mode") != "sequential" \
-            or rule.get("source_type") == "tag_pool":
+            or rule.get("source_type") in ("tag_pool", FOLDER):
         return None
     from krevon.sequence_io import SequenceIO
     from krevon.library_io import LibraryIO
@@ -363,6 +408,14 @@ def _tag_label(source_ref: str) -> str:
     except Exception:  # noqa: BLE001
         pass
     return source_ref
+
+
+def _folder_label(rule: Dict[str, Any]) -> str:
+    """A folder rule's name when it has no nickname: its shows."""
+    names = [_show_label(sh) for sh in folder_shows(rule)]
+    if not names:
+        return "Folder of shows"
+    return names[0] if len(names) == 1 else f"{names[0]} + {len(names) - 1} more"
 
 
 def _show_label(source_ref: str) -> str:

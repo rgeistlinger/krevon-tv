@@ -17,15 +17,15 @@ exist as a real file on the master before air. This module is the
 elsewhere (schedule-gen time, with content-tuple caching).
 
 Design (v1 = "stylized static card"):
-  - 1280x720 (16:9). Background = the station's ident/logo image,
-    cover-fit and heavily darkened + blue-tinted, with CRT scanlines,
-    so each channel keeps its own identity for free. Falls back to a
-    pure gradient when no logo image is given.
+  - 1280x720 (16:9). Background = the one Krevon's other screens use
+    (krevon/screens_render.py: navy, a blue and a violet glow, vignette,
+    grain; 2026-12-07); the channel's logo on the right.
   - Header: "COMING UP NEXT" + channel name/number.
   - NOW  — the show about to start (large).
   - NEXT — the following show + its start time (medium).
   - LATER— one notable later-today pick + time (small).
-  - ffmpeg loops the rendered PNG to a silent ~12s H.264 MP4.
+  - ffmpeg loops the rendered PNG to a silent ~12s H.264 MP4 (no music
+    since 2026-12-07).
 
 Pure + dependency-light: PIL for the card, ffmpeg for the encode.
 Runnable standalone for design iteration:
@@ -56,24 +56,22 @@ _log = logging.getLogger("Krevon.coming_up_bumper")
 
 # Bump when the visual design changes so the content-tuple cache key
 # invalidates old renders. (See cache_key().)
-STYLE_VERSION = 2   # 2: amber accent → house blue (2026-10-06)
+STYLE_VERSION = 3   # 3: the station screens' background, silent (2026-12-07)
 
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 720
 DEFAULT_DURATION_SECONDS = 12.0
 
-# Default audio bed: reuse the guide channel's music track. A
-# per-station bumper-audio upload (station config) overrides this
-# later — same pattern as the channel_logo field.
-DEFAULT_AUDIO_PATH = os.path.join("runtime", "guide_audio", "jazz0.mp3")
+# No music under the card (2026-12-07): the track is silent. It used the
+# guide channel's jazz bed; a station-chosen sound could come back here
+# (audio_path) — the encoder still takes one.
+DEFAULT_AUDIO_PATH: Optional[str] = None
 # loudnorm target — keeps the bed comfortably under program loudness.
 _LOUDNORM = "loudnorm=I=-20:TP=-2.0:LRA=11"
 _AUDIO_FADE_IN = 0.6
 _AUDIO_FADE_OUT = 1.2
 
 # Retro palette — deep midnight blue → black, hot accent.
-_BG_TOP = (10, 16, 38)
-_BG_BOTTOM = (2, 3, 10)
 _ACCENT = (62, 166, 255)       # house blue #3ea6ff — no yellow ever
 _ACCENT_DIM = (38, 64, 110)     # #26406e, the squeeze panel's divider
 _TEXT = (244, 247, 255)
@@ -179,74 +177,20 @@ def _fit_text(draw, text, font_path_bold, max_width, start_size, min_size=22):
 # Card rendering
 # ----------------------------------------------------------------------
 
-def _gradient_bg(w: int, h: int) -> Image.Image:
-    base = Image.new("RGB", (w, h), _BG_BOTTOM)
-    top = Image.new("RGB", (w, h), _BG_TOP)
-    mask = Image.new("L", (w, h))
-    md = mask.load()
-    for y in range(h):
-        # Ease toward the bottom colour.
-        md_val = int(255 * (1 - (y / max(1, h - 1))) ** 1.4)
-        for x in range(w):
-            md[x, y] = md_val
-    base.paste(top, (0, 0), mask)
-    return base
-
-
-def _cover_fit(img: Image.Image, w: int, h: int) -> Image.Image:
-    """Scale + center-crop `img` to exactly w×h (CSS object-fit:cover)."""
-    iw, ih = img.size
-    scale = max(w / iw, h / ih)
-    nw, nh = int(iw * scale + 0.5), int(ih * scale + 0.5)
-    img = img.resize((nw, nh), Image.LANCZOS)
-    left = (nw - w) // 2
-    top = (nh - h) // 2
-    return img.crop((left, top, left + w, top + h))
-
-
-def _apply_scanlines(img: Image.Image, period: int = 3,
-                     darken: float = 0.82) -> Image.Image:
-    """Subtle CRT scanlines: darken every `period`-th row."""
-    overlay = Image.new("RGB", img.size, (0, 0, 0))
-    mask = Image.new("L", img.size, 0)
-    md = mask.load()
-    w, h = img.size
-    line_alpha = int(255 * (1 - darken))
-    for y in range(0, h, period):
-        for x in range(w):
-            md[x, y] = line_alpha
-    return Image.composite(overlay, img, mask)
-
-
-def _designed_bg(w: int, h: int) -> Image.Image:
-    """Fully-designed retro background — no photos. Vertical midnight
-    gradient + a soft amber glow behind the header + faint horizontal
-    grid lines + CRT scanlines + an inset accent frame."""
-    bg = _gradient_bg(w, h)
-
-    # Soft radial accent glow in the upper-left where the wordmark sits.
-    glow = Image.new("L", (w, h), 0)
-    gd = ImageDraw.Draw(glow)
-    cx, cy, r = int(w * 0.30), int(h * 0.18), int(w * 0.45)
-    gd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=70)
-    glow = glow.filter(ImageFilter.GaussianBlur(120))
-    accent_layer = Image.new("RGB", (w, h), _ACCENT)
-    bg = Image.composite(accent_layer, bg, glow.point(lambda v: int(v * 0.35)))
-
-    # Faint horizontal grid lines (retro broadcast feel).
-    gridd = ImageDraw.Draw(bg)
-    for y in range(int(h * 0.0), h, 46):
-        gridd.line([0, y, w, y], fill=(22, 30, 56), width=1)
-
-    bg = _apply_scanlines(bg)
-
-    # Bottom vignette for footer legibility.
-    vign = Image.new("L", (w, h), 0)
-    vd = ImageDraw.Draw(vign)
-    vd.rectangle([0, int(h * 0.55), w, h], fill=110)
-    vign = vign.filter(ImageFilter.GaussianBlur(60))
-    bg = Image.composite(Image.new("RGB", (w, h), (0, 0, 0)), bg, vign)
-    return bg
+def _screens_bg(w: int, h: int) -> Image.Image:
+    """The background of Krevon's other screens (Station ID, Stand by:
+    krevon/screens_render.py), 2026-12-07: deep navy, a soft blue glow
+    top left and a violet one bottom right, a vignette and fine grain, so
+    the card sits with them. The card's layout on top is as before."""
+    from krevon import screens_render as R
+    s = w / R.DESIGN_W
+    img = Image.new("RGBA", (w, h), R.NAVY_ID + (255,))
+    for dia, rgb, op, x, y in ((900 * s, (31, 95, 209), 0.55, -160 * s, -300 * s),
+                               (800 * s, (109, 63, 214), 0.55, w - 560 * s, h - 440 * s)):
+        o, pad = R.blurred_disc(dia, rgb, op, 110 * s, s)
+        img.alpha_composite(o, (int(round(x - pad)), int(round(y - pad))))
+    img.alpha_composite(R.vignette((w, h)))
+    return R.apply_grain(img.convert("RGB"), opacity=0.05)
 
 
 def _badge_metrics(draw: ImageDraw.ImageDraw, num: str, size: int):
@@ -306,7 +250,7 @@ def render_card(ctx: BumperContext, width: int = DEFAULT_WIDTH,
     """Render the full bumper card as an RGB PIL image."""
     w, h = width, height
 
-    img = _designed_bg(w, h).convert("RGBA")
+    img = _screens_bg(w, h).convert("RGBA")
     draw = ImageDraw.Draw(img)
 
     margin = int(w * 0.08)
@@ -763,7 +707,45 @@ def bumper_rel_path(station_name: str, boundary_time) -> str:
             f"{_safe_token(station_name)}/{iso}.mp4")
 
 
-def purge_station_bumpers(station_name: str) -> int:
+SILENT_MARKER = ".refreshed-2026-12-07"
+
+
+def purge_cards_with_music_once() -> int:
+    """The cards rendered before 2026-12-07 still carry the music and the
+    old background: remove every rendered card (and its key) once, at a
+    master's start; the Coming Up agent renders them again, silent and on
+    the new background, within its window.
+    A marker in the Coming Up folder says it was done. Returns the
+    number of files removed."""
+    root = bumpers_root_dir()
+    if not root or not os.path.isdir(root):
+        return 0
+    marker = os.path.join(root, SILENT_MARKER)
+    if os.path.exists(marker):
+        return 0
+    n = 0
+    for st in os.listdir(root):
+        d = os.path.join(root, st)
+        if st.startswith(".") or not os.path.isdir(d):
+            continue
+        for name in os.listdir(d):
+            if name.endswith((".mp4", ".mp4.key")):
+                try:
+                    os.remove(os.path.join(d, name))
+                    n += 1
+                except OSError as e:  # noqa: PERF203
+                    _log.debug("silent cards: could not remove %s: %s", name, e)
+    try:
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write("Coming Up cards: silent, the screens' background, from 2026-12-07\n")
+    except OSError as e:
+        _log.info("silent cards: marker not written: %s", e)
+    if n:
+        _log.info("Coming Up cards: removed %d old ones; they come back silent, on the new background", n)
+    return n
+
+
+def purge_station_bumpers(station_name: str, remove_dir: bool = False) -> int:
     """Delete EVERY generated bumper (and its .key / .tmp.mp4 siblings) for
     one station. Called on a schedule wipe/regen.
 
@@ -775,7 +757,10 @@ def purge_station_bumpers(station_name: str) -> int:
     generation would play as-is — advertising the old schedule's content.
     Wiping the station's bumper dir on regen guarantees no consumer, direct
     or HTTP, can serve a stale bumper; the agent re-renders fresh ones for
-    the new schedule. Returns the number of files removed."""
+    the new schedule. Returns the number of files removed.
+
+    ``remove_dir``: the station is gone (deleted), so its folder goes
+    too once it is empty."""
     root = bumpers_root_dir()
     if not root:
         return 0
@@ -795,8 +780,14 @@ def purge_station_bumpers(station_name: str) -> int:
                 n += 1
         except OSError as e:  # noqa: PERF203
             _log.debug("bumper purge: could not remove %s: %s", fp, e)
+    if remove_dir:
+        try:
+            os.rmdir(sdir)
+        except OSError:
+            pass        # something else is in there: leave it
     if n:
-        _log.info("Purged %d bumper file(s) for %s on regen", n, station_name)
+        _log.info("Purged %d bumper file(s) for %s%s", n, station_name,
+                  " (station deleted)" if remove_dir else " on regen")
     return n
 
 

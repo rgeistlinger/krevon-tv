@@ -69,16 +69,22 @@ struct SettingsOverlay: View {
             }
             .transition(.move(edge: .trailing))
 
-            // QWERTY keyboard modal — sits above the whole panel,
-            // centered, when a text field requested it. The
+            // The keyboard — sits above the whole panel, centered, when a
+            // text field requested it. The
             // AppDelegate key monitor routes the d-pad here while
             // it's up (keyboard takes priority over the section
             // focus engine).
             #if os(tvOS)
+            // The Krevon keyboard (2026-12-07): the remote drives it as
+            // every other screen (SettingsRemote hands it the events).
             if playerState.keyboardVisible {
-                SystemKeyboardEntry(title: playerState.keyboardTitle,
-                                    initial: playerState.keyboardBuffer)
-                    .frame(width: 1, height: 1)
+                let pin = playerState.keyboardTitle.localizedCaseInsensitiveContains("pin")
+                KrevonTextEntry(title: playerState.keyboardTitle,
+                                initial: playerState.keyboardBuffer,
+                                numbers: pin, secure: pin,
+                                done: { playerState.commitKeyboardText($0) },
+                                cancel: { playerState.applyKeyboardKey(.cancel) })
+                    .id(playerState.keyboardTitle)
             }
             #else
             if playerState.keyboardVisible {
@@ -86,12 +92,9 @@ struct SettingsOverlay: View {
                     let m = Metrics(height: geo.size.height * Self.scale)
                     ZStack {
                         Color.black.opacity(0.4).ignoresSafeArea()
+                        // The Krevon keyboard: one row across the screen.
                         OnScreenKeyboard(m: m)
-                            .frame(
-                                width: min(geo.size.width * 0.7,
-                                           m.panelMaxWidth * 1.4),
-                                alignment: .center
-                            )
+                            .frame(width: geo.size.width * 0.96, height: geo.size.height * 0.5)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }

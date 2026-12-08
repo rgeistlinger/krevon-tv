@@ -26,6 +26,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 
+from krevon import commercials_mode as _commercials_mode
 from krevon import secrets_store as _ss
 from krevon.server.api._rate_limit import AttemptLimiter
 
@@ -248,10 +249,21 @@ async def station_detail(request: Request, station: str) -> Any:
         running = _rp_get().find_running_for_station(station)
     except Exception:  # noqa: BLE001
         pass
+    # The station's Commercials setting: a back-to-back station's shows
+    # can start "around" their time (2026-12-07).
+    mode = None
+    try:
+        from krevon import commercials_mode as _cm
+        from krevon.station_manager import StationManager
+        conf = StationManager().station_by_name(station)
+        mode = _cm.mode_of(conf) if conf else None
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True, "station": station,
             "rules": body.get("rules", []),
             "preemptions": body.get("preemptions", []),
-            "rebuild_task_running": running}
+            "rebuild_task_running": running,
+            "commercials": mode}
 
 
 @router.post("/rule/toggle")
@@ -560,6 +572,7 @@ async def station_conf_get(request: Request, station: str = "") -> Any:
             "network_name": sc.get("network_name"),
             "channel_number": sc.get("channel_number"),
             "commercial_free": bool(sc.get("commercial_free")),
+            "commercials": _commercials_mode.mode_of(sc),
             "channel_logo": sc.get("channel_logo"),
             "logos": logos}
 
@@ -585,7 +598,7 @@ async def station_conf_set(request: Request) -> Any:
         raise HTTPException(status_code=404, detail=f"No station {station!r}")
     sc = dict(raw.get("station_conf") or raw)
     allowed = {"network_name", "channel_number", "commercial_free",
-               "channel_logo"}
+               "commercials", "channel_logo"}
     for k, v in changes.items():
         if k not in allowed:
             raise HTTPException(status_code=400,
@@ -594,6 +607,13 @@ async def station_conf_set(request: Request) -> Any:
             v = int(v)
         if k == "commercial_free":
             v = bool(v)
+            # The older toggle: breaks on, or no commercials on the grid.
+            if "commercials" not in changes:
+                sc["commercials"] = (_commercials_mode.ON_GRID if v
+                                     else _commercials_mode.CLASSIC)
+        if k == "commercials" and v not in _commercials_mode.MODES:
+            raise HTTPException(status_code=400, detail="commercials must be one of "
+                                + ", ".join(_commercials_mode.MODES))
         if k == "channel_logo" and not v:
             v = None
         sc[k] = v
@@ -903,7 +923,12 @@ async def station_create(request: Request) -> Any:
     sc = get_station_template("standard")["station_conf"]
     sc["network_name"] = name
     sc["channel_number"] = channel
-    sc["commercial_free"] = bool(body.get("commercial_free"))
+    mode = body.get("commercials")
+    if mode not in _commercials_mode.MODES:
+        mode = (_commercials_mode.ON_GRID if body.get("commercial_free")
+                else _commercials_mode.CLASSIC)
+    sc["commercials"] = mode
+    _commercials_mode.normalize(sc)
     return await _aio.to_thread(
         create_station, StationConfigRequest(station_conf=sc))
 

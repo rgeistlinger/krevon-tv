@@ -1079,7 +1079,10 @@ class LiquidBlock:
         # shape as short content below.
         try:
             from krevon import show_break_mode as _sbm
+            # A commercial-free station (2026-12-07) plays every episode
+            # through too: what is left after it is filled once, at the end.
             if _sbm.station_plays_through(catalog.config) \
+                    or catalog.config.get("commercial_free") \
                     or _sbm.plays_through(
                         getattr(self.content, "realpath", None)):
                 desired_breaks = 0
@@ -1247,7 +1250,10 @@ class LiquidBlock:
             # end-of-slot card pointed at a file nothing ever renders (a
             # 12-second hole on Toon TV), while the one card that did
             # render aired mid-stack (review 2026-10-03).
-            if _cfg.get("coming_up_bumper") and not self.end_bump \
+            # A commercial-free station always ends its blocks with the
+            # card (2026-12-07): it is what those stations air before a show.
+            if (_cfg.get("coming_up_bumper") or _cfg.get("commercial_free")) \
+                    and not self.end_bump \
                     and not _bi.get("no_coming_up"):
                 from krevon import coming_up_bumper as _cub
                 _net = _cfg.get("network_name")

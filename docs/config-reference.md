@@ -348,7 +348,8 @@ portal where you can. It writes the same file.
 | `squeeze_credits` | boolean | Shrink the end credits into a box and show what is next around them. Default `false`. |
 | `overrun_bleed` | boolean | An episode a few minutes longer than its slot keeps running; the next show starts late and catches up out of its commercials. Default `true`. `false`: the long episode takes the next slot too. |
 | `music_video_info` | boolean | Show the music-video info strap (song, artist, album, label, director) on items classified as music videos. Default `false`. |
-| `commercial_free` | boolean | `true`: no commercials on this channel. |
+| `commercials` | string | `classic` (ad breaks, the default), `on_grid` (no commercials, shows on the half hour) or `back_to_back` (no commercials, episodes back to back off the half hour). See [first-channel.md](first-channel.md#stations-without-commercials). |
+| `commercial_free` | boolean | Worked out from `commercials` (`true` for both no-commercial choices). A file with only `commercial_free: true` reads as `on_grid`. |
 | `commercial_era_match` | boolean | Match commercials to the era of the show. On by default. `false` opts this station out. Affects schedules generated from then on. |
 | `commercial_era_tolerance` | integer | How many decades of slack when era-matching. `0` (default): the same decade, widening by one decade if that pool is thin. |
 | `commercial_era_strict` | boolean | `true`: never fall back to ads from another era; show a station ident or "be right back" instead. Default `false`. |
@@ -370,9 +371,6 @@ portal where you can. It writes the same file.
 
 | Key | Type | Meaning |
 |---|---|---|
-| `video_keepaspect` | boolean | `true`: keep the original aspect ratio, with bars if needed. `false`: stretch to fill. |
-| `panscan` | number | Zoom and crop, 0 to 1. `1.0` fills the screen by cropping the edges. `0` (default) keeps the full frame. |
-| `video_scramble_fx` | string | Optional scrambled-picture effect, the look of a cable channel you do not subscribe to. One of `horizontal_line`, `diagonal_lines`, `static_overlay`, `pixel_block`, `color_inversion`, `severe_noise`, `wavy`, `random_block`, `chunky_scramble`, `spicy`. |
 | `livetv_multi_aspect` | boolean or null | Browser streams. `true`: always encode a 16:9 and a 4:3 version of this station side by side. `false`: never. Unset: follow `livetv_multi_aspect_default` in `main_config.json`. |
 | `livetv_aspect` | string | Browser streams. Frame shape this station is encoded at: `16_9` or `4_3`. Unset: `livetv_default_aspect` in `main_config.json`. No form field; set it in the file. |
 
@@ -451,7 +449,6 @@ same settings object is used in `day_templates`, `slot_overrides` and
 | `bump_dir` | string | Bump folder for this slot. |
 | `commercial_dir` | string | Commercial folder for this slot. |
 | `commercial_pools` | list of strings | Commercial pools for this slot. Empty or missing: all pools. |
-| `video_scramble_fx` | string or `false` | A scramble effect for this slot (same values as above), or `false` to turn scrambling off. |
 
 ### Keys that are not listed
 

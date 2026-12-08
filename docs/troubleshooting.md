@@ -720,6 +720,29 @@ cannot encode as fast as the video plays.
 Changes apply to streams started after you save. With an NVIDIA GPU, use
 NVENC. See [install-master.md](install-master.md#optional-nvidia-gpu).
 
+### A show or movie is slow to start away from home
+
+**Cause.** The file is an MP4. An MP4 keeps its index in one block, often at
+the end of the file, and a player has to download all of it before it can
+show the first frame. For an hour of video the index can be 20 MB: a moment
+on the home network, half a minute on a phone. An MKV's index is a few
+kilobytes, so MKV files start quickly anywhere.
+
+**Fix.** Rewrap the MP4s as MKV. Nothing is re-encoded: the picture, sound
+and subtitles stay exactly as they are.
+
+1. Open **Library Admin** in the sidebar, tab **Convert**.
+2. Under **Find by source format**, choose **MP4**, load the files and add
+   the shows you want to the queue list.
+3. Set **Target format** to **MKV** and **Video codec** to **Copy**.
+4. Turn on **Replace original**. The library, schedules, chapter and break
+   points follow each file to its new name, and the originals move to a
+   dated `.transcode_quarantine` folder rather than being deleted.
+5. Click **Enqueue**.
+
+A copy runs as fast as the disks allow. A file that is on the air is skipped
+until it is off.
+
 ### Live TV says "Too many active streams"
 
 **Cause.** The master encodes at most 2 channels at once by default.
