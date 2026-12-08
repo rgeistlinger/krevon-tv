@@ -4,7 +4,7 @@ A block stores its title when the schedule is generated. When an
 episode is later relabeled (content verification, a remap, a title
 match, a hand edit), every upcoming block that airs it keeps the old
 title, so the guide announces the wrong episode (2026-09-29: 41 future
-blocks, e.g. DS9 listing "The Nagus" for what is "Move Along Home").
+blocks, e.g. a guide listing one episode's title for what is another).
 
 This refreshes the title of upcoming single-episode show blocks to the
 episode's current title. Multi-item blocks (stacked episodes, movies,

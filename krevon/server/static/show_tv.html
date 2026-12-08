@@ -415,7 +415,7 @@ html,body{margin:0;height:100%;background:#05070c;overflow:hidden}
     var ok=false;
     try{ var rr=await fetch('/watch-progress/continue/remove',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({entry_uuid:uuid})}); ok=rr.ok; }catch(e){}
     // A player too old for this route (Mac before 1.1.6) 404s — say so
-    // rather than "Removed" (2026-10-11: Cheers / DS9 Up Next
+    // rather than "Removed" (2026-10-11: two shows' Up Next
     // looked removed and came straight back).
     if(!ok){ say('Couldn’t remove — update this TV’s player'); return; }
     if(meta[uuid]&&!meta[uuid].completed) delete meta[uuid];

@@ -703,7 +703,7 @@
         // broadcaster (see livetv/channels filter in api/livetv.py).
         // Three-state override of the global multi-aspect default
         // lets operators flip the whole fleet on, then pin specific
-        // stations off (DS9 = always 4:3, no benefit) — or vice
+        // stations off (a show that is always 4:3, no benefit) — or vice
         // versa. Useful for playlist channels too: a music-television-style
         // playlist that mixes 4:3 archived clips with 16:9 modern
         // ones benefits from the same per-segment aspect routing

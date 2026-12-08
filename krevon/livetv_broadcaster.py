@@ -1359,7 +1359,7 @@ class BroadcasterRegistry:
             # Lets operators flip the whole fleet to multi-aspect from
             # the live TV settings page while still pinning specific
             # stations to single-encoder when their content is
-            # uniformly one aspect (e.g. DS9 = always 4:3, no benefit).
+            # uniformly one aspect (e.g. a show that is always 4:3, no benefit).
             station_pref = station.get("livetv_multi_aspect")
             if station_pref is None:
                 use_multi = bool(conf.get("livetv_multi_aspect_default", False))

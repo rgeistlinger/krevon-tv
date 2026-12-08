@@ -591,7 +591,7 @@ def resolve_coming_up(station_name: str, at_time, liquid=None,
                    station_name, e)
 
     # Resolve each tier's display title via the now_showing resolver so
-    # we show the SHOW name (e.g. "Star Trek: Deep Space Nine"), not the
+    # we show the SHOW name (e.g. "Maple Street Diner"), not the
     # raw block title which is often an episode name. Best-effort; falls
     # back to the block title. Only NOW renders the episode subtitle.
     def _tier(block):
@@ -905,10 +905,10 @@ def _demo_context() -> BumperContext:
         channel_name="SciFi",
         channel_number=7,
         channel_logo_path="/tmp/krevon_logos/scifi.webp",
-        now=UpNextItem(title="Doctor Who", time_label="8:00",
-                       subtitle="S07E11 · The Crimson Horror"),
-        nxt=UpNextItem(title="Star Trek: Deep Space Nine", time_label="8:30"),
-        later=UpNextItem(title="Babylon 5", time_label="10:00"),
+        now=UpNextItem(title="Orbit Patrol", time_label="8:00",
+                       subtitle="S02E04 · The Long Way Round"),
+        nxt=UpNextItem(title="Maple Street Diner", time_label="8:30"),
+        later=UpNextItem(title="Station Seven", time_label="10:00"),
     )
 
 

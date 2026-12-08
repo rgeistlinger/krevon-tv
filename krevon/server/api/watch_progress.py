@@ -364,7 +364,7 @@ def get_continue_watching(request: Request, limit: int = 20):
         # dedupe — a binge trail plus the rows of shows taken off the rail
         # filled that window, so older shows never surfaced and the TV
         # (12 cards → 96 rows) and the web (5 → 40) disagreed
-        # (2026-10-11: both showed only Chucky; Cheers / DS9 on the TV only).
+        # (2026-10-11: both showed only one show; two others on the TV only).
         cur.execute(
             """
             SELECT * FROM (

@@ -276,7 +276,7 @@ _PART_TAIL = re.compile(r"[\s,_\-]*\(?\b(?:part|pt\.?)\s*(\d+|one|two|three)\)?\
                         re.IGNORECASE)
 _PART_WORDS = {"one": 1, "two": 2, "three": 3}
 _SE = re.compile(r"([Ss])(\d{1,2})([ ._\-]?)([Ee])(\d{2,3})")
-# "Season 01 Episode 03" (optionally "Episode 01 & 02") — DS9's rips.
+# "Season 01 Episode 03" (optionally "Episode 01 & 02") — some rips name files this way.
 _SEASON_EP = re.compile(
     r"(Season )(\d{1,2})( Episode )(\d{2,3})(?:\s*&\s*\d{2,3})?",
     re.IGNORECASE)
@@ -409,7 +409,7 @@ def plan(show_tag: str, season: int, identity: Dict[str, int],
             (show_tag, season))}
         # Names come from the TARGET episode's TMDB title, never the
         # stored one — stored titles are exactly what may be wrong
-        # (DS9 S4 was number-matched one episode off).
+        # (one season was number-matched one episode off).
         from krevon.content_verify import _season_episodes
         sid = next((r["tmdb_show_id"] for r in rows.values()
                     if r["tmdb_show_id"]), None)

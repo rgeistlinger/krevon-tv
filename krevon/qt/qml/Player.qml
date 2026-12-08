@@ -47,7 +47,7 @@ Item {
     // channel-digit entry). Windows-only fix: QtQuick's default GPU
     // distance-field glyph atlas (Text.QtRendering) intermittently
     // sampled a NEIGHBOURING atlas cell on a COLD cache, so the first
-    // banner after launch could render e.g. "DS9" as "DS(" — a glyph
+    // banner after launch could render e.g. "TV9" as "TV(" — a glyph
     // swap, not a data bug (the string is correct end-to-end). Native
     // rasterization has no shared atlas, so it cannot cross-contaminate.
     // Gated to Windows so the Linux prod players keep the EXACT historical

@@ -235,7 +235,7 @@ enum Storage {
     ///
     /// We percent-encode each path segment individually so spaces +
     /// special chars in filenames work (a SNES ROM like
-    /// "Star Trek - Deep Space Nine - Crossroads of Time.zip" needs
+    /// "Space Game - Part Two - Into the Void.zip" needs
     /// every word boundary encoded).
     private static func resolveAsHTTP(_ trimmed: String, settings: Settings) throws -> URL {
         guard let masterURL = settings.masterURL,
